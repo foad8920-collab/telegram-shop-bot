@@ -38,7 +38,7 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_CEILING
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from urllib.parse import parse_qs, urlencode
 
 from sqlalchemy import func as sa_func
@@ -659,6 +659,24 @@ def _shop_auth(request):
     return {"telegram_id": tid, "name": name, "balance": None}
 
 
+def _profile_balance(usd_value, rates):
+    """Balance display exactly like the bot's profile.
+
+    The bot's profile rounds YER half-up (not ceiling) and derives SAR from
+    the YER value (/ sar_to_yer) — not USD x usd_to_sar. convert_price does
+    the opposite (SAR from USD, YER ceiling), which is why the site showed
+    540003 / 3855.72 while the bot showed 540002 / 3857.16 for the same
+    $1009.35. Product prices keep using convert_price; only the balance
+    display changes.
+    """
+    usd = Decimal(str(usd_value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    usd_to_yer = Decimal(str(rates.get("usd_to_yer") or 535))
+    sar_to_yer = Decimal(str(rates.get("sar_to_yer") or 140))
+    yer = int((usd * usd_to_yer).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    sar = (Decimal(yer) / sar_to_yer).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return {"usd": usd, "sar": sar, "yer": yer}
+
+
 async def _auth_with_balance(session, auth, rates):
     """Attach the bot balance (same users table) to the auth dict."""
     if auth is None:
@@ -669,7 +687,7 @@ async def _auth_with_balance(session, auth, rates):
         return auth
     if user is None:
         return auth
-    prices = convert_price(user.balance or 0, rates)
+    prices = _profile_balance(user.balance or 0, rates)
     auth["balance"] = {
         "usd": "$" + str(prices["usd"]),
         "sar": str(prices["sar"]) + " ريال سعودي",
