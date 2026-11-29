@@ -634,17 +634,17 @@ async def profile_callback_handler(call: CallbackQuery, state: FSMContext):
         _busd = f"${_bprices['usd']}"
         _byer_v = (_bD(str(_bbal)) * _bD(str(_brates.get('usd_to_yer') or 535))).quantize(_bD('1'), rounding=_bHALF)
         _bsar_v = (_bD(str(_byer_v)) / _bD(str(_brates.get('sar_to_yer') or 140))).quantize(_bD('0.01'), rounding=_bCEIL)
-        _bsar = f"\U0001F1F8\U0001F1E6 {_bsar_v} ريال سعودي"
-        _byer = f"\U0001F1FE\U0001F1EA {_byer_v} ريال يمني"
+        _bsar = (f"\U0001F1F8\U0001F1E6 {_bsar_v} Saudi riyals" if _locale == "en" else f"\U0001F1F8\U0001F1E6 {_bsar_v} ريال سعودي")
+        _byer = (f"\U0001F1FE\U0001F1EA {_byer_v} Yemeni riyals" if _locale == "en" else f"\U0001F1FE\U0001F1EA {_byer_v} ريال يمني")
     except Exception:
         _busd = f"${balance if balance is not None else 0}"
         _bsar = None
         _byer = None
-    _balance_lines = f" الرصيد: <b>\U0001F1FA\U0001F1F8 {_busd}</b>" + chr(10)
+    _balance_lines = (f" Balance: <b>\U0001F1FA\U0001F1F8 {_busd}</b>" if _locale == "en" else f" الرصيد: <b>\U0001F1FA\U0001F1F8 {_busd}</b>") + chr(10)
     if _bsar:
-        _balance_lines += f" الرصيد: <b>{_bsar}</b>" + chr(10)
+        _balance_lines += (f" Balance: <b>{_bsar}</b>" if _locale == "en" else f" الرصيد: <b>{_bsar}</b>") + chr(10)
     if _byer:
-        _balance_lines += f" الرصيد: <b>{_byer}</b>" + chr(10)
+        _balance_lines += (f" Balance: <b>{_byer}</b>" if _locale == "en" else f" الرصيد: <b>{_byer}</b>") + chr(10)
     text = (
         f"{localize('profile.caption', name=_esc(tg_user.first_name or ''), id=user_id)}\n"
         f"{localize('profile.id', id=user_id)}\n"
