@@ -1,4 +1,4 @@
-"""Local subscription purchase flow.
+﻿"""Local subscription purchase flow.
 
 Steps:
     1. start_buy_flow()        user clicked "Buy Now" on a subscription
@@ -100,11 +100,27 @@ def _quantity_keyboard(sub_id: int, max_qty: int) -> InlineKeyboardMarkup:
 
     # Back
     rows.append([InlineKeyboardButton(
-        text=" رجوع",
+        text=("🔙 Back" if get_current_locale() == "en" else "🔙 رجوع"),
         callback_data=f"local_sub:{sub_id}",
         style="primary",
     )])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _pm_display_name(pm):
+    """Display name for a payment method: English/Arabic + icon (display only)."""
+    _name = (getattr(pm, "name", "") or "")
+    if "بايننس" in _name or "Binance" in _name:
+        return "🟡 Binance" if get_current_locale() == "en" else "🟡 بايننس (Binance)"
+    if "كريبتو" in _name or "USDT" in _name or "TRC20" in _name:
+        return "💰 Crypto USDT (TRC20)" if get_current_locale() == "en" else "💰 كريبتو USDT (TRC20)"
+    if "الكريمي" in _name:
+        return "🏦 Al-Kuraimi Bank" if get_current_locale() == "en" else "🏦 بنك الكريمي"
+    if "جيب" in _name:
+        return "👛 Jeeb Wallet" if get_current_locale() == "en" else "👛 محفظة جيب"
+    if "موبايل موني" in _name:
+        return "📱 Mobile Money Wallet" if get_current_locale() == "en" else "📱 محفظة موبايل موني"
+    return _name
 
 
 def _payment_keyboard(sub_id: int, qty: int, total: Decimal,
@@ -128,12 +144,12 @@ def _payment_keyboard(sub_id: int, qty: int, total: Decimal,
         if style not in {"success", "primary", "danger"}:
             style = "primary"
         rows.append([InlineKeyboardButton(
-            text=pm.name,
+            text=_pm_display_name(pm),
             callback_data=f"lb_pay:{sub_id}:{qty}:{pm.id}",
             style=style,
         )])
     rows.append([InlineKeyboardButton(
-        text=" رجوع",
+        text=("🔙 Back" if get_current_locale() == "en" else "🔙 رجوع"),
         callback_data=f"local_buy:{sub_id}",
         style="primary",
     )])
@@ -417,7 +433,7 @@ async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> Non
         lines.append(" <i>احتفظ بهذه الأكواد  لن تُعرض مرة أخرى.</i>")
         text = NL.join(lines)
         markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=" رجوع للمتجر", callback_data="shop", style="primary")],
+            [InlineKeyboardButton(text=("🔙 Back to shop" if get_current_locale() == "en" else "🔙 رجوع للمتجر"), callback_data="shop", style="primary")],
         ])
         try:
             await call.message.edit_text(text, parse_mode="HTML", reply_markup=markup)
@@ -477,7 +493,7 @@ async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> Non
                 " <i>جاري تفعيل اشتراكك من قبل المشرف  يرجى الانتظار.</i>",
             ])
             markup = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=" رجوع للمتجر", callback_data="shop", style="primary")],
+                [InlineKeyboardButton(text=("🔙 Back to shop" if get_current_locale() == "en" else "🔙 رجوع للمتجر"), callback_data="shop", style="primary")],
             ])
             try:
                 await call.message.edit_text(prompt_text, parse_mode="HTML", reply_markup=markup)
@@ -508,7 +524,7 @@ async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> Non
                 " <i>جاري تفعيل اشتراكك من قبل المشرف  يرجى الانتظار.</i>",
             ])
             markup = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=" رجوع للمتجر", callback_data="shop", style="primary")],
+                [InlineKeyboardButton(text=("🔙 Back to shop" if get_current_locale() == "en" else "🔙 رجوع للمتجر"), callback_data="shop", style="primary")],
             ])
             try:
                 await call.message.edit_text(manual_text, parse_mode="HTML", reply_markup=markup)
@@ -559,23 +575,23 @@ async def payment_method_handler(call: CallbackQuery, state: FSMContext) -> None
         # الطريقة الآلية: التحقق من ايدي العملية (TxID) عبر API
         await state.set_state(LocalBuy.waiting_binance_code)
         _account_lines = account_info_display_lines(pm.name, pm.account_info)
-        _hint = "ايدي عملية بينانس يبدأ بـ M_P_." if _txid_kind == "binance_pay" else "ايدي عملية ترون مكوّن من 64 حرفا ورقما."
+        _hint = ("A Binance Pay ID starts with M_P_." if _txid_kind == "binance_pay" else "A Tron TxID is 64 characters (digits and letters).") if get_current_locale() == "en" else ("ايدي عملية بينانس يبدأ بـ M_P_." if _txid_kind == "binance_pay" else "ايدي عملية ترون مكوّن من 64 حرفا ورقما.")
         text = NL.join([
-            f" <b>الدفع عبر {pm.name}</b>",
+            (f" <b>Pay via {_pm_display_name(pm)}</b>" if get_current_locale() == "en" else f" <b>الدفع عبر {_pm_display_name(pm)}</b>"),
             "",
-            f" المبلغ المطلوب: <b>{_fmt(total)}</b>",
+            (f" Amount due: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f" المبلغ المطلوب: <b>{_fmt(total)}</b>"),
             "",
-            " <b>بيانات الحساب:</b>",
+            (" <b>Account details:</b>" if get_current_locale() == "en" else " <b>بيانات الحساب:</b>"),
             *_account_lines,
             "",
             "",
-            " حوّل المبلغ إلى الحساب أعلاه.",
-            " ثم أرسل <b>ايدي العملية (TxID)</b> هنا — انسخه من تطبيق بينانس/محفظتك.",
+            (" Transfer the amount to the account above." if get_current_locale() == "en" else " حوّل المبلغ إلى الحساب أعلاه."),
+            (" Then send the <b>transaction ID (TxID)</b> here — copy it from your Binance app/wallet." if get_current_locale() == "en" else " ثم أرسل <b>ايدي العملية (TxID)</b> هنا — انسخه من تطبيق بينانس/محفظتك."),
             "",
-            f" <i>{_hint} أرسل الايدي فقط بدون أي نص إضافي.</i>",
+            (f" <i>{_hint} Send the ID only, without any extra text.</i>" if get_current_locale() == "en" else f" <i>{_hint} أرسل الايدي فقط بدون أي نص إضافي.</i>"),
         ])
         markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=" إلغاء", callback_data=f"local_sub:{sub_id}", style="danger")],
+            [InlineKeyboardButton(text=("❌ Cancel" if get_current_locale() == "en" else "❌ إلغاء"), callback_data=f"local_sub:{sub_id}", style="danger")],
         ])
         await call.message.edit_text(text, parse_mode="HTML", reply_markup=markup)
         return
@@ -584,21 +600,21 @@ async def payment_method_handler(call: CallbackQuery, state: FSMContext) -> None
     await state.set_state(LocalBuy.waiting_wallet_proof)
 
     text = NL.join([
-        f" <b>الدفع عبر {pm.name}</b>",
+        (f" <b>Pay via {_pm_display_name(pm)}</b>" if get_current_locale() == "en" else f" <b>الدفع عبر {_pm_display_name(pm)}</b>"),
         "",
-        f" المبلغ المطلوب: <b>{_fmt(total)}</b>",
+        (f" Amount due: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f" المبلغ المطلوب: <b>{_fmt(total)}</b>"),
         "",
-        " <b>بيانات الحساب:</b>",
+        (" <b>Account details:</b>" if get_current_locale() == "en" else " <b>بيانات الحساب:</b>"),
         *account_info_display_lines(pm.name, pm.account_info),
         "",
         "",
-        " حوّل المبلغ إلى الحساب أعلاه.",
-        " ثم أرسل <b>صورة سند الحوالة</b> هنا.",
+        (" Transfer the amount to the account above." if get_current_locale() == "en" else " حوّل المبلغ إلى الحساب أعلاه."),
+        (" Then send a <b>photo of the transfer receipt</b> here." if get_current_locale() == "en" else " ثم أرسل <b>صورة سند الحوالة</b> هنا."),
         "",
-        " <i>سيتم التحقق من الحوالة بواسطة الإدارة.</i>",
+        (" <i>The transfer will be verified by the administration.</i>" if get_current_locale() == "en" else " <i>سيتم التحقق من الحوالة بواسطة الإدارة.</i>"),
     ])
     markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=" إلغاء", callback_data=f"local_sub:{sub_id}", style="danger")],
+        [InlineKeyboardButton(text=("❌ Cancel" if get_current_locale() == "en" else "❌ إلغاء"), callback_data=f"local_sub:{sub_id}", style="danger")],
     ])
     await call.message.edit_text(text, parse_mode="HTML", reply_markup=markup)
 
@@ -791,7 +807,7 @@ async def binance_code_receive(message: Message, state: FSMContext) -> None:
             ]),
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=" رجوع للمتجر", callback_data="shop", style="primary")],
+                [InlineKeyboardButton(text=("🔙 Back to shop" if get_current_locale() == "en" else "🔙 رجوع للمتجر"), callback_data="shop", style="primary")],
             ]),
         )
         return
@@ -827,7 +843,7 @@ async def binance_code_receive(message: Message, state: FSMContext) -> None:
         await message.answer(
             NL.join(lines), parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=" رجوع للمتجر", callback_data="shop", style="primary")],
+                [InlineKeyboardButton(text=("🔙 Back to shop" if get_current_locale() == "en" else "🔙 رجوع للمتجر"), callback_data="shop", style="primary")],
             ]),
         )
         return
@@ -879,7 +895,7 @@ async def binance_code_receive(message: Message, state: FSMContext) -> None:
         await message.answer(
             prompt_text, parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=" رجوع للمتجر", callback_data="shop", style="primary")],
+                [InlineKeyboardButton(text=("🔙 Back to shop" if get_current_locale() == "en" else "🔙 رجوع للمتجر"), callback_data="shop", style="primary")],
             ]),
         )
     else:
@@ -896,7 +912,7 @@ async def binance_code_receive(message: Message, state: FSMContext) -> None:
         await message.answer(
             manual_text, parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=" رجوع للمتجر", callback_data="shop", style="primary")],
+                [InlineKeyboardButton(text=("🔙 Back to shop" if get_current_locale() == "en" else "🔙 رجوع للمتجر"), callback_data="shop", style="primary")],
             ]),
         )
 
@@ -937,12 +953,12 @@ async def quantity_manual_start(call: CallbackQuery, state: FSMContext) -> None:
         "",
         f"<i>مثال: 7 (رقم بين 1 و {max_qty})</i>",
         "",
-        " للإلغاء: <code>/cancel</code>",
+        (" To cancel: <code>/cancel</code>" if get_current_locale() == "en" else " للإلغاء: <code>/cancel</code>"),
     ])
 
     markup = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(
-            text=" رجوع",
+            text=("🔙 Back" if get_current_locale() == "en" else "🔙 رجوع"),
             callback_data=f"local_buy:{sub_id}",
             style="primary",
         )],
@@ -961,7 +977,7 @@ async def quantity_manual_receive(message: Message, state: FSMContext) -> None:
 
     if raw == "/cancel":
         await state.clear()
-        await message.answer("تم الإلغاء.")
+        await message.answer("❌ Cancelled." if get_current_locale() == "en" else "تم الإلغاء.")
         return
 
     # Parse number
@@ -986,7 +1002,7 @@ async def quantity_manual_receive(message: Message, state: FSMContext) -> None:
 
     if qty > max_qty:
         await message.answer(
-            f"الكمية المطلوبة غير متوفرة. الحد الاقصى: <b>{max_qty}</b>",
+            (f"The requested quantity is not available. Maximum: <b>{max_qty}</b>" if get_current_locale() == "en" else f"الكمية المطلوبة غير متوفرة. الحد الاقصى: <b>{max_qty}</b>"),
             parse_mode="HTML",
         )
         return

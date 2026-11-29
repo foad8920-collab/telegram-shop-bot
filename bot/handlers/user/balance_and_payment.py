@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import hashlib
 import json
 import aiohttp
@@ -23,7 +23,7 @@ from bot.misc.services import CryptoPayAPI, CryptoPayAPIError, send_stars_invoic
 from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, account_info_display_lines
 from bot.misc.services.payment import _minor_units_for, payload_amount
 from bot.filters import ValidAmountFilter
-from bot.i18n import localize, esc
+from bot.i18n import localize, esc, get_current_locale
 from bot.states import BalanceStates
 
 router = Router()
@@ -51,6 +51,26 @@ async def _notify_referrer_bonus(bot, user_id: int, amount: Decimal | int, payer
 
 
 _CUR_NAME_AR = {"YER": "الريال اليمني", "SAR": "الريال السعودي", "USD": "الدولار"}
+_CUR_NAME_EN = {"YER": "Yemeni riyals", "SAR": "Saudi riyals", "USD": "US dollars"}
+
+
+def _pm_display_name(pm):
+    """Display name for a payment method: English/Arabic + icon (display only)."""
+    _name = (getattr(pm, "name", "") or "")
+    if "بايننس" in _name or "Binance" in _name:
+        return "🟡 Binance" if get_current_locale() == "en" else "🟡 بايننس (Binance)"
+    if "كريبتو" in _name or "USDT" in _name or "TRC20" in _name:
+        return "💰 Crypto USDT (TRC20)" if get_current_locale() == "en" else "💰 كريبتو USDT (TRC20)"
+    if "الكريمي" in _name:
+        return "🏦 Al-Kuraimi Bank" if get_current_locale() == "en" else "🏦 بنك الكريمي"
+    if "جيب" in _name:
+        return "👛 Jeeb Wallet" if get_current_locale() == "en" else "👛 محفظة جيب"
+    if "موبايل موني" in _name:
+        return "📱 Mobile Money Wallet" if get_current_locale() == "en" else "📱 محفظة موبايل موني"
+    return _name
+
+
+
 
 
 def _topup_display(data: dict) -> tuple:
@@ -80,13 +100,13 @@ async def replenish_balance_callback_handler(call: CallbackQuery, state: FSMCont
 
     from aiogram.types import InlineKeyboardButton as _KB, InlineKeyboardMarkup as _KM
     await call.message.edit_text(
-        " <b>اختر عملة الشحن:</b>",
+        (" <b>Choose top-up currency:</b>" if get_current_locale() == "en" else " <b>اختر عملة الشحن:</b>"),
         parse_mode="HTML",
         reply_markup=_KM(inline_keyboard=[
-            [_KB(text="دولار (USD)", callback_data="topup_currency:USD")],
-            [_KB(text="ريال سعودي (SAR)", callback_data="topup_currency:SAR")],
-            [_KB(text="ريال يمني (YER)", callback_data="topup_currency:YER")],
-            [_KB(text=" رجوع", callback_data="profile", style="primary")],
+            [_KB(text=("💵 Dollar (USD)" if get_current_locale() == "en" else "💵 دولار (USD)"), callback_data="topup_currency:USD")],
+            [_KB(text=("🇸🇦 Saudi riyal (SAR)" if get_current_locale() == "en" else "🇸🇦 ريال سعودي (SAR)"), callback_data="topup_currency:SAR")],
+            [_KB(text=("🇾🇪 Yemeni riyal (YER)" if get_current_locale() == "en" else "🇾🇪 ريال يمني (YER)"), callback_data="topup_currency:YER")],
+            [_KB(text=("🔙 Back" if get_current_locale() == "en" else "🔙 رجوع"), callback_data="profile", style="primary")],
         ]),
     )
     await state.set_state(BalanceStates.waiting_currency)
@@ -101,7 +121,7 @@ async def topup_currency_choose(call: CallbackQuery, state: FSMContext):
         return
     await state.update_data(topup_currency=cur)
     await call.message.edit_text(
-        localize("payments.replenish_prompt", currency=_CUR_NAME_AR[cur]),
+        localize("payments.replenish_prompt", currency=(_CUR_NAME_EN[cur] if get_current_locale() == "en" else _CUR_NAME_AR[cur])),
         reply_markup=back('replenish_balance')
     )
     await state.set_state(BalanceStates.waiting_amount)
@@ -145,7 +165,7 @@ async def replenish_balance_amount(message: Message, state: FSMContext):
             localize("payments.replenish_invalid",
                      min_amount=_disp(_mn),
                      max_amount=_disp(_mx),
-                     currency=_CUR_NAME_AR[cur]),
+                     currency=(_CUR_NAME_EN[cur] if get_current_locale() == "en" else _CUR_NAME_AR[cur])),
             reply_markup=back('replenish_balance')
         )
         return
@@ -785,7 +805,7 @@ async def pay_manual_start(call: CallbackQuery, state: FSMContext):
 
     if not methods:
         await call.message.edit_text(
-            " لا توجد طرق دفع متاحة حالياً. يرجى التواصل مع الدعم.",
+            (" No payment methods are available right now. Please contact support." if get_current_locale() == "en" else " لا توجد طرق دفع متاحة حالياً. يرجى التواصل مع الدعم."),
             parse_mode="HTML"
         )
         await state.clear()
@@ -796,16 +816,15 @@ async def pay_manual_start(call: CallbackQuery, state: FSMContext):
     rows = []
     for m in methods:
         rows.append([InlineKeyboardButton(
-            text=f" {m.name}",
+            text=_pm_display_name(m),
             callback_data=f"topup_method:{m.id}",
             style=m.style or "primary"
         )])
-    rows.append([InlineKeyboardButton(text=" رجوع", callback_data="replenish_balance", style="primary")])
+    rows.append([InlineKeyboardButton(text=("🔙 Back" if get_current_locale() == "en" else "🔙 رجوع"), callback_data="replenish_balance", style="primary")])
 
     _entered_txt, _usd_txt = _topup_display(data)
     await call.message.edit_text(
-        f" <b>اختر طريقة الدفع</b>\n\n"
-        f" المبلغ: <b>{_entered_txt}</b>",
+        ((f" <b>Choose a payment method</b>\n\n" + f" Amount: <b>{_entered_txt}</b>") if get_current_locale() == "en" else (f" <b>اختر طريقة الدفع</b>\n\n" + f" المبلغ: <b>{_entered_txt}</b>")),
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
     )
@@ -836,19 +855,15 @@ async def pay_manual_show_account(call: CallbackQuery, state: FSMContext):
 
     _txid_kind = classify_txid_method(pm.name or "")
     if _txid_kind:
-        _instruction = " قم بتحويل المبلغ، ثم أرسل <b>ايدي العملية (TxID)</b> هنا - انسخه من تطبيق بينانس/محفظتك - أو أرسل <b>صورة السند</b>."
+        _instruction = (" Transfer the amount, then send the <b>transaction ID (TxID)</b> here - copy it from your Binance app/wallet - or send a <b>photo of the receipt</b>." if get_current_locale() == "en" else " قم بتحويل المبلغ، ثم أرسل <b>ايدي العملية (TxID)</b> هنا - انسخه من تطبيق بينانس/محفظتك - أو أرسل <b>صورة السند</b>.")
     else:
-        _instruction = " قم بتحويل المبلغ، ثم أرسل <b>صورة سند الحوالة</b> هنا."
+        _instruction = (" Transfer the amount, then send a <b>photo of the transfer receipt</b> here." if get_current_locale() == "en" else " قم بتحويل المبلغ، ثم أرسل <b>صورة سند الحوالة</b> هنا.")
 
     _account_block = "\n".join(account_info_display_lines(pm.name, pm.account_info))
 
     _entered_txt, _usd_txt = _topup_display(data)
     await call.message.edit_text(
-        f" <b>{pm.name}</b>\n\n"
-        f" المبلغ: <b>{_entered_txt}</b>\n\n"
-        f" <b>رقم الحساب / التعليمات:</b>\n"
-        f"{_account_block}\n\n"
-        f" {_instruction}",
+        ((f" <b>{_pm_display_name(pm)}</b>\n\n" + f" Amount: <b>{_entered_txt}</b>\n\n" + f" <b>Account number / Instructions:</b>\n" + f"{_account_block}\n\n" + f" {_instruction}") if get_current_locale() == "en" else (f" <b>{_pm_display_name(pm)}</b>\n\n" + f" المبلغ: <b>{_entered_txt}</b>\n\n" + f" <b>رقم الحساب / التعليمات:</b>\n" + f"{_account_block}\n\n" + f" {_instruction}")),
         parse_mode="HTML"
     )
     await state.set_state(BalanceStates.waiting_receipt)
@@ -869,25 +884,25 @@ async def pay_manual_txid(message: Message, state: FSMContext):
     pm_id = data.get("payment_method_id")
     pm_name = data.get("payment_method_name") or ""
     if not amount_raw or not pm_id:
-        await message.answer(" انتهت الجلسة. ابدأ الشحن من جديد.")
+        await message.answer((" The session has expired. Start the top-up again." if get_current_locale() == "en" else " انتهت الجلسة. ابدأ الشحن من جديد."))
         await state.clear()
         return
     kind = classify_txid_method(pm_name)
     if not kind:
-        await message.answer(" هذه الطريقة تحتاج صورة سند الحوالة - أرسل الصورة هنا.")
+        await message.answer((" This method needs a photo of the transfer receipt - send the photo here." if get_current_locale() == "en" else " هذه الطريقة تحتاج صورة سند الحوالة - أرسل الصورة هنا."))
         return
     txid = text
     if not validate_txid_format(kind, txid):
         if kind == "binance_pay":
-            hint = "ايدي عملية بينانس يبدأ بـ M_P_ - انسخه من تفاصيل التحويل في تطبيق بينانس."
+            hint = ("A Binance Pay ID starts with M_P_ - copy it from the transfer details in the Binance app." if get_current_locale() == "en" else "ايدي عملية بينانس يبدأ بـ M_P_ - انسخه من تفاصيل التحويل في تطبيق بينانس.")
         else:
-            hint = "رقم عملية ترون 64 حرفا (أرقام وحروف a-f) - انسخه من محفظتك."
-        await message.answer(f" رقم العملية غير صحيح. {hint}")
+            hint = ("A Tron TxID is 64 characters (digits and letters a-f) - copy it from your wallet." if get_current_locale() == "en" else "رقم عملية ترون 64 حرفا (أرقام وحروف a-f) - انسخه من محفظتك.")
+        await message.answer((f" Invalid transaction ID. {hint}") if get_current_locale() == "en" else (f" رقم العملية غير صحيح. {hint}"))
         return
     try:
         expected = Decimal(str(amount_raw))
     except Exception:
-        await message.answer(" انتهت الجلسة. ابدأ الشحن من جديد.")
+        await message.answer((" The session has expired. Start the top-up again." if get_current_locale() == "en" else " انتهت الجلسة. ابدأ الشحن من جديد."))
         await state.clear()
         return
     # Ensure the replay-protection table exists (no-op if Alembic made it).
@@ -900,7 +915,7 @@ async def pay_manual_txid(message: Message, state: FSMContext):
             select(VerifiedTransaction).where(VerifiedTransaction.txid == txid)
         )).scalar_one_or_none()
         if used is not None:
-            await message.answer(" هذا الايدي مستخدم من قبل - لا يمكن شحن الرصيد به مرة أخرى.")
+            await message.answer((" This ID was already used - the balance cannot be topped up with it again." if get_current_locale() == "en" else " هذا الايدي مستخدم من قبل - لا يمكن شحن الرصيد به مرة أخرى."))
             return
     try:
         if kind == "binance_pay":
@@ -909,24 +924,24 @@ async def pay_manual_txid(message: Message, state: FSMContext):
             ok, received, reason = await verify_tron_usdt_txid(txid, expected)
     except Exception as e:
         logger.warning("TxID verify failed for %s: %s", txid, e)
-        await message.answer(" تعذر التحقق الآن - حاول بعد دقيقة، أو أرسل صورة السند.")
+        await message.answer((" Verification failed for now - try again in a minute, or send a receipt photo." if get_current_locale() == "en" else " تعذر التحقق الآن - حاول بعد دقيقة، أو أرسل صورة السند."))
         return
     if not ok:
         if reason == "not_found":
-            await message.answer(" لم أجد هذه العملية بعد - تأكد من نسخ الايدي كاملا، وإن كنت حوّلت للتو انتظر دقيقة ثم أعد إرساله.")
+            await message.answer((" I have not found this transaction yet - make sure you copied the full ID, and if you just transferred, wait a minute then resend it." if get_current_locale() == "en" else " لم أجد هذه العملية بعد - تأكد من نسخ الايدي كاملا، وإن كنت حوّلت للتو انتظر دقيقة ثم أعد إرساله."))
         elif reason == "wrong_receiver":
-            await message.answer(" هذه العملية لم تصل إلى حساب المتجر - تأكد أنك حوّلت إلى الرقم/العنوان الصحيح.")
+            await message.answer((" This transaction did not reach the store account - make sure you transferred to the correct number/address." if get_current_locale() == "en" else " هذه العملية لم تصل إلى حساب المتجر - تأكد أنك حوّلت إلى الرقم/العنوان الصحيح."))
         elif reason == "amount_low":
             arrived = f"${received}" if received is not None else "مبلغ أقل"
-            await message.answer(f" المبلغ المحوَّل ({arrived}) أقل من المطلوب (${expected}) - أكمل الفرق بعملية جديدة أو أرسل صورة السند.")
+            await message.answer((f" The transferred amount ({arrived}) is less than required (${expected}) - complete the difference with a new transaction or send a receipt photo.") if get_current_locale() == "en" else (f" المبلغ المحوَّل ({arrived}) أقل من المطلوب (${expected}) - أكمل الفرق بعملية جديدة أو أرسل صورة السند."))
         elif reason == "wrong_type":
-            await message.answer(" هذه العملية ليست تحويل Binance Pay بين مستخدمين - تأكد من الايدي.")
+            await message.answer((" This transaction is not a Binance Pay transfer between users - check the ID." if get_current_locale() == "en" else " هذه العملية ليست تحويل Binance Pay بين مستخدمين - تأكد من الايدي."))
         elif reason == "tx_failed":
-            await message.answer(" هذه العملية موجودة لكنها فاشلة على الشبكة - تحقق من محفظتك.")
+            await message.answer((" This transaction exists but failed on the network - check your wallet." if get_current_locale() == "en" else " هذه العملية موجودة لكنها فاشلة على الشبكة - تحقق من محفظتك."))
         elif reason == "not_configured":
-            await message.answer(" التحقق التلقائي غير مفعّل بعد - أرسل صورة السند.")
+            await message.answer((" Automatic verification is not enabled yet - send a receipt photo." if get_current_locale() == "en" else " التحقق التلقائي غير مفعّل بعد - أرسل صورة السند."))
         else:
-            await message.answer(" تعذر التحقق الآن - حاول بعد دقيقة، أو أرسل صورة السند.")
+            await message.answer((" Verification failed for now - try again in a minute, or send a receipt photo." if get_current_locale() == "en" else " تعذر التحقق الآن - حاول بعد دقيقة، أو أرسل صورة السند."))
         return
     # Record the TxID first (unique): a second use is rejected even if credit fails below.
     try:
@@ -937,15 +952,15 @@ async def pay_manual_txid(message: Message, state: FSMContext):
             ))
             await session.commit()
     except IntegrityError:
-        await message.answer(" هذا الايدي مستخدم من قبل - لا يمكن شحن الرصيد به مرة أخرى.")
+        await message.answer((" This ID was already used - the balance cannot be topped up with it again." if get_current_locale() == "en" else " هذا الايدي مستخدم من قبل - لا يمكن شحن الرصيد به مرة أخرى."))
         return
     except Exception as e:
         logger.warning("VerifiedTransaction insert failed for %s: %s", txid, e)
-        await message.answer(" تم التحقق لكن تعذر تسجيل العملية - تواصل مع الدعم.")
+        await message.answer((" Verified, but the transaction could not be recorded - contact support." if get_current_locale() == "en" else " تم التحقق لكن تعذر تسجيل العملية - تواصل مع الدعم."))
         return
     credited, _msg = await admin_balance_change(message.from_user.id, received)
     if not credited:
-        await message.answer(" تم التحقق من العملية وسُجلت، لكن تعذر شحن الرصيد - تواصل مع الدعم وسيتم الشحن يدويا.")
+        await message.answer((" The transaction was verified and recorded, but the balance could not be topped up - contact support and it will be topped up manually." if get_current_locale() == "en" else " تم التحقق من العملية وسُجلت، لكن تعذر شحن الرصيد - تواصل مع الدعم وسيتم الشحن يدويا."))
         await state.clear()
         return
     # New balance for the confirmation.
@@ -958,10 +973,9 @@ async def pay_manual_txid(message: Message, state: FSMContext):
     except Exception:
         new_balance = None
     _entered_txt, _usd_txt = _topup_display(data)
-    _bal_line = f"\n رصيدك الآن: <b>${new_balance}</b>" if new_balance is not None else ""
+    _bal_line = (f"\n Your balance now: <b>${new_balance}</b>" if get_current_locale() == "en" else f"\n رصيدك الآن: <b>${new_balance}</b>") if new_balance is not None else ""
     await message.answer(
-        f" تم التحقق من العملية!\n\n"
-        f" شُحن رصيدك بـ <b>${received}</b> (المطلوب كان {_entered_txt}).{_bal_line}",
+        ((f" Transaction verified!\n\n" + f" Your balance was topped up by <b>${received}</b> (requested: {_entered_txt}).{_bal_line}") if get_current_locale() == "en" else (f" تم التحقق من العملية!\n\n" + f" شُحن رصيدك بـ <b>${received}</b> (المطلوب كان {_entered_txt}).{_bal_line}")),
         parse_mode="HTML",
     )
     for admin_id in _get_admin_ids_topup():
@@ -987,7 +1001,7 @@ async def pay_manual_receipt(message: Message, state: FSMContext):
     data = await state.get_data()
     amount = data.get("amount")
     if not amount:
-        await message.answer(" انتهت الجلسة. ابدأ من جديد.")
+        await message.answer((" The session has expired. Start again." if get_current_locale() == "en" else " انتهت الجلسة. ابدأ من جديد."))
         await state.clear()
         return
 
@@ -1012,7 +1026,7 @@ async def pay_manual_receipt(message: Message, state: FSMContext):
             req_id = req.id
     except Exception as e:
         _topup_logger.exception("TopUp create failed: %s", e)
-        await message.answer(" حدث خطأ. حاول لاحقاً.")
+        await message.answer((" An error occurred. Please try again later." if get_current_locale() == "en" else " حدث خطأ. حاول لاحقاً."))
         await state.clear()
         return
 
@@ -1046,14 +1060,10 @@ async def pay_manual_receipt(message: Message, state: FSMContext):
 
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
     await message.answer(
-        f" <b>تم إرسال طلبك بنجاح!</b>\n\n"
-        f" رقم الطلب: <code>#{req_id}</code>\n"
-        f" المبلغ: <b>{_entered_txt} ({_usd_txt})</b>\n\n"
-        f" <i>سيتم مراجعة الحوالة والتأكيد خلال دقائق.</i>\n"
-        f" <i>ستصلك رسالة عند الموافقة.</i>",
+        ((f" <b>Your request was sent successfully!</b>\n\n" + f" Order number: <code>#{req_id}</code>\n" + f" Amount: <b>{_entered_txt} ({_usd_txt})</b>\n\n" + f" <i>The transfer will be reviewed and confirmed within minutes.</i>\n" + f" <i>You will receive a message when it is approved.</i>") if get_current_locale() == "en" else (f" <b>تم إرسال طلبك بنجاح!</b>\n\n" + f" رقم الطلب: <code>#{req_id}</code>\n" + f" المبلغ: <b>{_entered_txt} ({_usd_txt})</b>\n\n" + f" <i>سيتم مراجعة الحوالة والتأكيد خلال دقائق.</i>\n" + f" <i>ستصلك رسالة عند الموافقة.</i>")),
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=" عرض الملف الشخصي", callback_data="profile", style="primary")]
+            [InlineKeyboardButton(text=("👤 View profile" if get_current_locale() == "en" else "👤 عرض الملف الشخصي"), callback_data="profile", style="primary")]
         ])
     )
     await state.clear()

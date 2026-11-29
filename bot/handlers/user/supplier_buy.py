@@ -1,4 +1,4 @@
-"""Supplier product purchase flow."""
+﻿"""Supplier product purchase flow."""
 from __future__ import annotations
 
 import logging
@@ -118,11 +118,27 @@ def _quantity_keyboard(product_id: int, max_qty: int, supplier_id: int = 0) -> I
         style="primary",
     )])
     rows.append([InlineKeyboardButton(
-        text="رجوع",
+        text=("🔙 Back" if get_current_locale() == "en" else "🔙 رجوع"),
         callback_data=f"sv_prod:{supplier_id}:{product_id}",
         style="primary",
     )])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _pm_display_name(pm):
+    """Display name for a payment method: English/Arabic + icon (display only)."""
+    _name = (getattr(pm, "name", "") or "")
+    if "بايننس" in _name or "Binance" in _name:
+        return "🟡 Binance" if get_current_locale() == "en" else "🟡 بايننس (Binance)"
+    if "كريبتو" in _name or "USDT" in _name or "TRC20" in _name:
+        return "💰 Crypto USDT (TRC20)" if get_current_locale() == "en" else "💰 كريبتو USDT (TRC20)"
+    if "الكريمي" in _name:
+        return "🏦 Al-Kuraimi Bank" if get_current_locale() == "en" else "🏦 بنك الكريمي"
+    if "جيب" in _name:
+        return "👛 Jeeb Wallet" if get_current_locale() == "en" else "👛 محفظة جيب"
+    if "موبايل موني" in _name:
+        return "📱 Mobile Money Wallet" if get_current_locale() == "en" else "📱 محفظة موبايل موني"
+    return _name
 
 
 def _payment_keyboard(product_id: int, qty: int, total: Decimal,
@@ -148,13 +164,13 @@ def _payment_keyboard(product_id: int, qty: int, total: Decimal,
         if style not in {"success", "primary", "danger"}:
             style = "primary"
         rows.append([InlineKeyboardButton(
-            text=pm.name,
+            text=_pm_display_name(pm),
             callback_data=f"sb_pay:{product_id}:{qty}:{pm.id}",
             style=style,
         )])
 
     rows.append([InlineKeyboardButton(
-        text="رجوع",
+        text=("🔙 Back" if get_current_locale() == "en" else "🔙 رجوع"),
         callback_data=f"sv_prod:{supplier_id}:{product_id}",
         style="primary",
     )])
@@ -302,19 +318,19 @@ async def supplier_buy_qty_manual(call: CallbackQuery, state: FSMContext) -> Non
     await state.set_state(SupplierBuy.waiting_manual_quantity)
 
     text = NL.join([
-        "<b>ادخال كمية مخصصة</b>",
+        ("<b>Enter custom quantity</b>" if get_current_locale() == "en" else "<b>ادخال كمية مخصصة</b>"),
         "====================",
-        f"الحد الاقصى: <b>{max_qty}</b>",
+        (f"Maximum: <b>{max_qty}</b>" if get_current_locale() == "en" else f"الحد الاقصى: <b>{max_qty}</b>"),
         "",
-        "ارسل الرقم المطلوب:",
+        ("Send the required number:" if get_current_locale() == "en" else "ارسل الرقم المطلوب:"),
         "",
-        "للالغاء: /cancel",
+        ("To cancel: /cancel" if get_current_locale() == "en" else "للالغاء: /cancel"),
     ])
 
     try:
         await call.message.edit_text(text, parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="رجوع", callback_data=f"sv_prod:{supplier_id}:{product_id}", style="primary"),
+                InlineKeyboardButton(text=("🔙 Back" if get_current_locale() == "en" else "🔙 رجوع"), callback_data=f"sv_prod:{supplier_id}:{product_id}", style="primary"),
             ]]))
     except TelegramBadRequest:
         pass
@@ -327,7 +343,7 @@ async def supplier_buy_qty_manual_receive(message: Message, state: FSMContext) -
 
     if raw == "/cancel":
         await state.clear()
-        await message.answer("تم الالغاء.")
+        await message.answer("❌ Cancelled." if get_current_locale() == "en" else "تم الالغاء.")
         return
 
     try:
@@ -598,25 +614,25 @@ async def supplier_buy_wallet(call: CallbackQuery, state: FSMContext) -> None:
     _account_lines = account_info_display_lines(pm.name, pm.account_info)
     if _txid_kind:
         _steps = [
-            "1) حوّل المبلغ للحساب اعلاه.",
-            "2) أرسل <b>ايدي العملية (TxID)</b> هنا — انسخه من تطبيق بينانس/محفظتك.",
+            ("1) Transfer the amount to the account above." if get_current_locale() == "en" else "1) حوّل المبلغ للحساب اعلاه."),
+            ("2) Send the <b>transaction ID (TxID)</b> here — copy it from your Binance app/wallet." if get_current_locale() == "en" else "2) أرسل <b>ايدي العملية (TxID)</b> هنا — انسخه من تطبيق بينانس/محفظتك."),
             "",
-            " <i>أرسل الايدي فقط بدون أي نص إضافي. سيتم التحقق تلقائيا.</i>",
+            (" <i>Send the ID only, without any extra text. It will be verified automatically.</i>" if get_current_locale() == "en" else " <i>أرسل الايدي فقط بدون أي نص إضافي. سيتم التحقق تلقائيا.</i>"),
         ]
     else:
         _steps = [
-            "1) حوّل المبلغ للحساب اعلاه.",
-            "2) ارسل <b>صورة سند الحوالة</b> هنا.",
+            ("1) Transfer the amount to the account above." if get_current_locale() == "en" else "1) حوّل المبلغ للحساب اعلاه."),
+            ("2) Send a <b>photo of the transfer receipt</b> here." if get_current_locale() == "en" else "2) ارسل <b>صورة سند الحوالة</b> هنا."),
             "",
-            "سيتم التحقق بواسطة الادارة.",
+            ("It will be verified by the administration." if get_current_locale() == "en" else "سيتم التحقق بواسطة الادارة."),
         ]
 
     text = NL.join([
-        f"<b>{pm.name}</b>",
+        f"<b>{_pm_display_name(pm)}</b>",
         "====================",
-        f"المبلغ المطلوب: <b>{_fmt(total)}</b>",
+        (f"Amount due: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f"المبلغ المطلوب: <b>{_fmt(total)}</b>"),
         "",
-        "<b>بيانات الحساب:</b>",
+        ("<b>Account details:</b>" if get_current_locale() == "en" else "<b>بيانات الحساب:</b>"),
         *_account_lines,
         "",
         "====================",
@@ -626,7 +642,7 @@ async def supplier_buy_wallet(call: CallbackQuery, state: FSMContext) -> None:
     try:
         await call.message.edit_text(text, parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="الغاء", callback_data=f"sv_prod:{supplier_id}:{product_id}", style="danger"),
+                InlineKeyboardButton(text=("❌ Cancel" if get_current_locale() == "en" else "❌ إلغاء"), callback_data=f"sv_prod:{supplier_id}:{product_id}", style="danger"),
             ]]))
     except TelegramBadRequest:
         pass
