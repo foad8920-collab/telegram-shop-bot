@@ -18,6 +18,7 @@ from bot.database.models.main import (
     SupplierOrder, SupplierProduct, Supplier, User,
 )
 from bot.states import SupplierBuy
+from bot.i18n import get_user_locale
 from bot.misc.services.updates_channel import send_purchase_post
 from bot.misc import EnvKeys
 
@@ -212,18 +213,18 @@ async def supplier_send_content_receive(message: Message, state: FSMContext) -> 
     # Send to buyer
     bot: Bot = message.bot
     buyer_text = NL.join([
-        f"{chr(0x1F381)} <b>تم تسليم طلبك بنجاح!</b>",
+        (f"{chr(0x1F381)} <b>Your order has been delivered successfully!</b>" if get_user_locale(buyer_id) == "en" else f"{chr(0x1F381)} <b>تم تسليم طلبك بنجاح!</b>"),
         "====================",
-        f"المنتج: <b>{product_name}</b>",
-        f"الكمية: <b>{quantity}</b>",
-        f"رقم الطلب: <code>#{order_id}</code>",
+        (f"Product: <b>{product_name}</b>" if get_user_locale(buyer_id) == "en" else f"المنتج: <b>{product_name}</b>"),
+        (f"Quantity: <b>{quantity}</b>" if get_user_locale(buyer_id) == "en" else f"الكمية: <b>{quantity}</b>"),
+        (f"Order number: <code>#{order_id}</code>" if get_user_locale(buyer_id) == "en" else f"رقم الطلب: <code>#{order_id}</code>"),
         "====================",
-        f"<b>{chr(0x1F4CB)} التفاصيل:</b>",
+        (f"<b>{chr(0x1F4CB)} Details:</b>" if get_user_locale(buyer_id) == "en" else f"<b>{chr(0x1F4CB)} التفاصيل:</b>"),
         "",
         content,
         "",
         "====================",
-        f"{chr(0x1F4A1)} احتفظ بهذه الرسالة.",
+        (f"{chr(0x1F4A1)} Keep this message." if get_user_locale(buyer_id) == "en" else f"{chr(0x1F4A1)} احتفظ بهذه الرسالة."),
     ])
 
     try:
@@ -232,7 +233,7 @@ async def supplier_send_content_receive(message: Message, state: FSMContext) -> 
             text=buyer_text,
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="رجوع للمتجر", callback_data="shop", style="primary"),
+                InlineKeyboardButton(text=(chr(0x1F519) + " Back to store" if get_user_locale(buyer_id) == "en" else chr(0x1F519) + " رجوع للمتجر"), callback_data="shop", style="primary"),
             ]]),
         )
     except Exception as e:
@@ -398,12 +399,12 @@ async def supplier_reject_reason_receive(message: Message, state: FSMContext) ->
     # Send to buyer
     bot: Bot = message.bot
     buyer_text = NL.join([
-        f"{chr(0x274C)} <b>ناسف، لم يتم تسليم طلبك.</b>",
+        (f"{chr(0x274C)} <b>Sorry, your order could not be delivered.</b>" if get_user_locale(buyer_id) == "en" else f"{chr(0x274C)} <b>ناسف، لم يتم تسليم طلبك.</b>"),
         "====================",
-        f"المنتج: <b>{product_name}</b>",
-        f"رقم الطلب: <code>#{order_id}</code>",
+        (f"Product: <b>{product_name}</b>" if get_user_locale(buyer_id) == "en" else f"المنتج: <b>{product_name}</b>"),
+        (f"Order number: <code>#{order_id}</code>" if get_user_locale(buyer_id) == "en" else f"رقم الطلب: <code>#{order_id}</code>"),
         "====================",
-        f"<b>السبب:</b>",
+        (f"<b>Reason:</b>" if get_user_locale(buyer_id) == "en" else f"<b>السبب:</b>"),
         "",
         reason,
         "",
@@ -411,7 +412,7 @@ async def supplier_reject_reason_receive(message: Message, state: FSMContext) ->
     ])
 
     if refund_amount > 0:
-        buyer_text += NL + f"{chr(0x1F4B0)} تم ارجاع <b>{_fmt(refund_amount)}</b> الى رصيدك."
+        buyer_text += NL + (f"{chr(0x1F4B0)} <b>{_fmt(refund_amount)}</b> has been refunded to your balance." if get_user_locale(buyer_id) == "en" else f"{chr(0x1F4B0)} تم ارجاع <b>{_fmt(refund_amount)}</b> الى رصيدك.")
 
     try:
         await bot.send_message(
@@ -419,7 +420,7 @@ async def supplier_reject_reason_receive(message: Message, state: FSMContext) ->
             text=buyer_text,
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="رجوع للمتجر", callback_data="shop", style="primary"),
+                InlineKeyboardButton(text=(chr(0x1F519) + " Back to store" if get_user_locale(buyer_id) == "en" else chr(0x1F519) + " رجوع للمتجر"), callback_data="shop", style="primary"),
             ]]),
         )
     except Exception as e:
