@@ -105,6 +105,7 @@ class User(Database.BASE):
     registration_date: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now())
     is_blocked: Mapped[Optional[bool]] = mapped_column(Boolean, default=False, index=True)
+    email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, unique=True, index=True)
     user_operations: Mapped[list["Operations"]] = relationship(
         "Operations", back_populates="user_telegram_id", lazy='raise')
     user_goods: Mapped[list["BoughtGoods"]] = relationship(

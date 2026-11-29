@@ -30,15 +30,20 @@ Features (v1):
     changed here -- get_currency_rates / convert_price from
     bot.database.methods.transactions are reused as-is.
 """
+import asyncio
 import base64
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
+import smtplib
 import time
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
+from email.message import EmailMessage
 from urllib.parse import parse_qs, urlencode
 
 from sqlalchemy import func as sa_func
@@ -754,6 +759,259 @@ async def shop_auth_logout(request: Request):
     resp.delete_cookie(_AUTH_COOKIE, path="/")
     return resp
 
+# --- Shop login (email magic link + Google) -----------------------------------
+# v12: customers without Telegram can log in with an email magic link (no
+# password) or with Google (one tap). Their accounts are rows in the SAME
+# users table with a negative telegram_id (real Telegram ids are positive,
+# so they can never collide) + the email column; every money path
+# (balance, Operations, TopUpRequest, orders) keys off telegram_id, so it
+# works unchanged for them. Linking to a Telegram account later is possible
+# (same email), but not built yet.
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_MAGIC_MAX_AGE = 1800
+_GOOGLE_STATE_MAX_AGE = 600
+_GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+_GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+_GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+_GOOGLE_SCOPES = "openid email profile"
+
+
+def _env_str(key):
+    return (os.environ.get(key) or "").strip()
+
+
+def _google_configured():
+    return bool(_env_str("GOOGLE_CLIENT_ID") and _env_str("GOOGLE_CLIENT_SECRET"))
+
+
+def _mail_configured():
+    return bool(_env_str("SHOP_MAIL_USER") and _env_str("SHOP_MAIL_APP_PASSWORD"))
+
+
+def _magic_signer():
+    from itsdangerous import URLSafeTimedSerializer
+
+    return URLSafeTimedSerializer(EnvKeys.SECRET_KEY, salt="shop-magic-link")
+
+
+def _google_state_signer():
+    from itsdangerous import URLSafeTimedSerializer
+
+    return URLSafeTimedSerializer(EnvKeys.SECRET_KEY, salt="shop-google-state")
+
+
+def _issue_auth_cookie(tid, name):
+    return _auth_signer().dumps({"tid": tid, "name": name})
+
+
+def _login_redirect(tid, name):
+    resp = RedirectResponse(url="/shop", status_code=302)
+    resp.set_cookie(
+        _AUTH_COOKIE, _issue_auth_cookie(tid, name), max_age=_AUTH_MAX_AGE, path="/",
+        httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax",
+    )
+    return resp
+
+
+async def _find_or_create_email_user(session, email):
+    """Find the users row for an email, or create one (negative telegram_id)."""
+    email = (email or "").strip().lower()
+    row = (await session.execute(
+        select(User).where(User.email == email)
+    )).scalars().first()
+    if row is not None:
+        return row
+    for _attempt in range(2):
+        lowest = (await session.execute(
+            select(sa_func.min(User.telegram_id))
+        )).scalar()
+        new_id = (lowest - 1) if (lowest is not None and lowest <= 0) else -1
+        row = User(telegram_id=new_id, email=email, language_code="ar")
+        session.add(row)
+        try:
+            await session.commit()
+            return row
+        except IntegrityError:
+            await session.rollback()
+            row = (await session.execute(
+                select(User).where(User.email == email)
+            )).scalars().first()
+            if row is not None:
+                return row
+    raise RuntimeError("could not create email user")
+
+
+def _send_magic_link(to_email, link):
+    """Send the magic-link email via Gmail SMTP. Returns True on success."""
+    user = _env_str("SHOP_MAIL_USER")
+    password = _env_str("SHOP_MAIL_APP_PASSWORD")
+    if not user or not password:
+        return False
+    msg = EmailMessage()
+    msg["Subject"] = "رابط الدخول إلى منصة اليمن الإلكترونية"
+    msg["From"] = f"منصة اليمن الإلكترونية <{user}>"
+    msg["To"] = to_email
+    msg.set_content(
+        "مرحباً،\n\n"
+        "للدخول إلى متجر منصة اليمن الإلكترونية اضغط الرابط التالي (صالح 30 دقيقة):\n"
+        f"{link}\n\n"
+        "إن لم تطلب هذا الرابط فتجاهل هذه الرسالة.\n\n"
+        "====================\n\n"
+        "Hello,\n\n"
+        "To sign in to Yemen Subscriptions store, click the link below (valid for 30 minutes):\n"
+        f"{link}\n\n"
+        "If you did not request this link, ignore this email.\n"
+    )
+    try:
+        with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
+            server.starttls()
+            server.login(user, password)
+            server.send_message(msg)
+        return True
+    except Exception:
+        logger.exception("shop magic-link email failed")
+        return False
+
+
+def _google_exchange_code(code, redirect_uri):
+    """Exchange an auth code for tokens. Returns the access token or None."""
+    body = urlencode({
+        "code": code,
+        "client_id": _env_str("GOOGLE_CLIENT_ID"),
+        "client_secret": _env_str("GOOGLE_CLIENT_SECRET"),
+        "redirect_uri": redirect_uri,
+        "grant_type": "authorization_code",
+    }).encode()
+    req = urllib.request.Request(_GOOGLE_TOKEN_URL, data=body, method="POST")
+    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception:
+        logger.exception("shop google token exchange failed")
+        return None
+    return (data.get("access_token") or None) if isinstance(data, dict) else None
+
+
+def _google_userinfo(access_token):
+    """Fetch the Google profile. Returns (email, name, verified) or None."""
+    req = urllib.request.Request(_GOOGLE_USERINFO_URL, method="GET")
+    req.add_header("Authorization", "Bearer " + access_token)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception:
+        logger.exception("shop google userinfo failed")
+        return None
+    if not isinstance(data, dict):
+        return None
+    email = (data.get("email") or "").strip().lower()
+    if not email or not _EMAIL_RE.match(email):
+        return None
+    if data.get("email_verified") is not True:
+        return None
+    name = (data.get("name") or "").strip() or email.split("@")[0]
+    return (email, name, True)
+
+
+def _login_page(request, error=None, sent=False):
+    return templates.TemplateResponse(request, "shop/login.html", {
+        "auth": _shop_auth(request),
+        "google_ok": _google_configured(),
+        "mail_ok": _mail_configured(),
+        "error": error,
+        "sent": sent,
+    })
+
+
+async def shop_login(request: Request):
+    if _shop_auth(request) is not None:
+        return RedirectResponse(url="/shop", status_code=302)
+    return _login_page(request)
+
+
+async def shop_auth_email(request: Request):
+    """POST /shop/auth/email — send the magic link."""
+    if not _mail_configured():
+        return _login_page(request, error="الدخول بالإيميل غير مفعّل بعد — استخدم تليجرام أو Google.")
+    body = await request.body()
+    data = parse_qs(body.decode("utf-8", "replace"))
+    email = (data.get("email", [""])[0] or "").strip().lower()
+    if not _EMAIL_RE.match(email):
+        return _login_page(request, error="اكتب بريداً إلكترونياً صحيحاً.")
+    token = _magic_signer().dumps({"email": email})
+    link = f"{request.base_url}shop/auth/email/callback?token={token}"
+    ok = await asyncio.to_thread(_send_magic_link, email, link)
+    if not ok:
+        return _login_page(request, error="تعذّر إرسال البريد الآن — حاول مجدداً بعد قليل.")
+    return _login_page(request, sent=True)
+
+
+async def shop_auth_email_callback(request: Request):
+    """GET /shop/auth/email/callback?token=... — verify and log in."""
+    token = request.query_params.get("token") or ""
+    try:
+        payload = _magic_signer().loads(token, max_age=_MAGIC_MAX_AGE)
+        email = (payload.get("email") or "").strip().lower()
+    except Exception:
+        return _login_page(request, error="انتهت صلاحية الرابط أو أنه غير صحيح — اطلب رابطاً جديداً.")
+    if not _EMAIL_RE.match(email):
+        return _login_page(request, error="الرابط غير صحيح — اطلب رابطاً جديداً.")
+    try:
+        async with Database().session() as session:
+            user = await _find_or_create_email_user(session, email)
+    except Exception:
+        logger.exception("shop magic-link login failed")
+        return _login_page(request, error="تعذّر تسجيل الدخول. حاول لاحقاً.")
+    return _login_redirect(user.telegram_id, email.split("@")[0])
+
+
+async def shop_auth_google(request: Request):
+    """GET /shop/auth/google — redirect to Google's consent screen."""
+    if not _google_configured():
+        return _login_page(request, error="الدخول عبر Google غير مفعّل بعد — استخدم تليجرام أو الإيميل.")
+    redirect_uri = f"{request.base_url}shop/auth/google/callback"
+    state = _google_state_signer().dumps({"t": int(time.time())})
+    params = urlencode({
+        "client_id": _env_str("GOOGLE_CLIENT_ID"),
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": _GOOGLE_SCOPES,
+        "state": state,
+        "prompt": "select_account",
+    })
+    return RedirectResponse(url=f"{_GOOGLE_AUTH_URL}?{params}", status_code=302)
+
+
+async def shop_auth_google_callback(request: Request):
+    """GET /shop/auth/google/callback?code=...&state=... — verify and log in."""
+    if not _google_configured():
+        return _login_page(request, error="الدخول عبر Google غير مفعّل بعد.")
+    code = request.query_params.get("code") or ""
+    state = request.query_params.get("state") or ""
+    try:
+        _google_state_signer().loads(state, max_age=_GOOGLE_STATE_MAX_AGE)
+    except Exception:
+        return _login_page(request, error="انتهت صلاحية جلسة الدخول — حاول مجدداً.")
+    if not code:
+        return _login_page(request, error="ألغيت عملية الدخول عبر Google — حاول مجدداً.")
+    redirect_uri = f"{request.base_url}shop/auth/google/callback"
+    access_token = await asyncio.to_thread(_google_exchange_code, code, redirect_uri)
+    if not access_token:
+        return _login_page(request, error="تعذّر التواصل مع Google الآن — حاول مجدداً.")
+    info = await asyncio.to_thread(_google_userinfo, access_token)
+    if info is None:
+        return _login_page(request, error="تعذّر تأكيد بريد Google — حاول مجدداً.")
+    email, name, _verified = info
+    try:
+        async with Database().session() as session:
+            user = await _find_or_create_email_user(session, email)
+    except Exception:
+        logger.exception("shop google login failed")
+        return _login_page(request, error="تعذّر تسجيل الدخول. حاول لاحقاً.")
+    return _login_redirect(user.telegram_id, name)
+
+
 TOPUP_MAX_USD = Decimal("10000")
 TOPUP_STATUS_AR = {"pending": "قيد المراجعة", "approved": "تم الشحن", "rejected": "مرفوض"}
 _TXID_ERROR_AR = {
@@ -1130,6 +1388,11 @@ shop_routes = [
     Route("/favicon.ico", _favicon, methods=["GET", "HEAD"]),
     Route("/shop/auth/telegram", shop_auth_telegram, methods=["GET"]),
     Route("/shop/auth/logout", shop_auth_logout, methods=["GET"]),
+    Route("/shop/login", shop_login, methods=["GET", "HEAD"]),
+    Route("/shop/auth/email", shop_auth_email, methods=["POST"]),
+    Route("/shop/auth/email/callback", shop_auth_email_callback, methods=["GET"]),
+    Route("/shop/auth/google", shop_auth_google, methods=["GET"]),
+    Route("/shop/auth/google/callback", shop_auth_google_callback, methods=["GET"]),
     Route("/shop/wallet", shop_wallet, methods=["GET", "HEAD"]),
     Route("/shop/wallet/topup-txid", shop_wallet_topup_txid, methods=["POST"]),
     Route("/shop/wallet/topup-photo", shop_wallet_topup_photo, methods=["POST"]),
