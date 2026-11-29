@@ -15,8 +15,39 @@ a{color:var(--accent);text-decoration:none}
 .header{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid var(--card-border);flex-wrap:wrap}
 .brand{font-size:20px;font-weight:700;color:var(--text)}
 .sub{color:var(--muted);font-size:13px}
-.theme-btn{margin-inline-start:auto;padding:8px 14px;border-radius:20px;border:1px solid var(--card-border);background:var(--card);color:var(--text);cursor:pointer;font-size:14px}.auth{display:flex;align-items:center;gap:10px;margin-inline-start:auto}.auth-name{font-weight:700}.auth-balance{color:var(--muted);font-size:14px}.auth-logout{color:var(--muted);font-size:14px}.wallet-form input[type=number],.wallet-form input[type=text]{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}.wallet-form select{padding:10px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}.wallet-form input[type=file]{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}[data-theme="light"] .wallet-form input[type=number],[data-theme="light"] .wallet-form input[type=text],[data-theme="light"] .wallet-form select{background:#fff;color:var(--text)}
-.wrap{max-width:1100px;margin:0 auto;padding:16px 20px 40px}.layout{display:flex;gap:20px;max-width:1400px;margin:0 auto;padding:16px 20px 40px;align-items:flex-start}.sidebar{width:230px;flex:none;position:sticky;top:16px;display:flex;flex-direction:column}.side-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;margin-bottom:12px}.side-brand img{width:38px;height:38px;border-radius:50%}.side-link{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;color:var(--text);text-decoration:none;font-size:15px}.side-link:hover{background:rgba(47,140,255,.12)}.side-link.active{background:var(--accent-dark);color:#fff}.content{flex:1;min-width:0}.side-card{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:14px}.side-account{margin-bottom:12px}.side-name{font-weight:700;font-size:17px;margin-bottom:8px}.side-balance{font-size:14px;color:var(--muted);line-height:1.8}.side-logout{display:inline-block;margin-top:8px;color:var(--muted);font-size:14px}@media (max-width:900px){.layout{flex-direction:column;padding:12px 14px 30px}.sidebar{width:auto;position:static;display:flex;flex-direction:column;gap:10px;padding:0}.side-nav{display:flex;gap:6px;overflow-x:auto;padding:10px}.side-brand{display:none}.side-link{white-space:nowrap}}
+.theme-btn{margin-inline-start:auto;padding:8px 14px;border-radius:20px;border:1px solid var(--card-border);background:var(--card);color:var(--text);cursor:pointer;font-size:14px}.auth{display:flex;align-items:center;gap:10px;margin-inline-start:auto}.auth-name{font-weight:700}.auth-balance{color:var(--muted);font-size:14px}.auth-logout{color:var(--muted);font-size:14px}.mobile-balance{display:none}.wallet-form input[type=number],.wallet-form input[type=text]{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}.wallet-form select{padding:10px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}.wallet-form input[type=file]{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}[data-theme="light"] .wallet-form input[type=number],[data-theme="light"] .wallet-form input[type=text],[data-theme="light"] .wallet-form select{background:#fff;color:var(--text)}
+.wrap{max-width:1100px;margin:0 auto;padding:16px 20px 40px}.layout{display:flex;gap:20px;max-width:1400px;margin:0 auto;padding:16px 20px 40px;align-items:flex-start}.sidebar{width:230px;flex:none;position:sticky;top:16px;display:flex;flex-direction:column}.side-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;margin-bottom:12px}.side-brand img{width:38px;height:38px;border-radius:50%}.side-link{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;color:var(--text);text-decoration:none;font-size:15px}.side-link:hover{background:rgba(47,140,255,.12)}.side-link.active{background:var(--accent-dark);color:#fff}.content{flex:1;min-width:0}.side-card{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:14px}.side-account{margin-bottom:12px}.side-name{font-weight:700;font-size:17px;margin-bottom:8px}.side-balance{font-size:14px;color:var(--muted);line-height:1.8}.side-logout{display:inline-block;margin-top:8px;color:var(--muted);font-size:14px}.bottomnav{display:none}
+@media (max-width:900px){
+body{padding-bottom:calc(64px + env(safe-area-inset-bottom, 0px))}
+.layout{flex-direction:column;padding:12px 14px 30px}
+.sidebar{display:none}
+.header{padding:10px 14px;gap:8px}
+.sub{display:none}
+.brand{font-size:17px}
+.theme-btn{padding:7px 10px;font-size:13px}
+.mobile-balance{display:inline-flex;align-items:center;gap:4px;padding:7px 10px;border-radius:20px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:13px;font-weight:700}
+.bottomnav{display:flex;position:fixed;bottom:0;right:0;left:0;z-index:50;background:var(--card);border-top:1px solid var(--card-border);padding:4px 2px calc(4px + env(safe-area-inset-bottom, 0px))}
+.bottomnav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;padding:5px 2px;color:var(--muted);font-size:11px;line-height:1.3}
+.bottomnav a .ico{font-size:20px;line-height:1}
+.bottomnav a.active{color:var(--accent)}
+.search input[type=search]{flex:1 1 100%;min-width:0}
+.search select{flex:1 1 0;min-width:0}
+.chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
+.chip{white-space:nowrap}
+h1{font-size:20px}
+}
+@media (max-width:480px){
+.card{padding:10px}
+.card-name{font-size:14px}
+.thumb{width:44px;height:44px}
+.price .usd{font-size:16px}
+.price .sar,.price .yer{font-size:11px}
+.price{min-height:3.6em}
+.badge{font-size:11px;padding:2px 8px}
+.supplier,.category{font-size:12px}
+.synced{display:none}
+.fav{width:30px;height:30px}
+}
 .footer{max-width:1100px;margin:0 auto;padding:0 20px 30px;color:var(--muted);font-size:13px;line-height:1.8}
 h1{font-size:22px;margin:8px 0 14px}
 h2{font-size:18px;margin:26px 0 12px;border-bottom:1px solid var(--card-border);padding-bottom:6px}
@@ -28,9 +59,8 @@ h2{font-size:18px;margin:26px 0 12px;border-bottom:1px solid var(--card-border);
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
 .chip{padding:6px 12px;border:1px solid var(--card-border);border-radius:20px;color:var(--text);font-size:14px;background:transparent;font-family:inherit;cursor:pointer}
 .chip.active{background:var(--accent-dark);border-color:var(--accent-dark);color:#fff}
-.grid{display:grid;grid-template-columns:repeat(1,1fr);gap:14px}
-@media(min-width:480px){.grid{grid-template-columns:repeat(2,1fr)}}
-@media(min-width:768px){.grid{grid-template-columns:repeat(3,1fr)}}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+@media(min-width:768px){.grid{grid-template-columns:repeat(3,1fr);gap:14px}}
 @media(min-width:1024px){.grid{grid-template-columns:repeat(4,1fr)}}
 @media(min-width:1280px){.grid{grid-template-columns:repeat(5,1fr)}}
 .card{position:relative;display:flex;flex-direction:column;height:100%;background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:14px;color:var(--text);overflow:hidden;transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}
@@ -106,6 +136,7 @@ body.favs-only .card:not(.fav-on){display:none}
     <script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="YemenSubscriptionsBot" data-size="medium" data-auth-url="https://yemen-subscriptions-bot.onrender.com/shop/auth/telegram" data-request-access="write"></script>
   {% endif %}
   </div>
+  {% if auth and auth.balance %}<a class="mobile-balance" href="/shop/wallet">👛 {{ auth.balance.usd }}</a>{% endif %}
   <button type="button" class="theme-btn" id="themeToggle">الوضع: داكن</button>
 </header>
 <div class="layout">
@@ -133,6 +164,13 @@ body.favs-only .card:not(.fav-on){display:none}
   الشراء من الموقع قادم قريباً  للشراء الآن:
   <a href="https://t.me/YemenSubscriptionsBot">بوت التليجرام @YemenSubscriptionsBot</a>
 </footer>
+<nav class="bottomnav">
+<a href="/shop" class="{% if request.url.path == '/shop' %}active{% endif %}"><span class="ico">🛒</span><span>المتجر</span></a>
+<a href="/shop/orders" class="{% if request.url.path == '/shop/orders' %}active{% endif %}"><span class="ico">📦</span><span>طلباتي</span></a>
+<a href="/shop/wallet" class="{% if request.url.path == '/shop/wallet' %}active{% endif %}"><span class="ico">👛</span><span>المحفظة</span></a>
+<a href="/shop/account" class="{% if request.url.path == '/shop/account' %}active{% endif %}"><span class="ico">👤</span><span>حسابي</span></a>
+<a href="https://t.me/YemenSubscriptionsBot" target="_blank" rel="noopener"><span class="ico">💬</span><span>الدعم</span></a>
+</nav>
 <script>
 (function(){
   function paintTheme(){
