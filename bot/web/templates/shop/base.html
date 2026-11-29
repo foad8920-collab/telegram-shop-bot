@@ -15,7 +15,7 @@ a{color:var(--accent);text-decoration:none}
 .header{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid var(--card-border);flex-wrap:wrap}
 .brand{font-size:20px;font-weight:700;color:var(--text)}
 .sub{color:var(--muted);font-size:13px}
-.theme-btn{margin-inline-start:auto;padding:8px 14px;border-radius:20px;border:1px solid var(--card-border);background:var(--card);color:var(--text);cursor:pointer;font-size:14px}
+.theme-btn{margin-inline-start:auto;padding:8px 14px;border-radius:20px;border:1px solid var(--card-border);background:var(--card);color:var(--text);cursor:pointer;font-size:14px}.auth{display:flex;align-items:center;gap:10px;margin-inline-start:auto}.auth-name{font-weight:700}.auth-balance{color:var(--muted);font-size:14px}.auth-logout{color:var(--muted);font-size:14px}
 .wrap{max-width:1100px;margin:0 auto;padding:16px 20px 40px}
 .footer{max-width:1100px;margin:0 auto;padding:0 20px 30px;color:var(--muted);font-size:13px;line-height:1.8}
 h1{font-size:22px;margin:8px 0 14px}
@@ -101,6 +101,15 @@ body.favs-only .card:not(.fav-on){display:none}
 <header class="header">
   <a class="brand" href="/shop">منصة اليمن الإلكترونية</a>
   <span class="sub">متجر الاشتراكات الرقمية</span>
+  <div class="auth">
+  {% if auth %}
+    <span class="auth-name">{{ auth.name }}</span>
+    {% if auth.balance %}<span class="auth-balance">{{ auth.balance.usd }} | {{ auth.balance.sar }} | {{ auth.balance.yer }}</span>{% endif %}
+    <a class="auth-logout" href="/shop/auth/logout">خروج</a>
+  {% else %}
+    <script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="YemenSubscriptionsBot" data-size="medium" data-auth-url="https://yemen-subscriptions-bot.onrender.com/shop/auth/telegram" data-request-access="write"></script>
+  {% endif %}
+  </div>
   <button type="button" class="theme-btn" id="themeToggle">الوضع: داكن</button>
 </header>
 <main class="wrap">{% block content %}{% endblock %}</main>

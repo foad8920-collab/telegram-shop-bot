@@ -1,6 +1,6 @@
 """Customer catalog (v1, read-only) for the Yemen Subscriptions web store.
 
-Read-only: SELECT queries only, no auth, no writes, no session changes.
+Catalog is read-only; Telegram login (shop_auth_telegram) verifies the widget hash, creates the User row on first login, and stores a signed 30-day cookie. No other writes.
 Mounted by create_admin_app() in bot/web/admin.py via ``shop_routes``
 (imported inside create_admin_app, same pattern as ``export_routes``).
 
@@ -30,9 +30,12 @@ Features (v1):
     changed here -- get_currency_rates / convert_price from
     bot.database.methods.transactions are reused as-is.
 """
+import hashlib
+import hmac
 import logging
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING
 from urllib.parse import urlencode
@@ -47,7 +50,8 @@ from starlette.templating import Jinja2Templates
 
 from bot.database.main import Database
 from bot.database.methods.transactions import convert_price, get_currency_rates
-from bot.database.models.main import LocalSubscription, Supplier, SupplierProduct
+from bot.misc import EnvKeys
+from bot.database.models.main import LocalSubscription, Supplier, SupplierProduct, User
 
 logger = logging.getLogger(__name__)
 
@@ -247,7 +251,7 @@ def _sort_cards(cards, sort):
 def _not_found(request, message):
     return templates.TemplateResponse(
         request, "shop/detail.html",
-        {"title": "غير موجود", "item": None, "error": message},
+        {"title": "غير موجود", "item": None, "error": message, "auth": _shop_auth(request)},
         status_code=404,
     )
 
@@ -265,6 +269,7 @@ async def shop_catalog(request: Request):
         search_error = "كلمة البحث يجب أن تكون بين حرفين و50 حرفاً."
         q = ""
     tokens = _normalize_ar(q).split() if q else []
+    auth = _shop_auth(request)
     try:
         supplier_id = int(supplier_filter) if supplier_filter else None
     except ValueError:
@@ -467,6 +472,7 @@ async def shop_catalog(request: Request):
                             ],
                             "has_more": len(prods) > PAGE_SIZE,
                         })
+            auth = await _auth_with_balance(session, auth, rates)
     except Exception:
         logger.exception("shop catalog failed")
         return templates.TemplateResponse(
@@ -477,7 +483,7 @@ async def shop_catalog(request: Request):
              "supplier_filter": supplier_id, "category_filter": "",
              "sort": "", "section": "", "available_only": available_only,
              "search_error": search_error, "flat": flat, "flat_items": [],
-             "pagination": None, "has_more_local": False},
+             "pagination": None, "has_more_local": False, "auth": _shop_auth(request)},
         )
 
     return templates.TemplateResponse(
@@ -489,7 +495,7 @@ async def shop_catalog(request: Request):
          "category_filter": category_filter, "sort": sort, "section": section,
          "available_only": available_only, "search_error": search_error,
          "flat": flat, "flat_items": flat_items, "pagination": pagination,
-         "has_more_local": has_more_local},
+         "has_more_local": has_more_local, "auth": auth},
     )
 
 
@@ -499,6 +505,7 @@ async def shop_local_detail(request: Request):
     except (KeyError, TypeError, ValueError):
         return _not_found(request, "المنتج غير موجود.")
     rates = await get_currency_rates()
+    auth = _shop_auth(request)
     try:
         async with Database().session() as session:
             result = await session.execute(
@@ -530,13 +537,14 @@ async def shop_local_detail(request: Request):
                 "fav_key": f"local:{sub.id}",
                 "share_url": str(request.url),
             }
+            auth = await _auth_with_balance(session, auth, rates)
     except Exception:
         logger.exception("shop local detail failed")
         return _not_found(request, "تعذّر تحميل المنتج. حاول لاحقاً.")
     if not is_active:
         return _not_found(request, "هذا الاشتراك لم يعد متوفراً.")
     return templates.TemplateResponse(
-        request, "shop/detail.html", {"title": title, "item": item, "error": None},
+        request, "shop/detail.html", {"title": title, "item": item, "error": None, "auth": auth},
     )
 
 
@@ -547,6 +555,7 @@ async def shop_supplier_detail(request: Request):
     except (KeyError, TypeError, ValueError):
         return _not_found(request, "المنتج غير موجود.")
     rates = await get_currency_rates()
+    auth = _shop_auth(request)
     try:
         async with Database().session() as session:
             prod = await session.get(SupplierProduct, product_id)
@@ -562,6 +571,7 @@ async def shop_supplier_detail(request: Request):
             item = _supplier_card(prod, rates, supplier_name)
             item["description"] = description or "لا يوجد وصف."
             item["share_url"] = str(request.url)
+            auth = await _auth_with_balance(session, auth, rates)
     except Exception:
         logger.exception("shop supplier detail failed")
         return _not_found(request, "تعذّر تحميل المنتج. حاول لاحقاً.")
@@ -571,7 +581,7 @@ async def shop_supplier_detail(request: Request):
         return _not_found(request, "المنتج غير موجود.")
     return templates.TemplateResponse(
         request, "shop/detail.html",
-        {"title": item["name"], "item": item, "error": None},
+        {"title": item["name"], "item": item, "error": None, "auth": auth},
     )
 
 
@@ -587,6 +597,116 @@ async def _favicon(request: Request):
         return FileResponse(path, media_type="image/png")
     return Response(status_code=404)
 
+# --- Shop login (Telegram Login Widget) -------------------------------------
+# The widget (base.html) redirects here with the Telegram user data.
+# Verification follows core.telegram.org/widgets/login: the data-check-string
+# is all fields except hash, sorted by key, joined with newlines; the key is
+# SHA256(bot token); the digest is HMAC-SHA256. The login state lives in a
+# separate signed cookie (30 days) so it does not touch the admin panel
+# session (30 minutes) or the bot handlers.
+_AUTH_COOKIE = "shop_auth"
+_AUTH_MAX_AGE = 30 * 24 * 3600
+_AUTH_SALT = "shop-auth"
+
+
+def _auth_signer():
+    from itsdangerous import URLSafeTimedSerializer
+
+    return URLSafeTimedSerializer(EnvKeys.SECRET_KEY, salt=_AUTH_SALT)
+
+
+def _shop_auth(request):
+    """Read the signed shop cookie: {"tid": telegram_id, "name": ...}."""
+    raw = request.cookies.get(_AUTH_COOKIE)
+    if not raw:
+        return None
+    try:
+        data = _auth_signer().loads(raw, max_age=_AUTH_MAX_AGE)
+    except Exception:
+        return None
+    try:
+        tid = int(data.get("tid"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    name = (data.get("name") or "").strip()
+    if not name:
+        name = f"user {tid}"
+    return {"telegram_id": tid, "name": name, "balance": None}
+
+
+async def _auth_with_balance(session, auth, rates):
+    """Attach the bot balance (same users table) to the auth dict."""
+    if auth is None:
+        return None
+    try:
+        user = await session.get(User, auth["telegram_id"])
+    except Exception:
+        return auth
+    if user is None:
+        return auth
+    prices = convert_price(user.balance or 0, rates)
+    auth["balance"] = {
+        "usd": "$" + str(prices["usd"]),
+        "sar": str(prices["sar"]) + " ريال سعودي",
+        "yer": str(prices["yer"]) + " ريال يمني",
+    }
+    return auth
+
+
+def _verify_telegram_login(params):
+    """Verify Telegram Login Widget data. Returns {"telegram_id", "name"}."""
+    data = dict(params)
+    received_hash = data.pop("hash", None)
+    if not received_hash:
+        return None
+    try:
+        auth_date = int(data.get("auth_date") or 0)
+        tid = int(data.get("id"))
+    except (TypeError, ValueError):
+        return None
+    if time.time() - auth_date > 86400:
+        return None
+    check_string = "\n".join(f"{k}={data[k]}" for k in sorted(data))
+    secret = hashlib.sha256(EnvKeys.TOKEN.encode()).digest()
+    digest = hmac.new(secret, check_string.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(digest, received_hash):
+        return None
+    first = (data.get("first_name") or "").strip()
+    last = (data.get("last_name") or "").strip()
+    username = (data.get("username") or "").strip()
+    name = (first + " " + last).strip() or username or f"user {tid}"
+    return {"telegram_id": tid, "name": name}
+
+
+async def shop_auth_telegram(request: Request):
+    verified = _verify_telegram_login(request.query_params)
+    if verified is None:
+        logger.warning("shop telegram login failed: bad hash or stale auth_date")
+        return _not_found(request, "تعذّر تسجيل الدخول. حاول مجدداً.")
+    tid = verified["telegram_id"]
+    try:
+        async with Database().session() as session:
+            user = await session.get(User, tid)
+            if user is None:
+                session.add(User(telegram_id=tid, language_code="ar"))
+                await session.commit()
+    except Exception:
+        logger.exception("shop telegram login failed")
+        return _not_found(request, "تعذّر تسجيل الدخول. حاول لاحقاً.")
+    resp = RedirectResponse(url="/shop", status_code=302)
+    token = _auth_signer().dumps({"tid": tid, "name": verified["name"]})
+    resp.set_cookie(
+        _AUTH_COOKIE, token, max_age=_AUTH_MAX_AGE, path="/",
+        httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax",
+    )
+    return resp
+
+
+async def shop_auth_logout(request: Request):
+    resp = RedirectResponse(url="/shop", status_code=302)
+    resp.delete_cookie(_AUTH_COOKIE, path="/")
+    return resp
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/", _shop_slash_redirect, methods=["GET", "HEAD"]),
@@ -595,4 +715,6 @@ shop_routes = [
     Route("/shop/product/supplier/{supplier_id:int}/{product_id:int}",
           shop_supplier_detail, methods=["GET", "HEAD"]),
     Route("/favicon.ico", _favicon, methods=["GET", "HEAD"]),
+    Route("/shop/auth/telegram", shop_auth_telegram, methods=["GET"]),
+    Route("/shop/auth/logout", shop_auth_logout, methods=["GET"]),
 ]
