@@ -41,7 +41,7 @@ from sqlalchemy import func as sa_func
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from starlette.requests import Request
-from starlette.responses import RedirectResponse
+from starlette.responses import FileResponse, RedirectResponse, Response
 from starlette.routing import Route
 from starlette.templating import Jinja2Templates
 
@@ -461,7 +461,7 @@ async def shop_catalog(request: Request):
         logger.exception("shop catalog failed")
         return templates.TemplateResponse(
             request, "shop/catalog.html",
-            {"title": "المتجر", "error": "تعذّر تحميل الكتالوج. حاول لاحقاً.",
+            {"title": "منصة اليمن الإلكترونية", "error": "تعذّر تحميل الكتالوج. حاول لاحقاً.",
              "local_items": [], "moved_items": [], "supplier_groups": [],
              "suppliers": [], "categories": [], "q": q,
              "supplier_filter": supplier_id, "category_filter": "",
@@ -472,7 +472,7 @@ async def shop_catalog(request: Request):
 
     return templates.TemplateResponse(
         request, "shop/catalog.html",
-        {"title": "المتجر", "error": None,
+        {"title": "منصة اليمن الإلكترونية", "error": None,
          "local_items": local_items, "moved_items": moved_items,
          "supplier_groups": supplier_groups, "suppliers": suppliers,
          "categories": categories, "q": q, "supplier_filter": supplier_id,
@@ -570,6 +570,13 @@ async def _shop_slash_redirect(request: Request):
     return RedirectResponse(url=f"/shop{qs}", status_code=301)
 
 
+async def _favicon(request: Request):
+    """Serve the platform icon from bot/web/static/favicon.png."""
+    path = os.path.join(os.path.dirname(__file__), "static", "favicon.png")
+    if os.path.exists(path):
+        return FileResponse(path, media_type="image/png")
+    return Response(status_code=404)
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/", _shop_slash_redirect, methods=["GET", "HEAD"]),
@@ -577,4 +584,5 @@ shop_routes = [
           methods=["GET", "HEAD"]),
     Route("/shop/product/supplier/{supplier_id:int}/{product_id:int}",
           shop_supplier_detail, methods=["GET", "HEAD"]),
+    Route("/favicon.ico", _favicon, methods=["GET", "HEAD"]),
 ]

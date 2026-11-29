@@ -9,7 +9,7 @@
   <h1>{{ item.name }}</h1>
   {% if item.supplier_name %}<p class="supplier">{{ item.supplier_name }}</p>{% endif %}
   {% if item.category %}<p class="category">{{ item.category }}</p>{% endif %}
-  {% if item.image_url %}<img class="thumb" src="{{ item.image_url }}" alt="" loading="lazy">{% endif %}
+  {% if item.image_url %}<img class="detail-img" src="{{ item.image_url }}" alt="{{ item.name }}" loading="lazy" onerror="this.style.display='none'">{% endif %}
   <div class="price-box">
     {% if item.prices.usd %}<div class="usd">{{ item.prices.usd }}</div>
     {% if item.prices.sar %}<div>{{ item.prices.sar }}</div>{% endif %}

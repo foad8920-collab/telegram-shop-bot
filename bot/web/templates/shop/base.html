@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ title or "متجر منصة اليمن الإلكترونية" }}</title>
+<link rel="icon" type="image/png" href="/favicon.ico">
+<title>{{ title or "منصة اليمن الإلكترونية" }}</title>
 <script>try{var t=localStorage.getItem('yemen-shop-theme');if(t){document.documentElement.setAttribute('data-theme',t);}}catch(e){}</script>
 <style>
 :root{--bg:#0a0f1a;--card:#131f33;--card-border:#1e2c47;--text:#e8eef7;--muted:#8fa3bf;--accent:#2f8cff;--accent-dark:#1f7ae0;--green:#1d7a3d;--red:#e5484d;--gold:#d4a017;--out-bg:#3d1b22;--out-border:#5c2430}
@@ -42,6 +43,7 @@ h2{font-size:18px;margin:26px 0 12px;border-bottom:1px solid var(--card-border);
 .thumb{display:block;width:52px;height:52px;border-radius:10px;object-fit:cover;margin-bottom:10px;background:#0e1828;transition:transform .35s ease}
 .card:hover .thumb{transform:scale(1.06)}
 .thumb-text{display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:700;color:var(--accent);background:#0e1828}
+.detail-img{display:block;max-width:100%;max-height:340px;object-fit:contain;border-radius:12px;background:#0e1828;margin:0 auto 14px}
 .card-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:700;font-size:16px;line-height:1.5;min-height:3em;margin-bottom:4px}
 .supplier,.category{display:block;color:var(--muted);font-size:13px}
 .card .supplier,.card .category{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.5;min-height:1.5em}
@@ -91,6 +93,7 @@ body.favs-only .card:not(.fav-on){display:none}
 [data-theme="light"] .search input[type=search],[data-theme="light"] .search select{background:#fff;color:var(--text)}
 [data-theme="light"] .price-box{background:#f4f7fc}
 [data-theme="light"] .thumb,[data-theme="light"] .thumb-text{background:#e8eef7}
+[data-theme="light"] .detail-img{background:#e8eef7}
 [data-theme="light"] .fav{background:rgba(255,255,255,.7)}
 </style>
 </head>
