@@ -11,6 +11,7 @@ from aiogram.exceptions import TelegramBadRequest
 from sqlalchemy import select, func as sa_func, desc
 
 from bot.database.main import Database
+from bot.i18n import get_current_locale
 from bot.database.models.main import (
     BoughtGoods, SupplierOrder, SupplierProduct, Supplier,
     LocalSubscriptionOrder, LocalSubscription,
@@ -72,46 +73,46 @@ async def my_purchases_handler(call: CallbackQuery, state: FSMContext) -> None:
         loc_count = int(r3.scalar() or 0)
 
     text = NL.join([
-        "<b>مشترياتي</b>",
+        ("<b>My purchases</b>" if get_current_locale() == "en" else "<b>مشترياتي</b>"),
         "====================",
         "",
-        f"اختر المصدر:",
+        ("Choose a source:" if get_current_locale() == "en" else "اختر المصدر:"),
     ])
 
     rows: list[list[InlineKeyboardButton]] = []
 
     if sup_count > 0:
         rows.append([InlineKeyboardButton(
-            text=f"من الموردين ({sup_count})",
+            text=(chr(0x1F4E6) + f" From suppliers ({sup_count})" if get_current_locale() == "en" else chr(0x1F4E6) + f" من الموردين ({sup_count})"),
             callback_data="my_purchases:suppliers:0",
             style="primary",
         )])
 
     if loc_count > 0:
         rows.append([InlineKeyboardButton(
-            text=f"من الاشتراكات المحلية ({loc_count})",
+            text=(chr(0x1F3C6) + f" From featured subscriptions ({loc_count})" if get_current_locale() == "en" else chr(0x1F3C6) + f" من الاشتراكات المميزة ({loc_count})"),
             callback_data="my_purchases:local:0",
             style="success",
         )])
 
     if gen_count > 0:
         rows.append([InlineKeyboardButton(
-            text=f"من المتجر العام ({gen_count})",
+            text=(chr(0x1F6D2) + f" From general store ({gen_count})" if get_current_locale() == "en" else chr(0x1F6D2) + f" من المتجر العام ({gen_count})"),
             callback_data="my_purchases:general:0",
             style="primary",
         )])
 
     if sup_count == 0 and loc_count == 0 and gen_count == 0:
         text = NL.join([
-            "<b>مشترياتي</b>",
+            ("<b>My purchases</b>" if get_current_locale() == "en" else "<b>مشترياتي</b>"),
             "====================",
             "",
-            "لا توجد مشتريات بعد.",
+            ("No purchases yet." if get_current_locale() == "en" else "لا توجد مشتريات بعد."),
             "",
-            "تصفح المتجر وابدأ الشراء.",
+            ("Browse the store and start shopping." if get_current_locale() == "en" else "تصفح المتجر وابدأ الشراء."),
         ])
 
-    rows.append([InlineKeyboardButton(text="رجوع", callback_data="profile", style="primary")])
+    rows.append([InlineKeyboardButton(text=(chr(0x1F519) + " Back" if get_current_locale() == "en" else chr(0x1F519) + " رجوع"), callback_data="profile", style="primary")])
 
     try:
         await call.message.edit_text(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
@@ -170,9 +171,9 @@ async def my_purchases_suppliers(call: CallbackQuery, state: FSMContext) -> None
                 suppliers_map = {s.id: s for s in sr.scalars().all()}
 
     if total == 0:
-        text = "لا توجد مشتريات من الموردين."
+        text = ("No purchases from suppliers." if get_current_locale() == "en" else "لا توجد مشتريات من الموردين.")
         markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="رجوع", callback_data="bought_items", style="primary")],
+            [InlineKeyboardButton(text=(chr(0x1F519) + " Back" if get_current_locale() == "en" else chr(0x1F519) + " رجوع"), callback_data="bought_items", style="primary")],
         ])
         try:
             await call.message.edit_text(text, reply_markup=markup)
@@ -211,18 +212,18 @@ async def my_purchases_suppliers(call: CallbackQuery, state: FSMContext) -> None
     if total_pages > 1:
         nav: list[InlineKeyboardButton] = []
         if page > 0:
-            nav.append(InlineKeyboardButton(text="السابق", callback_data=f"my_purchases:suppliers:{page - 1}", style="primary"))
+            nav.append(InlineKeyboardButton(text=(chr(0x25C0) + " Previous" if get_current_locale() == "en" else chr(0x25C0) + " السابق"), callback_data=f"my_purchases:suppliers:{page - 1}", style="primary"))
         nav.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="noop", style="primary"))
         if page < total_pages - 1:
-            nav.append(InlineKeyboardButton(text="التالي", callback_data=f"my_purchases:suppliers:{page + 1}", style="primary"))
+            nav.append(InlineKeyboardButton(text=(chr(0x25B6) + " Next" if get_current_locale() == "en" else chr(0x25B6) + " التالي"), callback_data=f"my_purchases:suppliers:{page + 1}", style="primary"))
         rows.append(nav)
 
-    rows.append([InlineKeyboardButton(text="رجوع", callback_data="bought_items", style="primary")])
+    rows.append([InlineKeyboardButton(text=(chr(0x1F519) + " Back" if get_current_locale() == "en" else chr(0x1F519) + " رجوع"), callback_data="bought_items", style="primary")])
 
     text = NL.join([
-        "<b>مشترياتي من الموردين</b>",
+        ("<b>My supplier purchases</b>" if get_current_locale() == "en" else "<b>مشترياتي من الموردين</b>"),
         "====================",
-        f"الاجمالي: <b>{total}</b>",
+        (f"Total: <b>{total}</b>" if get_current_locale() == "en" else f"الاجمالي: <b>{total}</b>"),
     ])
 
     try:
@@ -272,9 +273,9 @@ async def my_purchases_local(call: CallbackQuery, state: FSMContext) -> None:
             subs_map = {s.id: s for s in sr.scalars().all()}
 
     if total == 0:
-        text = "لا توجد مشتريات من الاشتراكات المحلية."
+        text = ("No purchases from featured subscriptions." if get_current_locale() == "en" else "لا توجد مشتريات من الاشتراكات المميزة.")
         markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="رجوع", callback_data="bought_items", style="primary")],
+            [InlineKeyboardButton(text=(chr(0x1F519) + " Back" if get_current_locale() == "en" else chr(0x1F519) + " رجوع"), callback_data="bought_items", style="primary")],
         ])
         try:
             await call.message.edit_text(text, reply_markup=markup)
@@ -315,18 +316,18 @@ async def my_purchases_local(call: CallbackQuery, state: FSMContext) -> None:
     if total_pages > 1:
         nav: list[InlineKeyboardButton] = []
         if page > 0:
-            nav.append(InlineKeyboardButton(text="السابق", callback_data=f"my_purchases:local:{page - 1}", style="primary"))
+            nav.append(InlineKeyboardButton(text=(chr(0x25C0) + " Previous" if get_current_locale() == "en" else chr(0x25C0) + " السابق"), callback_data=f"my_purchases:local:{page - 1}", style="primary"))
         nav.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="noop", style="primary"))
         if page < total_pages - 1:
-            nav.append(InlineKeyboardButton(text="التالي", callback_data=f"my_purchases:local:{page + 1}", style="primary"))
+            nav.append(InlineKeyboardButton(text=(chr(0x25B6) + " Next" if get_current_locale() == "en" else chr(0x25B6) + " التالي"), callback_data=f"my_purchases:local:{page + 1}", style="primary"))
         rows.append(nav)
 
-    rows.append([InlineKeyboardButton(text="رجوع", callback_data="bought_items", style="primary")])
+    rows.append([InlineKeyboardButton(text=(chr(0x1F519) + " Back" if get_current_locale() == "en" else chr(0x1F519) + " رجوع"), callback_data="bought_items", style="primary")])
 
     text = NL.join([
-        "<b>مشترياتي من الاشتراكات المحلية</b>",
+        ("<b>My featured subscription purchases</b>" if get_current_locale() == "en" else "<b>مشترياتي من الاشتراكات المميزة</b>"),
         "====================",
-        f"الاجمالي: <b>{total}</b>",
+        (f"Total: <b>{total}</b>" if get_current_locale() == "en" else f"الاجمالي: <b>{total}</b>"),
     ])
 
     try:
@@ -366,9 +367,9 @@ async def my_purchases_general(call: CallbackQuery, state: FSMContext) -> None:
         items = list(r.scalars().all())
 
     if total == 0:
-        text = "لا توجد مشتريات من المتجر العام."
+        text = ("No purchases from the general store." if get_current_locale() == "en" else "لا توجد مشتريات من المتجر العام.")
         markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="رجوع", callback_data="bought_items", style="primary")],
+            [InlineKeyboardButton(text=(chr(0x1F519) + " Back" if get_current_locale() == "en" else chr(0x1F519) + " رجوع"), callback_data="bought_items", style="primary")],
         ])
         try:
             await call.message.edit_text(text, reply_markup=markup)
@@ -391,18 +392,18 @@ async def my_purchases_general(call: CallbackQuery, state: FSMContext) -> None:
     if total_pages > 1:
         nav: list[InlineKeyboardButton] = []
         if page > 0:
-            nav.append(InlineKeyboardButton(text="السابق", callback_data=f"my_purchases:general:{page - 1}", style="primary"))
+            nav.append(InlineKeyboardButton(text=(chr(0x25C0) + " Previous" if get_current_locale() == "en" else chr(0x25C0) + " السابق"), callback_data=f"my_purchases:general:{page - 1}", style="primary"))
         nav.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="noop", style="primary"))
         if page < total_pages - 1:
-            nav.append(InlineKeyboardButton(text="التالي", callback_data=f"my_purchases:general:{page + 1}", style="primary"))
+            nav.append(InlineKeyboardButton(text=(chr(0x25B6) + " Next" if get_current_locale() == "en" else chr(0x25B6) + " التالي"), callback_data=f"my_purchases:general:{page + 1}", style="primary"))
         rows.append(nav)
 
-    rows.append([InlineKeyboardButton(text="رجوع", callback_data="bought_items", style="primary")])
+    rows.append([InlineKeyboardButton(text=(chr(0x1F519) + " Back" if get_current_locale() == "en" else chr(0x1F519) + " رجوع"), callback_data="bought_items", style="primary")])
 
     text = NL.join([
-        "<b>مشترياتي من المتجر العام</b>",
+        ("<b>My general store purchases</b>" if get_current_locale() == "en" else "<b>مشترياتي من المتجر العام</b>"),
         "====================",
-        f"الاجمالي: <b>{total}</b>",
+        (f"Total: <b>{total}</b>" if get_current_locale() == "en" else f"الاجمالي: <b>{total}</b>"),
     ])
 
     try:
@@ -424,7 +425,7 @@ async def my_order_details(call: CallbackQuery, state: FSMContext) -> None:
         source = parts[1]
         order_id = int(parts[2])
     except (IndexError, ValueError):
-        await call.answer("بيانات غير صالحة.", show_alert=True)
+        await call.answer(("Invalid data." if get_current_locale() == "en" else "بيانات غير صالحة."), show_alert=True)
         return
 
     user_id = call.from_user.id
@@ -436,15 +437,15 @@ async def my_order_details(call: CallbackQuery, state: FSMContext) -> None:
     elif source == "general":
         text, back_cb = await _order_details_general(order_id, user_id)
     else:
-        await call.answer("مصدر غير معروف.", show_alert=True)
+        await call.answer(("Unknown source." if get_current_locale() == "en" else "مصدر غير معروف."), show_alert=True)
         return
 
     if text is None:
-        await call.answer("الطلب غير موجود.", show_alert=True)
+        await call.answer(("Order not found." if get_current_locale() == "en" else "الطلب غير موجود."), show_alert=True)
         return
 
     markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="رجوع", callback_data=back_cb, style="primary")],
+        [InlineKeyboardButton(text=(chr(0x1F519) + " Back" if get_current_locale() == "en" else chr(0x1F519) + " رجوع"), callback_data=back_cb, style="primary")],
     ])
 
     try:
@@ -465,28 +466,28 @@ async def _order_details_supplier(order_id: int, user_id: int):
     lines = [
         f"<b>{prod_name}</b>",
         "====================",
-        f"السعر: <b>{_fmt(order.selling_price)}</b>",
-        f"الكمية: <b>{order.quantity}</b>",
-        f"الطلب: <code>#{order.id}</code>",
+        (f"Price: <b>{_fmt(order.selling_price)}</b>" if get_current_locale() == "en" else f"السعر: <b>{_fmt(order.selling_price)}</b>"),
+        (f"Quantity: <b>{order.quantity}</b>" if get_current_locale() == "en" else f"الكمية: <b>{order.quantity}</b>"),
+        (f"Order: <code>#{order.id}</code>" if get_current_locale() == "en" else f"الطلب: <code>#{order.id}</code>"),
         "====================",
     ]
 
     if order.status == "completed":
-        lines.append(f"{chr(0x2705)} <b>تم التسليم</b>")
+        lines.append((f"{chr(0x2705)} <b>Delivered</b>" if get_current_locale() == "en" else f"{chr(0x2705)} <b>تم التسليم</b>"))
         content = None
         if isinstance(order.response_data, dict):
             content = order.response_data.get("content")
         if content:
             lines.append("")
-            lines.append("<b>المحتوى:</b>")
+            lines.append(("<b>Content:</b>" if get_current_locale() == "en" else "<b>المحتوى:</b>"))
             lines.append(f"<code>{content}</code>")
     elif order.status == "failed":
-        lines.append(f"{chr(0x274C)} <b>مرفوض</b>")
+        lines.append((f"{chr(0x274C)} <b>Rejected</b>" if get_current_locale() == "en" else f"{chr(0x274C)} <b>مرفوض</b>"))
         if order.error_message:
             lines.append("")
-            lines.append(f"<b>السبب:</b> {order.error_message}")
+            lines.append((f"<b>Reason:</b> {order.error_message}" if get_current_locale() == "en" else f"<b>السبب:</b> {order.error_message}"))
     else:
-        lines.append(f"{chr(0x23F3)} <b>جاري المعالجة...</b>")
+        lines.append((f"{chr(0x23F3)} <b>Processing...</b>" if get_current_locale() == "en" else f"{chr(0x23F3)} <b>جاري المعالجة...</b>"))
 
     return NL.join(lines), "my_purchases:suppliers:0"
 
@@ -503,29 +504,29 @@ async def _order_details_local(order_id: int, user_id: int):
     lines = [
         f"<b>{sub_name}</b>",
         "====================",
-        f"السعر: <b>{_fmt(order.total_price)}</b>",
-        f"الكمية: <b>{order.quantity}</b>",
-        f"الطلب: <code>#{order.id}</code>",
+        (f"Price: <b>{_fmt(order.total_price)}</b>" if get_current_locale() == "en" else f"السعر: <b>{_fmt(order.total_price)}</b>"),
+        (f"Quantity: <b>{order.quantity}</b>" if get_current_locale() == "en" else f"الكمية: <b>{order.quantity}</b>"),
+        (f"Order: <code>#{order.id}</code>" if get_current_locale() == "en" else f"الطلب: <code>#{order.id}</code>"),
         "====================",
     ]
 
     if order.status == "completed":
-        lines.append(f"{chr(0x2705)} <b>تم التسليم</b>")
+        lines.append((f"{chr(0x2705)} <b>Delivered</b>" if get_current_locale() == "en" else f"{chr(0x2705)} <b>تم التسليم</b>"))
         if order.delivered_content:
             lines.append("")
-            lines.append("<b>المحتوى:</b>")
+            lines.append(("<b>Content:</b>" if get_current_locale() == "en" else "<b>المحتوى:</b>"))
             lines.append(f"<code>{order.delivered_content}</code>")
         elif order.admin_note:
             lines.append("")
-            lines.append("<b>التعليمات:</b>")
+            lines.append(("<b>Instructions:</b>" if get_current_locale() == "en" else "<b>التعليمات:</b>"))
             lines.append(order.admin_note)
     elif order.status in ("rejected", "cancelled"):
-        lines.append(f"{chr(0x274C)} <b>مرفوض</b>")
+        lines.append((f"{chr(0x274C)} <b>Rejected</b>" if get_current_locale() == "en" else f"{chr(0x274C)} <b>مرفوض</b>"))
         if order.admin_note:
             lines.append("")
-            lines.append(f"<b>السبب:</b> {order.admin_note}")
+            lines.append((f"<b>Reason:</b> {order.admin_note}" if get_current_locale() == "en" else f"<b>السبب:</b> {order.admin_note}"))
     else:
-        lines.append(f"{chr(0x23F3)} <b>جاري المعالجة...</b>")
+        lines.append((f"{chr(0x23F3)} <b>Processing...</b>" if get_current_locale() == "en" else f"{chr(0x23F3)} <b>جاري المعالجة...</b>"))
 
     return NL.join(lines), "my_purchases:local:0"
 
@@ -539,15 +540,15 @@ async def _order_details_general(order_id: int, user_id: int):
     lines = [
         f"<b>{item.item_name}</b>",
         "====================",
-        f"السعر: <b>{_fmt(item.price)}</b>",
-        f"الطلب: <code>#{item.id}</code>",
+        (f"Price: <b>{_fmt(item.price)}</b>" if get_current_locale() == "en" else f"السعر: <b>{_fmt(item.price)}</b>"),
+        (f"Order: <code>#{item.id}</code>" if get_current_locale() == "en" else f"الطلب: <code>#{item.id}</code>"),
         "====================",
-        f"{chr(0x2705)} <b>تم التسليم</b>",
+        (f"{chr(0x2705)} <b>Delivered</b>" if get_current_locale() == "en" else f"{chr(0x2705)} <b>تم التسليم</b>"),
     ]
 
     if item.value:
         lines.append("")
-        lines.append("<b>المحتوى:</b>")
+        lines.append(("<b>Content:</b>" if get_current_locale() == "en" else "<b>المحتوى:</b>"))
         lines.append(f"<code>{item.value}</code>")
 
     return NL.join(lines), "my_purchases:general:0"
