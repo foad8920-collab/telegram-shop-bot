@@ -1,6 +1,6 @@
 """Customer catalog (v1, read-only) for the Yemen Subscriptions web store.
 
-Catalog is read-only; Telegram login (shop_auth_telegram) verifies the widget hash, creates the User row on first login, and stores a signed 30-day cookie. No other writes.
+Catalog is read-only; Telegram login (shop_auth_telegram) verifies the widget hash, creates the User row on first login, and stores a signed 30-day cookie. Wallet (/shop/wallet) adds TxID top-ups: Binance Pay / USDT TRC20 are verified with the bot's txid_verify and credited via admin_balance_change; Yemeni wallets stay photo-based in the bot.
 Mounted by create_admin_app() in bot/web/admin.py via ``shop_routes``
 (imported inside create_admin_app, same pattern as ``export_routes``).
 
@@ -37,11 +37,12 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_CEILING
-from urllib.parse import urlencode
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
+from urllib.parse import parse_qs, urlencode
 
 from sqlalchemy import func as sa_func
-from sqlalchemy import select
+from sqlalchemy import desc, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from starlette.requests import Request
 from starlette.responses import FileResponse, RedirectResponse, Response
@@ -49,9 +50,32 @@ from starlette.routing import Route
 from starlette.templating import Jinja2Templates
 
 from bot.database.main import Database
-from bot.database.methods.transactions import convert_price, get_currency_rates
+from bot.database.methods.transactions import (
+    admin_balance_change,
+    convert_price,
+    convert_to_usd,
+    get_currency_rates,
+)
 from bot.misc import EnvKeys
-from bot.database.models.main import LocalSubscription, Supplier, SupplierProduct, User
+from bot.database.models.main import (
+    LocalSubscription,
+    Operations,
+    PaymentMethod,
+    Supplier,
+    SupplierProduct,
+    TopUpRequest,
+    User,
+    VerifiedTransaction,
+)
+from bot.misc.services.txid_verify import (
+    account_info_rest_lines,
+    classify_txid_method,
+    copyable_account_value,
+    payment_method_order_key,
+    validate_txid_format,
+    verify_binance_pay_txid,
+    verify_tron_usdt_txid,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -707,6 +731,202 @@ async def shop_auth_logout(request: Request):
     resp.delete_cookie(_AUTH_COOKIE, path="/")
     return resp
 
+TOPUP_MAX_USD = Decimal("10000")
+TOPUP_STATUS_AR = {"pending": "قيد المراجعة", "approved": "تم الشحن", "rejected": "مرفوض"}
+_TXID_ERROR_AR = {
+    "not_found": "لم أجد هذه العملية بعد — تأكد من نسخ الايدي كاملاً، وإن كنت حوّلت للتو انتظر دقيقة ثم أعد إرساله.",
+    "wrong_receiver": "هذه العملية لم تصل إلى حساب المتجر — تأكد أنك حوّلت إلى الرقم/العنوان الصحيح.",
+    "wrong_type": "هذه العملية ليست تحويل Binance Pay بين مستخدمين — تأكد من الايدي.",
+    "tx_failed": "هذه العملية موجودة لكنها فاشلة على الشبكة — تحقق من محفظتك.",
+    "not_configured": "التحقق التلقائي غير مفعّل بعد — أرسل صورة السند في البوت.",
+}
+
+
+def _wallet_methods(session):
+    """Active payment methods, bot order, with copyable account + kind."""
+    rows = (session.execute(
+        select(PaymentMethod).where(PaymentMethod.is_active == True)  # noqa: E712
+    )).scalars().all()
+    rows = sorted(rows, key=payment_method_order_key)
+    out = []
+    for m in rows:
+        kind = classify_txid_method(m.name or "") or "photo"
+        value = copyable_account_value(m.name or "", m.account_info or "")
+        hint = ""
+        if kind == "binance_pay":
+            hint = "الصق ايدي عملية بينانس (يبدأ بـ M_P_)"
+        elif kind == "tron_usdt":
+            hint = "الصق رقم عملية ترون (64 حرفاً)"
+        out.append({
+            "id": m.id,
+            "name": m.name,
+            "kind": kind,
+            "copyable": value,
+            "rest_lines": account_info_rest_lines(m.account_info or "", value),
+            "txid_hint": hint,
+        })
+    return out
+
+
+async def _wallet_context(request, message=None, error=None):
+    """Shared wallet page data. Returns None when not logged in."""
+    auth = _shop_auth(request)
+    if auth is None:
+        return None
+    tid = auth["telegram_id"]
+    rates = await get_currency_rates()
+    async with Database().session() as session:
+        auth = await _auth_with_balance(session, auth, rates)
+        balance = auth.get("balance")
+        if not balance:
+            prices = convert_price(0, rates)
+            balance = {
+                "usd": "$" + str(prices["usd"]),
+                "sar": str(prices["sar"]) + " ريال سعودي",
+                "yer": str(prices["yer"]) + " ريال يمني",
+            }
+        methods = _wallet_methods(session)
+        ops = (await session.execute(
+            select(Operations).where(Operations.user_id == tid)
+            .order_by(desc(Operations.operation_time)).limit(20)
+        )).scalars().all()
+        topups = (await session.execute(
+            select(TopUpRequest).where(TopUpRequest.user_id == tid)
+            .order_by(desc(TopUpRequest.created_at)).limit(10)
+        )).scalars().all()
+        names = {m["id"]: m["name"] for m in methods}
+        operations = [{
+            "text": ("+$" if o.operation_value > 0 else "-$") + f"{abs(o.operation_value):.2f}",
+            "is_credit": o.operation_value > 0,
+            "time": _fmt_dt(o.operation_time),
+        } for o in ops]
+        topup_rows = [{
+            "id": t.id,
+            "amount": f"${t.amount_requested:.2f}",
+            "method": names.get(t.payment_method_id) or "غير محدد",
+            "status": t.status,
+            "status_ar": TOPUP_STATUS_AR.get(t.status, t.status),
+            "time": _fmt_dt(t.created_at),
+        } for t in topups]
+    return {
+        "auth": auth,
+        "balance": balance,
+        "methods": methods,
+        "operations": operations,
+        "topups": topup_rows,
+        "message": message,
+        "error": error,
+    }
+
+
+async def shop_wallet(request: Request):
+    ctx = await _wallet_context(request)
+    if ctx is None:
+        return RedirectResponse("/shop")
+    return templates.TemplateResponse(request, "shop/wallet.html", ctx)
+
+
+async def shop_wallet_topup_txid(request: Request):
+    """Verify a pasted TxID (Binance Pay / USDT TRC20) and auto-credit.
+
+    Mirrors bot pay_manual_txid exactly: format check, replay protection,
+    API verification, VerifiedTransaction record, admin_balance_change.
+    NOTE: no admin Telegram notification on the web path — the credit is
+    recorded in VerifiedTransaction + Operations, same as the bot's records.
+    """
+    ctx = await _wallet_context(request)
+    if ctx is None:
+        return RedirectResponse("/shop")
+    tid = ctx["auth"]["telegram_id"]
+
+    def _render(msg=None, err=None):
+        ctx["message"] = msg
+        ctx["error"] = err
+        return templates.TemplateResponse(request, "shop/wallet.html", ctx)
+
+    try:
+        body = await request.body()
+        data = parse_qs(body.decode("utf-8", "replace"))
+
+        def _f(name, default=""):
+            vals = data.get(name)
+            return vals[0] if vals else default
+
+        method_id = int(_f("method_id", "0") or 0)
+        amount_raw = _f("amount").strip()
+        currency = (_f("currency", "YER").strip().upper() or "YER")
+        txid = _f("txid").strip()
+    except Exception:
+        return _render(err="بيانات غير صحيحة — أعد المحاولة.")
+
+    rates = await get_currency_rates()
+    async with Database().session() as session:
+        pm = (await session.execute(
+            select(PaymentMethod).where(PaymentMethod.id == method_id)
+        )).scalar_one_or_none()
+    if pm is None or not pm.is_active:
+        return _render(err="طريقة الدفع غير موجودة.")
+    kind = classify_txid_method(pm.name or "")
+    if not kind:
+        return _render(err="هذه الطريقة تحتاج صورة سند الحوالة — أرسل الصورة في البوت.")
+    try:
+        entered = Decimal(amount_raw)
+    except (InvalidOperation, ValueError):
+        return _render(err="المبلغ غير صحيح.")
+    if entered <= 0:
+        return _render(err="المبلغ يجب أن يكون أكبر من صفر.")
+    try:
+        expected = convert_to_usd(entered, currency, rates)
+    except Exception:
+        return _render(err="تعذر تحويل المبلغ — أعد المحاولة.")
+    if expected <= 0 or expected > TOPUP_MAX_USD:
+        return _render(err="المبلغ خارج الحدود المسموحة (حتى 10000$).")
+    if not validate_txid_format(kind, txid):
+        hint = ("ايدي عملية بينانس يبدأ بـ M_P_ — انسخه من تفاصيل التحويل في تطبيق بينانس."
+                if kind == "binance_pay" else
+                "رقم عملية ترون 64 حرفاً (أرقام وحروف a-f) — انسخه من محفظتك.")
+        return _render(err=f"رقم العملية غير صحيح. {hint}")
+
+    async with Database().session() as session:
+        await session.run_sync(
+            lambda s: VerifiedTransaction.__table__.create(s, checkfirst=True))
+        await session.commit()
+    async with Database().session() as session:
+        used = (await session.execute(
+            select(VerifiedTransaction).where(VerifiedTransaction.txid == txid)
+        )).scalar_one_or_none()
+        if used is not None:
+            return _render(err="هذا الايدي مستخدم من قبل — لا يمكن شحن الرصيد به مرة أخرى.")
+    try:
+        if kind == "binance_pay":
+            ok, received, reason = await verify_binance_pay_txid(txid, expected)
+        else:
+            ok, received, reason = await verify_tron_usdt_txid(txid, expected)
+    except Exception:
+        return _render(err="تعذر التحقق الآن — حاول بعد دقيقة، أو أرسل صورة السند في البوت.")
+    if not ok:
+        if reason == "amount_low":
+            arrived = f"${received}" if received is not None else "مبلغ أقل"
+            return _render(err=f"المبلغ المحوَّل ({arrived}) أقل من المطلوب (${expected}) — أكمل الفرق بعملية جديدة أو أرسل صورة السند في البوت.")
+        return _render(err=_TXID_ERROR_AR.get(reason, "تعذر التحقق الآن — حاول بعد دقيقة، أو أرسل صورة السند في البوت."))
+    try:
+        async with Database().session() as session:
+            session.add(VerifiedTransaction(
+                txid=txid, method=kind, user_id=tid,
+                amount_usd=received, used_for="topup",
+            ))
+            await session.commit()
+    except IntegrityError:
+        return _render(err="هذا الايدي مستخدم من قبل — لا يمكن شحن الرصيد به مرة أخرى.")
+    except Exception:
+        return _render(err="تم التحقق لكن تعذر تسجيل العملية — تواصل مع الدعم.")
+    credited, _msg = await admin_balance_change(tid, received)
+    if not credited:
+        return _render(err="تم التحقق من العملية وسُجلت، لكن تعذر شحن الرصيد — تواصل مع الدعم وسيتم الشحن يدوياً.")
+    # Fresh balance for the confirmation (same pattern as the bot).
+    ctx = await _wallet_context(request)
+    return _render(msg=f"تم التحقق من العملية! شُحن رصيدك بـ ${received}.")
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/", _shop_slash_redirect, methods=["GET", "HEAD"]),
@@ -717,4 +937,6 @@ shop_routes = [
     Route("/favicon.ico", _favicon, methods=["GET", "HEAD"]),
     Route("/shop/auth/telegram", shop_auth_telegram, methods=["GET"]),
     Route("/shop/auth/logout", shop_auth_logout, methods=["GET"]),
+    Route("/shop/wallet", shop_wallet, methods=["GET", "HEAD"]),
+    Route("/shop/wallet/topup-txid", shop_wallet_topup_txid, methods=["POST"]),
 ]

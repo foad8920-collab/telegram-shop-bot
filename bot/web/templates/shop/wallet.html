@@ -1,0 +1,76 @@
+{# مسودة قالب صفحة المحفظة — السياق الذي يمرره المعالج:
+   auth: نفس سياق الكتالوج (telegram_id/name/balance)
+   balance: {"usd": "$1000.00", "sar": "3820.00 ريال سعودي", "yer": "535000 ريال يمني"}
+   methods: [{"id", "name", "kind": "binance_pay"|"tron_usdt"|"photo",
+              "copyable": str|None, "rest_lines": [str], "txid_hint": str}]
+   operations: [{"text": "+$5.00", "is_credit": bool, "time": "29-11-2026 12:00"}] — آخر 20
+   topups: [{"id", "amount": "$10.00", "method": str, "status": "pending"|"approved"|"rejected",
+             "status_ar": str, "time": str}] — آخر 10
+   message / error: نصا نتيجة إرسال TxID (اختياريان)
+#}
+{% extends "shop/base.html" %}
+{% block content %}
+<p class="back"><a href="/shop">رجوع إلى المتجر</a></p>
+<h1>محفظتي</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if message %}<p><span class="badge badge-ok">{{ message }}</span></p>{% endif %}
+
+<section class="card">
+  <div class="price-box">
+    <div class="usd">{{ balance.usd }}</div>
+    <div>{{ balance.sar }}</div>
+    <div>{{ balance.yer }}</div>
+  </div>
+  <p class="sub">رصيدك الحالي — يُستخدم للشراء من الموقع والبوت معاً.</p>
+</section>
+
+<h2>شحن الرصيد</h2>
+{% for m in methods %}
+<article class="card">
+  <h3>{{ m.name }}</h3>
+  {% if m.copyable %}
+  <p>الحساب:<br><code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}">نسخ</button></p>
+  {% endif %}
+  {% for line in m.rest_lines %}<p class="sub">{{ line }}</p>{% endfor %}
+  {% if m.kind != 'photo' %}
+  <form method="post" action="/shop/wallet/topup-txid" class="wallet-form">
+    <input type="hidden" name="method_id" value="{{ m.id }}">
+    <div class="search">
+      <input type="number" name="amount" min="1" step="any" required placeholder="المبلغ">
+      <select name="currency">
+        <option value="YER" selected>ريال يمني</option>
+        <option value="SAR">ريال سعودي</option>
+        <option value="USD">دولار</option>
+      </select>
+      <input type="text" name="txid" required placeholder="{{ m.txid_hint }}">
+    </div>
+    <p class="actions"><button class="btn" type="submit">تحقق واشحن</button></p>
+    <p class="sub">حوّل المبلغ أولاً، ثم الصق رقم العملية (TxID). بلا حد أدنى، وبحد أقصى 10000$ للعملية الواحدة.</p>
+  </form>
+  {% else %}
+  <p class="sub">حوّل المبلغ إلى الحساب أعلاه، ثم أرسل صورة السند في البوت ليُراجَع طلبك.</p>
+  <p><a class="btn" href="https://t.me/YemenSubscriptionsBot">إرسال السند في البوت</a></p>
+  {% endif %}
+</article>
+{% else %}
+<p class="empty">لا توجد طرق شحن مفعّلة حالياً.</p>
+{% endfor %}
+
+<h2>آخر حركات الرصيد</h2>
+{% if operations %}
+{% for op in operations %}
+<p><span class="badge {% if op.is_credit %}badge-ok{% else %}badge-out{% endif %}">{{ op.text }}</span> <span class="synced">{{ op.time }}</span></p>
+{% endfor %}
+{% else %}
+<p class="empty">لا حركات بعد.</p>
+{% endif %}
+
+<h2>طلبات الشحن</h2>
+{% if topups %}
+{% for t in topups %}
+<p><span class="badge {% if t.status == 'approved' %}badge-ok{% elif t.status == 'rejected' %}badge-out{% else %}badge-low{% endif %}">{{ t.status_ar }}</span> طلب #{{ t.id }} — {{ t.amount }} — {{ t.method }} <span class="synced">{{ t.time }}</span></p>
+{% endfor %}
+{% else %}
+<p class="empty">لا طلبات شحن بعد.</p>
+{% endif %}
+{% endblock %}
