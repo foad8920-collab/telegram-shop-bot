@@ -529,9 +529,9 @@ async def _show_pandora_page(call: CallbackQuery, state: FSMContext, page: int):
         item = dict(product)
         name = str(item.get("name") or item.get("title") or "Pandora subscription")
         selling_price = calculate_selling_price(item.get("unit_price"))
-        price_text = f"{selling_price:.2f} USD" if selling_price is not None else "غير متاح"
+        price_text = f"{selling_price:.2f} USD" if selling_price is not None else ("Unavailable" if get_current_locale() == "en" else "غير متاح")
         stock = item.get("available_stock")
-        stock_text = str(stock) if stock is not None else "غير محدد"
+        stock_text = str(stock) if stock is not None else ("Not specified" if get_current_locale() == "en" else "غير محدد")
         item["name"] = f"\u2066{name} • 💰 {price_text} • 📦 {stock_text}\u2069"
         display_products.append(item)
     from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -593,9 +593,9 @@ async def pandora_item_handler(call: CallbackQuery, state: FSMContext):
     stock = product.get("available_stock")
     lines = [f"🟣 {name}"]
     if product.get("description"):
-        lines.append(f"الوصف: {product['description']}")
-    lines.append(f"💰 السعر: {f'{selling_price:.2f}' if selling_price is not None else '?'} USD")
-    lines.append(f"📦 المخزون: {stock if stock is not None else 'غير محدد'}")
+        lines.append((f"Description: {product['description']}" if get_current_locale() == "en" else f"الوصف: {product['description']}"))
+    lines.append((f"💰 Price: {f'{selling_price:.2f}' if selling_price is not None else '?'} USD" if get_current_locale() == "en" else f"💰 السعر: {f'{selling_price:.2f}' if selling_price is not None else '?'} USD"))
+    lines.append((f"📦 Stock: {stock if stock is not None else 'Not specified'}" if get_current_locale() == "en" else f"📦 المخزون: {stock if stock is not None else 'غير محدد'}"))
     if variant_id is not None:
         lines.append(f"variant_id: {variant_id}")
     await state.update_data(pandora_selected_product=product, pandora_variant_id=variant_id)
@@ -620,13 +620,13 @@ def _local_subscriptions_keyboard(items: list, supplier_items: list | None = Non
         qty = int(getattr(sub, "sellable_quantity", None) or sub.quantity or 0)
         available = qty > 0
         if available:
-            text = f" {sub.name}  {sub.price}$ (متوفر: {qty})"
+            text = (f" {sub.name}  {sub.price}$ (Available: {qty})" if get_current_locale() == "en" else f" {sub.name}  {sub.price}$ (متوفر: {qty})")
             cb = f"local_sub:{sub.id}"
             style = (sub.style or "success").lower()
             if style not in {"success", "primary", "danger"}:
                 style = "success"
         else:
-            text = f" {sub.name}  نفدت الكمية"
+            text = (f" {sub.name}  Out of stock" if get_current_locale() == "en" else f" {sub.name}  نفدت الكمية")
             cb = "local_sub_out_of_stock"
             style = "danger"
         rows.append([InlineKeyboardButton(text=text, callback_data=cb, style=style)])
@@ -634,12 +634,12 @@ def _local_subscriptions_keyboard(items: list, supplier_items: list | None = Non
         stock = int(prod.stock or 0)
         available = prod.is_available and (prod.is_unlimited or stock > 0)
         price_text = f"{prod.selling_price}$" if prod.selling_price is not None else "?"
-        stock_text = "غير محدود" if prod.is_unlimited else str(stock)
+        stock_text = ("Unlimited" if get_current_locale() == "en" else "غير محدود") if prod.is_unlimited else str(stock)
         if available:
-            text = f" {prod.name}  {price_text} (متوفر: {stock_text})"
+            text = (f" {prod.name}  {price_text} (Available: {stock_text})" if get_current_locale() == "en" else f" {prod.name}  {price_text} (متوفر: {stock_text})")
             style = "success"
         else:
-            text = f" {prod.name}  نفدت الكمية"
+            text = (f" {prod.name}  Out of stock" if get_current_locale() == "en" else f" {prod.name}  نفدت الكمية")
             style = "danger"
         cb = f"sv_prod:{prod.supplier_id}:{prod.id}"
         rows.append([InlineKeyboardButton(text=text, callback_data=cb, style=style)])
@@ -700,7 +700,7 @@ async def shop_local_handler(call: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "local_sub_out_of_stock")
 async def local_sub_out_of_stock_handler(call: CallbackQuery):
-    await call.answer(" نفدت الكمية من هذا الاشتراك.", show_alert=True)
+    await call.answer((" This subscription is out of stock." if get_current_locale() == "en" else " نفدت الكمية من هذا الاشتراك."), show_alert=True)
 
 
 @router.callback_query(F.data.startswith("local_sub:"))
@@ -719,11 +719,11 @@ async def local_sub_details_handler(call: CallbackQuery, state: FSMContext):
         )
         sub = result.scalar_one_or_none()
         if sub is None or not sub.is_active:
-            await call.answer("هذا الاشتراك لم يعد متوفرًا.", show_alert=True)
+            await call.answer(("This subscription is no longer available." if get_current_locale() == "en" else "هذا الاشتراك لم يعد متوفرًا."), show_alert=True)
             return
         available_qty = int(getattr(sub, "sellable_quantity", None) or 0)
         if available_qty <= 0:
-            await call.answer(" نفدت الكمية من هذا الاشتراك.", show_alert=True)
+            await call.answer((" This subscription is out of stock." if get_current_locale() == "en" else " نفدت الكمية من هذا الاشتراك."), show_alert=True)
             return
 
         # حساب الأسعار بثلاث عملات
@@ -743,17 +743,17 @@ async def local_sub_details_handler(call: CallbackQuery, state: FSMContext):
             sar_str = None
             yer_str = None
 
-        price_lines = f" السعر: <b>{usd_str}</b>" + NL
+        price_lines = (f" Price: <b>{usd_str}</b>" if get_current_locale() == "en" else f" السعر: <b>{usd_str}</b>") + NL
         if sar_str:
-            price_lines += f" السعر: <b>{sar_str}</b>" + NL
+            price_lines += (f" Price: <b>{sar_str}</b>" if get_current_locale() == "en" else f" السعر: <b>{sar_str}</b>") + NL
         if yer_str:
-            price_lines += f" السعر: <b>{yer_str}</b>" + NL
+            price_lines += (f" Price: <b>{yer_str}</b>" if get_current_locale() == "en" else f" السعر: <b>{yer_str}</b>") + NL
 
         text = (
             f" <b>{sub.name}</b>" + NL + NL
-            + f" {sub.description or 'لا يوجد وصف.'}" + NL + NL
+            + (f" {sub.description or 'No description.'}" if get_current_locale() == "en" else f" {sub.description or 'لا يوجد وصف.'}") + NL + NL
             + price_lines
-            + f" المتوفر: <b>{available_qty}</b>" + NL
+            + (f" Available: <b>{available_qty}</b>" if get_current_locale() == "en" else f" المتوفر: <b>{available_qty}</b>") + NL
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=(" Buy now" if get_current_locale() == "en" else " شراء الآن"), callback_data=f"local_buy:{sub.id}", style="success")],
