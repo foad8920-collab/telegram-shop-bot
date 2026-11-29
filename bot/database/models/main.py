@@ -98,7 +98,7 @@ class User(Database.BASE):
     telegram_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     role_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey('roles.id', ondelete="RESTRICT"), default=1, index=True)
-    balance: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=0)
+    balance: Mapped[Decimal] = mapped_column(Numeric(20, 10), nullable=False, default=0)
     language_code: Mapped[str] = mapped_column(String(10), nullable=False, server_default="ar")
     referral_id: Mapped[Optional[int]] = mapped_column(
         BigInteger, ForeignKey('users.telegram_id', ondelete="SET NULL"), nullable=True, index=True)
@@ -253,7 +253,7 @@ class Operations(Database.BASE):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[Optional[int]] = mapped_column(
         BigInteger, ForeignKey('users.telegram_id', ondelete="SET NULL"), nullable=True, index=True)
-    operation_value: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    operation_value: Mapped[Decimal] = mapped_column(Numeric(20, 10), nullable=False)
     operation_time: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now())
     user_telegram_id: Mapped[Optional["User"]] = relationship(
@@ -1142,8 +1142,8 @@ class TopUpRequest(Database.BASE):
         Integer, ForeignKey('payment_methods.id', ondelete="SET NULL"), 
         nullable=True
     )
-    amount_requested: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    amount_received: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
+    amount_requested: Mapped[Decimal] = mapped_column(Numeric(20, 10), nullable=False)
+    amount_received: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 10), nullable=True)
     receipt_photo_id: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", index=True)
     admin_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -1180,7 +1180,7 @@ class VerifiedTransaction(Database.BASE):
         BigInteger, ForeignKey('users.telegram_id', ondelete="CASCADE"),
         nullable=False, index=True
     )
-    amount_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    amount_usd: Mapped[Decimal] = mapped_column(Numeric(20, 10), nullable=False)
     used_for: Mapped[str] = mapped_column(String(30), nullable=False, default="topup")
     verified_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

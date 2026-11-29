@@ -160,3 +160,4 @@ diagnostic_report.txt
 *_report.txt
 *.bak
 *.bak*
+backup/
