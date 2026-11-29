@@ -248,7 +248,7 @@ async def _build_categories_kb(
         else:
             icon = ""
             style = "danger"
-            suffix = " (نفدت)"
+            suffix = (" (Out of stock)" if get_current_locale() == "en" else " (نفدت)")
 
         name = prod.name or ""
         price = _fmt(prod.selling_price) if prod.selling_price else "?"
@@ -421,7 +421,7 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
         else:
             icon = ""
             style = "danger"
-            suffix = " (نفدت)"
+            suffix = (" (Out of stock)" if get_current_locale() == "en" else " (نفدت)")
 
         name = prod.name or ""[:35]
         price = _fmt(prod.selling_price) if prod.selling_price else "?"
@@ -526,10 +526,10 @@ async def supplier_product_detail_handler(call: CallbackQuery, state: FSMContext
     available = prod.is_available and (prod.is_unlimited or (prod.stock or 0) > 0)
 
     if available:
-        stock_text = "غير محدود" if prod.is_unlimited else str(prod.stock or 0)
-        status = f" <b>متوفر</b> (المخزون: {stock_text})"
+        stock_text = ("Unlimited" if get_current_locale() == "en" else "غير محدود") if prod.is_unlimited else str(prod.stock or 0)
+        status = (f" <b>Available</b> (Stock: {stock_text})" if get_current_locale() == "en" else f" <b>متوفر</b> (المخزون: {stock_text})")
     else:
-        status = " <b>نفدت الكمية</b>"
+        status = (" <b>Out of stock</b>" if get_current_locale() == "en" else " <b>نفدت الكمية</b>")
 
     desc = (prod.description or "").strip()
     if len(desc) > 500:
@@ -543,6 +543,8 @@ async def supplier_product_detail_handler(call: CallbackQuery, state: FSMContext
         lines.append(f" {desc}")
         lines.append("")
     price_block = await format_price_arabic_async(prod.selling_price or 0)
+    if get_current_locale() == "en":
+        price_block = price_block.replace("السعر:", "Price:").replace("ريال سعودي", "Saudi riyals").replace("ريال يمني", "Yemeni riyals")
     lines.append(price_block)
     lines.append(f" {status}")
 
@@ -699,7 +701,7 @@ async def supplier_search_message_handler(message: Message, state: FSMContext) -
         else:
             icon = ""
             style = "danger"
-            suffix = " (نفدت)"
+            suffix = (" (Out of stock)" if get_current_locale() == "en" else " (نفدت)")
 
         name = prod.name or ""[:35]
         price = _fmt(prod.selling_price) if prod.selling_price else "?"
