@@ -1,6 +1,6 @@
 """Customer catalog (v1, read-only) for the Yemen Subscriptions web store.
 
-Catalog is read-only; Telegram login (shop_auth_telegram) verifies the widget hash, creates the User row on first login, and stores a signed 30-day cookie. Wallet (/shop/wallet) adds TxID top-ups: Binance Pay / USDT TRC20 are verified with the bot's txid_verify and credited via admin_balance_change; Yemeni wallets stay photo-based in the bot.
+Catalog is read-only; Telegram login (shop_auth_telegram) verifies the widget hash, creates the User row on first login, and stores a signed 30-day cookie. Wallet (/shop/wallet) adds TxID top-ups: Binance Pay / USDT TRC20 are verified with the bot's txid_verify and credited via admin_balance_change; Yemeni wallets are photo-based: since v10 the receipt can be uploaded on the wallet page and is forwarded to the admins through the bot (real Telegram file_id).
 Mounted by create_admin_app() in bot/web/admin.py via ``shop_routes``
 (imported inside create_admin_app, same pattern as ``export_routes``).
 
@@ -30,6 +30,7 @@ Features (v1):
     changed here -- get_currency_rates / convert_price from
     bot.database.methods.transactions are reused as-is.
 """
+import base64
 import hashlib
 import hmac
 import logging
@@ -45,7 +46,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from starlette.requests import Request
-from starlette.responses import FileResponse, RedirectResponse, Response
+from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 from starlette.templating import Jinja2Templates
 
@@ -927,6 +928,157 @@ async def shop_wallet_topup_txid(request: Request):
     ctx = await _wallet_context(request)
     return _render(msg=f"تم التحقق من العملية! شُحن رصيدك بـ ${received}.")
 
+# --- Website receipt upload (v10) ---
+# A website customer uploads the receipt photo; the site forwards it to the
+# admins through the bot itself, so the admin reviews the same Telegram photo
+# + approve/edit/reject buttons as a bot-submitted receipt. The keyboard and
+# admin list mirror bot.handlers.user.balance_and_payment._admin_topup_keyboard
+# and _get_admin_ids_topup (same callback data), so the bot's existing
+# topup_approve / topup_edit / topup_reject handlers process the tap.
+# Delivery after approval needs no Telegram message to the customer: the
+# balance is credited in the shared DB and the site shows it (wallet page +
+# sidebar card + request status).
+
+_shop_bot = None
+
+
+def set_shop_bot(bot):
+    """Called once by create_admin_app (same pattern as set_notifier_bot)."""
+    global _shop_bot
+    _shop_bot = bot
+
+
+def _topup_admin_ids():
+    """Admin ids, same sources as the bot's _get_admin_ids_topup."""
+    result = []
+    for attr in ("ADMINS", "ADMIN_ID", "OWNER_ID"):
+        raw = getattr(EnvKeys, attr, None)
+        if not raw:
+            continue
+        items = raw if isinstance(raw, (list, tuple, set)) else str(raw).split(",")
+        for x in items:
+            try:
+                result.append(int(str(x).strip()))
+            except (ValueError, TypeError):
+                pass
+    return list(dict.fromkeys(result))
+
+
+def _topup_admin_keyboard(req_id):
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=" تأكيد", callback_data=f"topup_approve:{req_id}"),
+        InlineKeyboardButton(text=" تعديل", callback_data=f"topup_edit:{req_id}"),
+        InlineKeyboardButton(text=" رفض", callback_data=f"topup_reject:{req_id}"),
+    ]])
+
+
+TOPUP_PHOTO_MAX_BYTES = 5 * 1024 * 1024
+_TOPUP_PHOTO_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")
+
+
+def _is_receipt_image(data):
+    return isinstance(data, (bytes, bytearray)) and any(
+        data.startswith(m) for m in _TOPUP_PHOTO_MAGIC)
+
+
+async def shop_wallet_topup_photo(request: Request):
+    """POST /shop/wallet/topup-photo — JSON {method_id, amount, currency, image, filename}.
+
+    image: base64 of a JPG/PNG receipt (no multipart dependency).
+    Returns JSON {ok, req_id} or {ok: False, error}.
+    """
+    auth = _shop_auth(request)
+    if auth is None:
+        return JSONResponse({"ok": False, "error": "سجّل الدخول أولاً."}, status_code=401)
+    tid = auth["telegram_id"]
+    try:
+        payload = await request.json()
+        method_id = int(payload.get("method_id") or 0)
+        amount_raw = str(payload.get("amount") or "").strip()
+        currency = str(payload.get("currency") or "YER").strip().upper() or "YER"
+        image_b64 = str(payload.get("image") or "")
+        filename = str(payload.get("filename") or "receipt.jpg")[:80]
+    except Exception:
+        return JSONResponse({"ok": False, "error": "بيانات غير صحيحة — أعد المحاولة."}, status_code=400)
+    try:
+        image = base64.b64decode(image_b64, validate=True)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "الصورة غير صالحة."}, status_code=400)
+    if not _is_receipt_image(image) or len(image) > TOPUP_PHOTO_MAX_BYTES:
+        return JSONResponse({"ok": False, "error": "أرسل صورة JPG أو PNG حتى 5 ميجا."}, status_code=400)
+    rates = await get_currency_rates()
+    async with Database().session() as session:
+        pm = (await session.execute(
+            select(PaymentMethod).where(PaymentMethod.id == method_id)
+        )).scalar_one_or_none()
+    if pm is None or not pm.is_active:
+        return JSONResponse({"ok": False, "error": "طريقة الدفع غير موجودة."}, status_code=400)
+    if classify_txid_method(pm.name or ""):
+        return JSONResponse({"ok": False, "error": "هذه الطريقة تُشحن برقم العملية (TxID) لا بصورة."}, status_code=400)
+    try:
+        entered = Decimal(amount_raw)
+    except (InvalidOperation, ValueError):
+        return JSONResponse({"ok": False, "error": "المبلغ غير صحيح."}, status_code=400)
+    if entered <= 0:
+        return JSONResponse({"ok": False, "error": "المبلغ يجب أن يكون أكبر من صفر."}, status_code=400)
+    try:
+        usd = convert_to_usd(entered, currency, rates)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "تعذر تحويل المبلغ — أعد المحاولة."}, status_code=400)
+    if usd <= 0 or usd > TOPUP_MAX_USD:
+        return JSONResponse({"ok": False, "error": "المبلغ خارج الحدود المسموحة (حتى 10000$)."}, status_code=400)
+    if _shop_bot is None:
+        return JSONResponse({"ok": False, "error": "إرسال السند من الموقع غير مفعّل بعد — أرسل الصورة في البوت."}, status_code=503)
+    filename = re.sub(r"[^A-Za-z0-9_.\-]", "_", filename) or "receipt.jpg"
+    # Forward the photo to the admins through the bot; Telegram returns a
+    # real file_id, which is what TopUpRequest + the admin flow expect.
+    from aiogram.types import BufferedInputFile
+    file_id = None
+    for admin_id in _topup_admin_ids():
+        try:
+            msg = await _shop_bot.send_photo(
+                chat_id=admin_id, photo=BufferedInputFile(image, filename=filename))
+            if msg.photo:
+                file_id = msg.photo[-1].file_id
+        except Exception:
+            continue
+    if not file_id:
+        return JSONResponse({"ok": False, "error": "تعذّر إرسال الصورة للمشرف — أعد المحاولة."}, status_code=502)
+    async with Database().session() as session:
+        req = TopUpRequest(
+            user_id=tid,
+            payment_method_id=pm.id,
+            amount_requested=usd,
+            receipt_photo_id=file_id,
+            status="pending",
+        )
+        session.add(req)
+        await session.commit()
+        await session.refresh(req)
+        req_id = req.id
+    username = auth.get("name") or str(tid)
+    summary = (
+        f" <b>طلب شحن جديد (من الموقع)</b>\n\n"
+        f" الطلب: <code>#{req_id}</code>\n"
+        f" المستخدم: <a href=\"tg://user?id={tid}\">{username}</a>\n"
+        f" <code>{tid}</code>\n"
+        f" المبلغ المطلوب: <b>{entered} {currency} (${usd})</b>\n"
+        f" طريقة الدفع: <b>{pm.name}</b>\n\n"
+        f" راجع السند واختر الإجراء:"
+    )
+    for admin_id in _topup_admin_ids():
+        try:
+            await _shop_bot.send_message(
+                chat_id=admin_id, text=summary, parse_mode="HTML",
+                reply_markup=_topup_admin_keyboard(req_id),
+            )
+        except Exception:
+            continue
+    return JSONResponse({"ok": True, "req_id": req_id,
+                         "message": f"تم إرسال طلبك #{req_id} بنجاح — سيتم مراجعة السند والتأكيد خلال دقائق."})
+
+
 async def _soon(request, title, text):
     """Placeholder page for sidebar sections not built yet."""
     auth = _shop_auth(request)
@@ -956,6 +1108,7 @@ shop_routes = [
     Route("/shop/auth/logout", shop_auth_logout, methods=["GET"]),
     Route("/shop/wallet", shop_wallet, methods=["GET", "HEAD"]),
     Route("/shop/wallet/topup-txid", shop_wallet_topup_txid, methods=["POST"]),
+    Route("/shop/wallet/topup-photo", shop_wallet_topup_photo, methods=["POST"]),
     Route("/shop/orders", shop_orders, methods=["GET", "HEAD"]),
     Route("/shop/account", shop_account, methods=["GET", "HEAD"]),
 ]

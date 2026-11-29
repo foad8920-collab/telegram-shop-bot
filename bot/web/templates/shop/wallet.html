@@ -48,8 +48,21 @@
     <p class="sub">حوّل المبلغ أولاً، ثم الصق رقم العملية (TxID). بلا حد أدنى، وبحد أقصى 10000$ للعملية الواحدة.</p>
   </form>
   {% else %}
-  <p class="sub">حوّل المبلغ إلى الحساب أعلاه، ثم أرسل صورة السند في البوت ليُراجَع طلبك.</p>
-  <p><a class="btn" href="https://t.me/YemenSubscriptionsBot">إرسال السند في البوت</a></p>
+  <p class="sub">حوّل المبلغ إلى الحساب أعلاه، ثم ارفع صورة السند هنا ليُراجَع طلبك — بلا حاجة للتليجرام.</p>
+  <form class="wallet-form photo-form" data-method="{{ m.id }}">
+    <div class="search">
+      <input type="number" name="amount" min="1" step="any" required placeholder="المبلغ">
+      <select name="currency">
+        <option value="YER" selected>ريال يمني</option>
+        <option value="SAR">ريال سعودي</option>
+        <option value="USD">دولار</option>
+      </select>
+      <input type="file" name="receipt" accept="image/*" required>
+    </div>
+    <p class="actions"><button class="btn" type="submit">إرسال السند</button></p>
+    <p class="sub photo-status"></p>
+    <p class="sub">صورة واحدة (JPG أو PNG) حتى 5 ميجا. بلا حد أدنى، وبحد أقصى 10000$ للعملية الواحدة.</p>
+  </form>
   {% endif %}
 </article>
 {% else %}
@@ -73,4 +86,31 @@
 {% else %}
 <p class="empty">لا طلبات شحن بعد.</p>
 {% endif %}
+<script>
+document.querySelectorAll('.photo-form').forEach(function(f){
+  f.addEventListener('submit', function(e){
+    e.preventDefault();
+    var st = f.querySelector('.photo-status');
+    var file = f.querySelector('input[type=file]').files[0];
+    if(!file){ st.textContent = 'اختر صورة السند أولاً.'; return; }
+    if(file.size > 5*1024*1024){ st.textContent = 'الصورة أكبر من 5 ميجا.'; return; }
+    st.textContent = 'جارٍ إرسال السند...';
+    var r = new FileReader();
+    r.onload = function(){
+      var b64 = String(r.result).split(',')[1] || '';
+      fetch('/shop/wallet/topup-photo', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({method_id: f.dataset.method,
+          amount: f.querySelector('input[name=amount]').value,
+          currency: f.querySelector('select[name=currency]').value,
+          image: b64, filename: file.name})})
+      .then(function(resp){ return resp.json(); })
+      .then(function(j){
+        if(j.ok){ st.textContent = j.message || ('تم إرسال طلبك #' + j.req_id); setTimeout(function(){ location.reload(); }, 1500); }
+        else { st.textContent = j.error || 'تعذّر الإرسال — أعد المحاولة.'; }
+      }).catch(function(){ st.textContent = 'تعذّر الاتصال — أعد المحاولة.'; });
+    };
+    r.readAsDataURL(file);
+  });
+});
+</script>
 {% endblock %}
