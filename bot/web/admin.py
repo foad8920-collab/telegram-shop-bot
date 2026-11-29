@@ -2239,10 +2239,10 @@ class PaymentMethodView(ModelView, model=PaymentMethod):
 def create_admin_app(bot: Any = None) -> Starlette:
     """Build the admin panel app."""
     set_notifier_bot(bot)
-    set_shop_bot(bot)
 
     from bot.web.export import export_routes
     from bot.web.shop import set_shop_bot, shop_routes
+    set_shop_bot(bot)
 
     async def root_redirect(request: Request) -> RedirectResponse:
         return RedirectResponse(url="/admin")
