@@ -296,10 +296,20 @@ async def shop_catalog(request: Request):
                 .order_by(Supplier.sort_order, Supplier.id)
             )
             suppliers = [
-                {"id": s.id, "name": s.display_name or s.name}
+                {"id": s.id, "name": s.display_name or s.name,
+                 "is_local": bool(s.api_url or "").startswith("local://")}
                 for s in sup_res.scalars().all()
             ]
             supplier_names = {s["id"]: s["name"] for s in suppliers}
+            # The "local entry" supplier (api_url local://...) is not a real
+            # store: its chip opens the featured/local list instead of an
+            # empty page.
+            if supplier_id is not None:
+                for _s in suppliers:
+                    if _s["id"] == supplier_id and _s.get("is_local"):
+                        supplier_id = None
+                        section = "local"
+                        break
 
             # Distinct categories actually present (for the filter dropdown).
             cat_local = await session.execute(

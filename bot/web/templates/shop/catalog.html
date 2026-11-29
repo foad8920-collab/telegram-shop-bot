@@ -27,7 +27,11 @@
 <div class="chips">
   <a class="chip{% if not supplier_filter and not section %} active{% endif %}" href="/shop">كل المنتجات</a>
   {% for s in suppliers %}
+  {% if s.is_local %}
+  <a class="chip{% if section == 'local' %} active{% endif %}" href="/shop?section=local">{{ s.name }}</a>
+  {% else %}
   <a class="chip{% if supplier_filter == s.id %} active{% endif %}" href="/shop?supplier={{ s.id }}">{{ s.name }}</a>
+  {% endif %}
   {% endfor %}
 </div>
 {% endif %}
@@ -35,7 +39,7 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if flat %}
 <section class="group">
-  <h2>النتائج{% if pagination %} ({{ pagination.total }}){% endif %}</h2>
+  <h2>{% if section == 'local' %}الاشتراكات المميزة{% else %}النتائج{% endif %}{% if pagination %} ({{ pagination.total }}){% endif %}</h2>
   <div class="grid">
     {% for p in flat_items %}{% include "shop/_card.html" %}{% endfor %}
   </div>
@@ -51,11 +55,11 @@
 {% else %}
 {% if local_items %}
 <section class="group">
-  <h2>الاشتراكات المحلية</h2>
+  <h2>الاشتراكات المميزة</h2>
   <div class="grid">
     {% for p in local_items %}{% include "shop/_card.html" %}{% endfor %}
   </div>
-  {% if has_more_local %}<a class="more" href="/shop?section=local">عرض كل الاشتراكات المحلية </a>{% endif %}
+  {% if has_more_local %}<a class="more" href="/shop?section=local">عرض كل الاشتراكات المميزة </a>{% endif %}
 </section>
 {% endif %}
 {% for group in supplier_groups %}
