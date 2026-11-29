@@ -59,8 +59,19 @@ def _fmt(value) -> str:
         return f"{value}$"
 
 
+def _has_emoji(text: str) -> bool:
+    """True if the text already contains an emoji (so we do not add ours)."""
+    for ch in text or "":
+        o = ord(ch)
+        if (0x1F000 <= o <= 0x1FAFF) or (0x2600 <= o <= 0x27BF) or (0x2B00 <= o <= 0x2BFF) or o in (0xFE0F, 0x200D):
+            return True
+    return False
+
+
 def _product_icon(name: str, category: str = "") -> str:
     """Emoji icon for a supplier product, by name/category keywords."""
+    if _has_emoji(name) or _has_emoji(category):
+        return ""
     text = f"{name or ''} {category or ''}".lower()
     if any(k in text for k in ("gemini", "chatgpt", "gpt", "claude", "copilot", "perplexity", "grok", "cursor", "midjourney", "deepseek")):
         return chr(0x1F916)
@@ -208,7 +219,7 @@ async def _build_categories_kb(
     if page_cats:
         current_row: list[InlineKeyboardButton] = []
         for cat, cnt in page_cats:
-            label = f" {cat[:20]} ({cnt})"
+            label = f"{_product_icon(cat, '')} {cat[:20]} ({cnt})"
             current_row.append(InlineKeyboardButton(
                 text=label,
                 callback_data=f"sv_cat:{supplier_id}:{cat}",
@@ -317,21 +328,23 @@ async def _build_categories_kb(
     # ---- Text ----
     icon = supplier.icon_emoji or ""
     name = supplier.display_name or supplier.name
+    if get_current_locale() == "en":
+        name = _translate_source(name)
 
     lines = [f"{icon} <b>{name}</b>", ""]
 
     if page_cats:
         if total_cats > len(all_cats):
-            lines.append(f" الفئات ({len(all_cats)}  صفحة {cat_page + 1}/{total_cat_pages}):")
+            lines.append((f" Categories ({len(all_cats)}  Page {cat_page + 1}/{total_cat_pages}):" if get_current_locale() == "en" else f" الفئات ({len(all_cats)}  صفحة {cat_page + 1}/{total_cat_pages}):"))
         else:
-            lines.append(f" الفئات ({len(all_cats)}):")
+            lines.append((f" Categories ({len(all_cats)}):" if get_current_locale() == "en" else f" الفئات ({len(all_cats)}):"))
 
     if uncat_products:
         lines.append("")
         if total_uncat_pages > 1:
-            lines.append(f" بدون تصنيف ({uncat_total})  صفحة {uncat_page + 1}/{total_uncat_pages}:")
+            lines.append((f" Uncategorized ({uncat_total})  Page {uncat_page + 1}/{total_uncat_pages}:" if get_current_locale() == "en" else f" بدون تصنيف ({uncat_total})  صفحة {uncat_page + 1}/{total_uncat_pages}:"))
         else:
-            lines.append(f" بدون تصنيف ({uncat_total}):")
+            lines.append((f" Uncategorized ({uncat_total}):" if get_current_locale() == "en" else f" بدون تصنيف ({uncat_total}):"))
 
     text = NL.join(lines)
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
@@ -415,7 +428,7 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
         text = NL.join([
             f" <b>{category}</b>",
             "",
-            " لا توجد منتجات في هذه الفئة.",
+            (" No products in this category." if get_current_locale() == "en" else " لا توجد منتجات في هذه الفئة."),
         ])
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=(chr(0x1F519) + (" Back to categories" if get_current_locale() == "en" else " رجوع للفئات")), callback_data=f"shop_supplier_{supplier_id}", style="primary")],
@@ -486,7 +499,7 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
     text = NL.join([
         f" <b>{category}</b>",
         "",
-        f" {len(products)} منتج  الصفحة {page + 1}/{total_pages}",
+        (f" {len(products)} products  Page {page + 1}/{total_pages}" if get_current_locale() == "en" else f" {len(products)} منتج  الصفحة {page + 1}/{total_pages}"),
     ])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
