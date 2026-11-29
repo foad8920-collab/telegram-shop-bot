@@ -364,6 +364,30 @@ def payment_method_order_key(method) -> tuple:
     return (2, getattr(method, "id", 0))
 
 
+def _translate_account_labels(lines: list[str]) -> list[str]:
+    """Translate known Arabic account labels to English (values untouched)."""
+    try:
+        from bot.i18n import get_current_locale as _gcl
+        if _gcl() != "en":
+            return lines
+    except Exception:
+        return lines
+    _map = [
+        ("حساب الكريمي بالريال اليمني:", "Al-Kuraimi account (Yemeni riyals):"),
+        ("حساب الكريمي بالدولار الامريكي:", "Al-Kuraimi account (US dollars):"),
+        ("حساب الكريمي بالريال السعودي:", "Al-Kuraimi account (Saudi riyals):"),
+        ("حساب الكريمي:", "Al-Kuraimi account:"),
+        ("الاسم:", "Name:"),
+        ("رقم الحساب:", "Account number:"),
+    ]
+    out = []
+    for _ln in lines:
+        for _ar, _en in _map:
+            _ln = _ln.replace(_ar, _en)
+        out.append(_ln)
+    return out
+
+
 def account_info_display_lines(method_name: str, account_info: str) -> list[str]:
     """Lines for the account display: each copyable value alone in <code>.
 
@@ -376,8 +400,8 @@ def account_info_display_lines(method_name: str, account_info: str) -> list[str]
     if value:
         lines = [f"<code>{value}</code>"]
         lines.extend(account_info_rest_lines(account_info, value))
-        return lines
+        return _translate_account_labels(lines)
     rendered = re.sub(r"\d{9,}", lambda m: f"<code>{m.group(0)}</code>", account_info or "")
     if rendered != (account_info or ""):
-        return rendered.split("\n")
-    return [f"<code>{account_info}</code>"]
+        return _translate_account_labels(rendered.split("\n"))
+    return _translate_account_labels([f"<code>{account_info}</code>"])
