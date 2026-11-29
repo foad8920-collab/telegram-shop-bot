@@ -667,12 +667,15 @@ def _profile_balance(usd_value, rates):
     the opposite (SAR from USD, YER ceiling), which is why the site showed
     540003 / 3855.72 while the bot showed 540002 / 3857.16 for the same
     $1009.35. Product prices keep using convert_price; only the balance
-    display changes.
+    display changes. The balance itself is stored to 10dp, so YER/SAR are
+    computed from the full value (a 10dp balance is NOT pre-rounded to 2dp);
+    only the USD figure shown is rounded to 2dp.
     """
-    usd = Decimal(str(usd_value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    usd_full = Decimal(str(usd_value)).quantize(Decimal("0.0000000001"), rounding=ROUND_HALF_UP)
+    usd = usd_full.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     usd_to_yer = Decimal(str(rates.get("usd_to_yer") or 535))
     sar_to_yer = Decimal(str(rates.get("sar_to_yer") or 140))
-    yer = int((usd * usd_to_yer).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    yer = int((usd_full * usd_to_yer).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     sar = (Decimal(yer) / sar_to_yer).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return {"usd": usd, "sar": sar, "yer": yer}
 
