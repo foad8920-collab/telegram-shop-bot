@@ -21,7 +21,7 @@ from bot.database.models.main import (
 )
 from bot.states import SupplierBuy
 from bot.i18n import get_current_locale
-from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, TxVerifyError, account_info_display_lines
+from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, normalize_binance_txid, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, TxVerifyError, account_info_display_lines
 from bot.misc import EnvKeys
 from bot.database.methods.transactions import format_price_arabic_async
 
@@ -812,8 +812,9 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
     if kind is None:
         await message.answer(" الرجاء إرسال <b>صورة سند الحوالة</b> (وليس نصا).", parse_mode="HTML")
         return
-    txid, hint = validate_txid_format(raw, kind)
-    if txid is None:
+    txid = normalize_binance_txid(raw) if kind == "binance_pay" else raw.strip()
+    if not validate_txid_format(kind, txid):
+        hint = ("A Binance Pay ID is a long number - copy it from the transfer details in the Binance app (Order ID)." if kind == "binance_pay" else "A Tron TxID is 64 characters (digits and letters a-f) - copy it from your wallet.") if get_current_locale() == "en" else ("ايدي عملية بينانس رقم طويل - انسخه من تفاصيل التحويل في تطبيق بينانس (معرف الطلب)." if kind == "binance_pay" else "رقم عملية ترون 64 حرفا (أرقام وحروف a-f) - انسخه من محفظتك.")
         await message.answer(
             f" رقم العملية غير صحيح. {hint}\n\nأرسل الايدي فقط بدون أي نص إضافي.",
             parse_mode="HTML",
