@@ -20,7 +20,7 @@ from bot.misc import EnvKeys, ItemPurchaseRequest, validate_telegram_id, validat
 from bot.handlers.other import _any_payment_method_enabled, is_safe_item_name, caller_name
 from bot.misc.metrics import get_metrics
 from bot.misc.services import CryptoPayAPI, CryptoPayAPIError, send_stars_invoice, send_fiat_invoice, StackVaultClient, StackVaultAPIError
-from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, account_info_display_lines
+from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, normalize_binance_txid, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, account_info_display_lines
 from bot.misc.services.payment import _minor_units_for, payload_amount
 from bot.filters import ValidAmountFilter
 from bot.i18n import localize, esc, get_current_locale
@@ -896,9 +896,11 @@ async def pay_manual_txid(message: Message, state: FSMContext):
         await message.answer((" This method needs a photo of the transfer receipt - send the photo here." if get_current_locale() == "en" else " هذه الطريقة تحتاج صورة سند الحوالة - أرسل الصورة هنا."))
         return
     txid = text
+    if kind == "binance_pay":
+        txid = normalize_binance_txid(txid)
     if not validate_txid_format(kind, txid):
         if kind == "binance_pay":
-            hint = ("A Binance Pay ID starts with M_P_ - copy it from the transfer details in the Binance app." if get_current_locale() == "en" else "ايدي عملية بينانس يبدأ بـ M_P_ - انسخه من تفاصيل التحويل في تطبيق بينانس.")
+            hint = ("A Binance Pay ID is a long number - copy it from the transfer details in the Binance app (Order ID)." if get_current_locale() == "en" else "ايدي عملية بينانس رقم طويل - انسخه من تفاصيل التحويل في تطبيق بينانس (معرف الطلب).")
         else:
             hint = ("A Tron TxID is 64 characters (digits and letters a-f) - copy it from your wallet." if get_current_locale() == "en" else "رقم عملية ترون 64 حرفا (أرقام وحروف a-f) - انسخه من محفظتك.")
         await message.answer((f" Invalid transaction ID. {hint}") if get_current_locale() == "en" else (f" رقم العملية غير صحيح. {hint}"))

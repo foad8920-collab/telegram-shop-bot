@@ -73,6 +73,7 @@ from bot.misc.services.txid_verify import (
     classify_txid_method,
     copyable_account_value,
     payment_method_order_key,
+    normalize_binance_txid,
     validate_txid_format,
     verify_binance_pay_txid,
     verify_tron_usdt_txid,
@@ -776,7 +777,7 @@ async def _wallet_methods(session):
         value = copyable_account_value(m.name or "", m.account_info or "")
         hint = ""
         if kind == "binance_pay":
-            hint = "الصق ايدي عملية بينانس (يبدأ بـ M_P_)"
+            hint = "الصق ايدي عملية بينانس (رقم طويل من تفاصيل التحويل)"
         elif kind == "tron_usdt":
             hint = "الصق رقم عملية ترون (64 حرفاً)"
         out.append({
@@ -903,8 +904,10 @@ async def shop_wallet_topup_txid(request: Request):
         return _render(err="تعذر تحويل المبلغ — أعد المحاولة.")
     if expected <= 0 or expected > TOPUP_MAX_USD:
         return _render(err="المبلغ خارج الحدود المسموحة (حتى 10000$).")
+    if kind == "binance_pay":
+        txid = normalize_binance_txid(txid)
     if not validate_txid_format(kind, txid):
-        hint = ("ايدي عملية بينانس يبدأ بـ M_P_ — انسخه من تفاصيل التحويل في تطبيق بينانس."
+        hint = ("ايدي عملية بينانس رقم طويل — انسخه من تفاصيل التحويل في تطبيق بينانس (معرف الطلب)."
                 if kind == "binance_pay" else
                 "رقم عملية ترون 64 حرفاً (أرقام وحروف a-f) — انسخه من محفظتك.")
         return _render(err=f"رقم العملية غير صحيح. {hint}")

@@ -36,7 +36,7 @@ USDT_TRC20_CONTRACT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 _TRANSFER_TOPIC = "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 _USDT_DECIMALS = 6
 
-_BINANCE_TXID_RE = re.compile(r"^M_P_\d+$")
+_BINANCE_TXID_RE = re.compile(r"^\d{10,25}$")
 _TRON_TXID_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _TOLERANCE = Decimal("0.01")
 
@@ -61,11 +61,24 @@ def classify_txid_method(payment_method_name: str) -> str | None:
     return None
 
 
+def normalize_binance_txid(txid: str) -> str:
+    """Binance Pay IDs are bare long numbers (e.g. 457179222241533953).
+
+    Older hints asked for an ``M_P_`` prefix; strip it when present so an
+    ID copied in either spelling verifies against the same numeric
+    transactionId the Binance API returns.
+    """
+    txid = (txid or "").strip()
+    if txid[:4].upper() == "M_P_":
+        txid = txid[4:]
+    return txid.strip()
+
+
 def validate_txid_format(kind: str, txid: str) -> bool:
     """Cheap format check before any API call, so typos get a clear answer."""
     txid = (txid or "").strip()
     if kind == "binance_pay":
-        return bool(_BINANCE_TXID_RE.match(txid))
+        return bool(_BINANCE_TXID_RE.match(normalize_binance_txid(txid)))
     if kind == "tron_usdt":
         return bool(_TRON_TXID_RE.match(txid))
     return False
@@ -158,7 +171,7 @@ class BinancePayVerifier:
         if isinstance(data, dict) and data.get("code") not in (None, "000000"):
             raise TxVerifyError(f"Binance error {data.get('code')}: {data.get('message')}")
         items = data.get("data", []) if isinstance(data, dict) else []
-        txid = (txid or "").strip()
+        txid = normalize_binance_txid(txid)
         for item in items:
             if str(item.get("transactionId", "")).strip() == txid:
                 return item

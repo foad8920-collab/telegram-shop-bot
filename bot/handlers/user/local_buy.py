@@ -29,7 +29,7 @@ from bot.database.models.main import (
 )
 from bot.states import LocalBuy
 from bot.i18n import get_current_locale
-from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, TxVerifyError, account_info_display_lines
+from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, normalize_binance_txid, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, TxVerifyError, account_info_display_lines
 from bot.misc.services.updates_channel import send_purchase_post
 
 
@@ -575,7 +575,7 @@ async def payment_method_handler(call: CallbackQuery, state: FSMContext) -> None
         # الطريقة الآلية: التحقق من ايدي العملية (TxID) عبر API
         await state.set_state(LocalBuy.waiting_binance_code)
         _account_lines = account_info_display_lines(pm.name, pm.account_info)
-        _hint = ("A Binance Pay ID starts with M_P_." if _txid_kind == "binance_pay" else "A Tron TxID is 64 characters (digits and letters).") if get_current_locale() == "en" else ("ايدي عملية بينانس يبدأ بـ M_P_." if _txid_kind == "binance_pay" else "ايدي عملية ترون مكوّن من 64 حرفا ورقما.")
+        _hint = ("A Binance Pay ID is a long number." if _txid_kind == "binance_pay" else "A Tron TxID is 64 characters (digits and letters).") if get_current_locale() == "en" else ("ايدي عملية بينانس رقم طويل." if _txid_kind == "binance_pay" else "ايدي عملية ترون مكوّن من 64 حرفا ورقما.")
         text = NL.join([
             (f" <b>Pay via {_pm_display_name(pm)}</b>" if get_current_locale() == "en" else f" <b>الدفع عبر {_pm_display_name(pm)}</b>"),
             "",
@@ -643,8 +643,9 @@ async def binance_code_receive(message: Message, state: FSMContext) -> None:
     if kind is None:
         await message.answer(" هذه الطريقة لا تدعم التحقق التلقائي. أرسل صورة السند.")
         return
-    txid, hint = validate_txid_format(raw, kind)
-    if txid is None:
+    txid = normalize_binance_txid(raw) if kind == "binance_pay" else raw.strip()
+    if not validate_txid_format(kind, txid):
+        hint = ("A Binance Pay ID is a long number - copy it from the transfer details in the Binance app (Order ID)." if kind == "binance_pay" else "A Tron TxID is 64 characters (digits and letters a-f) - copy it from your wallet.") if get_current_locale() == "en" else ("ايدي عملية بينانس رقم طويل - انسخه من تفاصيل التحويل في تطبيق بينانس (معرف الطلب)." if kind == "binance_pay" else "رقم عملية ترون 64 حرفا (أرقام وحروف a-f) - انسخه من محفظتك.")
         await message.answer(
             f" رقم العملية غير صحيح. {hint}\n\nأرسل الايدي فقط بدون أي نص إضافي.",
             parse_mode="HTML",
