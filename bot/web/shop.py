@@ -38,12 +38,10 @@ import json
 import logging
 import os
 import re
-import smtplib
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
-from email.message import EmailMessage
 from urllib.parse import parse_qs, urlencode
 
 from sqlalchemy import func as sa_func
@@ -785,7 +783,7 @@ def _google_configured():
 
 
 def _mail_configured():
-    return bool(_env_str("SHOP_MAIL_USER") and _env_str("SHOP_MAIL_APP_PASSWORD"))
+    return bool(_env_str("BREVO_API_KEY") and _env_str("SHOP_MAIL_USER"))
 
 
 def _magic_signer():
@@ -842,16 +840,17 @@ async def _find_or_create_email_user(session, email):
 
 
 def _send_magic_link(to_email, link):
-    """Send the magic-link email via Gmail SMTP. Returns True on success."""
-    user = _env_str("SHOP_MAIL_USER")
-    password = _env_str("SHOP_MAIL_APP_PASSWORD")
-    if not user or not password:
+    """Send the magic-link email via Brevo's HTTPS API. Returns True on success.
+
+    Render's free plan blocks outbound SMTP (ports 25/465/587), so Gmail
+    SMTP can never work from the service — this API goes over HTTPS (443).
+    The sender is the store's Gmail (SHOP_MAIL_USER), verified once in Brevo.
+    """
+    api_key = _env_str("BREVO_API_KEY")
+    sender = _env_str("SHOP_MAIL_USER")
+    if not api_key or not sender:
         return False
-    msg = EmailMessage()
-    msg["Subject"] = "رابط الدخول إلى منصة اليمن الإلكترونية"
-    msg["From"] = f"منصة اليمن الإلكترونية <{user}>"
-    msg["To"] = to_email
-    msg.set_content(
+    body = (
         "مرحباً،\n\n"
         "للدخول إلى متجر منصة اليمن الإلكترونية اضغط الرابط التالي (صالح 30 دقيقة):\n"
         f"{link}\n\n"
@@ -862,15 +861,26 @@ def _send_magic_link(to_email, link):
         f"{link}\n\n"
         "If you did not request this link, ignore this email.\n"
     )
+    payload = json.dumps({
+        "sender": {"name": "منصة اليمن الإلكترونية", "email": sender},
+        "to": [{"email": to_email}],
+        "subject": "رابط الدخول إلى منصة اليمن الإلكترونية",
+        "textContent": body,
+    }).encode("utf-8")
+    req = urllib.request.Request("https://api.brevo.com/v3/smtp/email", data=payload, method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json")
+    req.add_header("api-key", api_key)
     try:
-        with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
-            server.starttls()
-            server.login(user, password)
-            server.send_message(msg)
-        return True
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            status = resp.status
     except Exception:
         logger.exception("shop magic-link email failed")
         return False
+    if 200 <= status < 300:
+        return True
+    logger.warning("shop magic-link email failed: Brevo status %s", status)
+    return False
 
 
 def _google_exchange_code(code, redirect_uri):
