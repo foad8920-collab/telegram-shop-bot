@@ -187,7 +187,7 @@ async def start_buy_flow(call: CallbackQuery, state: FSMContext) -> None:
         f" المتوفر: <b>{available_qty}</b>",
         f" رصيدك: <b>{_fmt(balance)}</b>",
         "",
-        "<b>اختر الكمية المطلوبة:</b>",
+        ("<b>Choose the required quantity:</b>" if get_current_locale() == "en" else "<b>اختر الكمية المطلوبة:</b>"),
     ])
     await call.message.edit_text(
         text,
@@ -227,16 +227,16 @@ async def quantity_selected(call: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(LocalBuy.choosing_payment)
     sub_name = data.get("sub_name", "")
     insufficient = balance < total
-    warning = (NL + " <b>رصيدك غير كافٍ  اختر طريقة دفع أخرى.</b>") if insufficient else ""
+    warning = (NL + (" <b>Your balance is insufficient - choose another payment method.</b>" if get_current_locale() == "en" else " <b>رصيدك غير كافٍ  اختر طريقة دفع أخرى.</b>")) if insufficient else ""
     text = NL.join([
-        " <b>اختر طريقة الدفع</b>",
+        (" <b>Choose payment method</b>" if get_current_locale() == "en" else " <b>اختر طريقة الدفع</b>"),
         "",
-        f" المنتج: <b>{sub_name}</b>",
-        f" الكمية: <b>{qty}</b>",
-        f" الإجمالي: <b>{_fmt(total)}</b>",
-        f" رصيدك: <b>{_fmt(balance)}</b>" + warning,
+        (f" Product: <b>{sub_name}</b>" if get_current_locale() == "en" else f" المنتج: <b>{sub_name}</b>"),
+        (f" Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f" الكمية: <b>{qty}</b>"),
+        (f" Total: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f" الإجمالي: <b>{_fmt(total)}</b>"),
+        (f" Your balance: <b>{_fmt(balance)}</b>" if get_current_locale() == "en" else f" رصيدك: <b>{_fmt(balance)}</b>") + warning,
         "",
-        "<b>الطرق المتاحة:</b>",
+        ("<b>Available methods:</b>" if get_current_locale() == "en" else "<b>الطرق المتاحة:</b>"),
     ])
     await call.message.edit_text(
         text,
@@ -543,7 +543,7 @@ async def payment_method_handler(call: CallbackQuery, state: FSMContext) -> None
     async with Database().session() as session:
         pm = await session.get(PaymentMethod, method_id)
         if pm is None or not pm.is_active:
-            await call.answer("طريقة الدفع هذه لم تعد متاحة.", show_alert=True)
+            await call.answer("This payment method is no longer available." if get_current_locale() == "en" else "طريقة الدفع هذه لم تعد متاحة.", show_alert=True)
             return
 
     _txid_kind = classify_txid_method(pm.name or "")
@@ -1012,17 +1012,17 @@ async def quantity_manual_receive(message: Message, state: FSMContext) -> None:
     sub_name = data.get("sub_name", "-")
 
     insufficient = balance < total
-    warning = (NL + " <b>رصيدك غير كافٍ - اختر طريقة دفع أخرى.</b>") if insufficient else ""
+    warning = (NL + (" <b>Your balance is insufficient - choose another payment method.</b>" if get_current_locale() == "en" else " <b>رصيدك غير كافٍ - اختر طريقة دفع أخرى.</b>")) if insufficient else ""
 
     text = NL.join([
-        " <b>اختر طريقة الدفع</b>",
+        (" <b>Choose payment method</b>" if get_current_locale() == "en" else " <b>اختر طريقة الدفع</b>"),
         "",
-        f" المنتج: <b>{sub_name}</b>",
-        f" الكمية: <b>{qty}</b>",
-        f" الإجمالي: <b>{_fmt(total)}</b>",
-        f" رصيدك: <b>{_fmt(balance)}</b>" + warning,
+        (f" Product: <b>{sub_name}</b>" if get_current_locale() == "en" else f" المنتج: <b>{sub_name}</b>"),
+        (f" Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f" الكمية: <b>{qty}</b>"),
+        (f" Total: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f" الإجمالي: <b>{_fmt(total)}</b>"),
+        (f" Your balance: <b>{_fmt(balance)}</b>" if get_current_locale() == "en" else f" رصيدك: <b>{_fmt(balance)}</b>") + warning,
         "",
-        "<b>الطرق المتاحة:</b>",
+        ("<b>Available methods:</b>" if get_current_locale() == "en" else "<b>الطرق المتاحة:</b>"),
     ])
 
     try:

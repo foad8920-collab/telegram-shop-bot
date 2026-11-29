@@ -210,7 +210,7 @@ async def supplier_buy_start(call: CallbackQuery, state: FSMContext) -> None:
         price_block,
         f"المتوفر: <b>{max_qty}</b>",
         "",
-        "<b>اختر الكمية المطلوبة:</b>",
+        ("<b>Choose the required quantity:</b>" if get_current_locale() == "en" else "<b>اختر الكمية المطلوبة:</b>"),
     ])
 
     try:
@@ -262,17 +262,17 @@ async def supplier_buy_qty_selected(call: CallbackQuery, state: FSMContext) -> N
 
     product_name = data.get("sb_product_name", "-")
     insufficient = balance < total
-    warning = (NL + "رصيدك غير كاف - اختر طريقة دفع اخرى.") if insufficient else ""
+    warning = (NL + ("Your balance is insufficient - choose another payment method." if get_current_locale() == "en" else "رصيدك غير كاف - اختر طريقة دفع اخرى.")) if insufficient else ""
 
     text = NL.join([
-        "<b>اختر طريقة الدفع</b>",
+        ("<b>Choose payment method</b>" if get_current_locale() == "en" else "<b>اختر طريقة الدفع</b>"),
         "====================",
-        f"المنتج: <b>{product_name}</b>",
-        f"الكمية: <b>{qty}</b>",
-        f"الاجمالي: <b>{_fmt(total)}</b>",
-        f"رصيدك: <b>{_fmt(balance)}</b>" + warning,
+        (f"Product: <b>{product_name}</b>" if get_current_locale() == "en" else f"المنتج: <b>{product_name}</b>"),
+        (f"Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f"الكمية: <b>{qty}</b>"),
+        (f"Total: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f"الاجمالي: <b>{_fmt(total)}</b>"),
+        (f"Your balance: <b>{_fmt(balance)}</b>" if get_current_locale() == "en" else f"رصيدك: <b>{_fmt(balance)}</b>") + warning,
         "====================",
-        "<b>الطرق المتاحة:</b>",
+        ("<b>Available methods:</b>" if get_current_locale() == "en" else "<b>الطرق المتاحة:</b>"),
     ])
 
     try:
@@ -370,17 +370,17 @@ async def supplier_buy_qty_manual_receive(message: Message, state: FSMContext) -
 
     product_name = data.get("sb_product_name", "-")
     insufficient = balance < total
-    warning = (NL + "رصيدك غير كاف.") if insufficient else ""
+    warning = (NL + ("Your balance is insufficient." if get_current_locale() == "en" else "رصيدك غير كاف.")) if insufficient else ""
 
     text = NL.join([
-        "<b>اختر طريقة الدفع</b>",
+        ("<b>Choose payment method</b>" if get_current_locale() == "en" else "<b>اختر طريقة الدفع</b>"),
         "====================",
-        f"المنتج: <b>{product_name}</b>",
-        f"الكمية: <b>{qty}</b>",
-        f"الاجمالي: <b>{_fmt(total)}</b>",
-        f"رصيدك: <b>{_fmt(balance)}</b>" + warning,
+        (f"Product: <b>{product_name}</b>" if get_current_locale() == "en" else f"المنتج: <b>{product_name}</b>"),
+        (f"Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f"الكمية: <b>{qty}</b>"),
+        (f"Total: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f"الاجمالي: <b>{_fmt(total)}</b>"),
+        (f"Your balance: <b>{_fmt(balance)}</b>" if get_current_locale() == "en" else f"رصيدك: <b>{_fmt(balance)}</b>") + warning,
         "====================",
-        "<b>الطرق المتاحة:</b>",
+        ("<b>Available methods:</b>" if get_current_locale() == "en" else "<b>الطرق المتاحة:</b>"),
     ])
 
     await message.answer(text, parse_mode="HTML",
@@ -389,7 +389,7 @@ async def supplier_buy_qty_manual_receive(message: Message, state: FSMContext) -
 
 @router.callback_query(F.data == "sb_insufficient")
 async def supplier_buy_insufficient(call: CallbackQuery) -> None:
-    await call.answer("رصيدك غير كاف.", show_alert=True)
+    await call.answer("Your balance is insufficient." if get_current_locale() == "en" else "رصيدك غير كاف.", show_alert=True)
 
 
 # ============================================================
@@ -429,7 +429,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
 
             user_balance = Decimal(str(user.balance or 0)).quantize(Decimal("0.01"))
             if user_balance < total:
-                await call.answer(f"رصيدك غير كاف.", show_alert=True)
+                await call.answer(f"Your balance is insufficient." if get_current_locale() == "en" else f"رصيدك غير كاف.", show_alert=True)
                 return
 
             # Lock product
@@ -585,7 +585,7 @@ async def supplier_buy_wallet(call: CallbackQuery, state: FSMContext) -> None:
     async with Database().session() as session:
         pm = await session.get(PaymentMethod, method_id)
         if pm is None or not pm.is_active:
-            await call.answer("طريقة الدفع غير متاحة.", show_alert=True)
+            await call.answer("Payment method not available." if get_current_locale() == "en" else "طريقة الدفع غير متاحة.", show_alert=True)
             return
 
     unit_price = Decimal(str(data.get("sb_unit_price", "0")))
