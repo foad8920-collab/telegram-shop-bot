@@ -1306,21 +1306,21 @@ def parse_amount_with_currency(text) -> tuple:
 def convert_to_usd(amount, currency, rates: dict) -> Decimal:
     """Convert an amount in YER/USD/SAR to USD (the stored unit).
 
-    YER -> USD: divide by usd_to_yer, ROUND_CEILING to 2dp (customer-favoured,
-    same rule as subscription prices). SAR -> USD: via YER (x sar_to_yer,
-    then / usd_to_yer, ceiling). USD passes through (2dp).
+    Exact to 10dp (ROUND_HALF_UP): no 2dp ceiling, so a top-up stores the
+    true value (5000 YER -> 9.3457943925 USD). USD passes through (10dp).
+    SAR -> USD: via YER (x sar_to_yer, then / usd_to_yer).
     """
-    from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
+    from decimal import Decimal, ROUND_HALF_UP
 
     amt = Decimal(str(amount))
     cur = (currency or "YER").upper()
     usd_to_yer = Decimal(str(rates.get("usd_to_yer") or 535))
     sar_to_yer = Decimal(str(rates.get("sar_to_yer") or 140))
     if cur == "USD":
-        return amt.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return amt.quantize(Decimal("0.0000000001"), rounding=ROUND_HALF_UP)
     if cur == "SAR":
         amt = amt * sar_to_yer
-    return (amt / usd_to_yer).quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+    return (amt / usd_to_yer).quantize(Decimal("0.0000000001"), rounding=ROUND_HALF_UP)
 
 
 def format_amount_ar(amount, currency) -> str:
@@ -1340,13 +1340,15 @@ def convert_from_usd(usd_amount, currency, rates: dict, *, ceiling: bool = True)
 
     YER: USD x usd_to_yer, rounded to integer. SAR: derived from the YER
     value ( / sar_to_yer, 2dp), like subscriptions. USD: as-is (2dp).
+    The input keeps its full precision (a 10dp balance is NOT pre-rounded
+    to 2dp), so YER/SAR are computed from the exact value.
     `ceiling` picks the rounding direction: True for a minimum (so the
     displayed minimum is valid), False for a maximum.
     """
     from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 
     rnd = ROUND_CEILING if ceiling else ROUND_FLOOR
-    usd = Decimal(str(usd_amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    usd = Decimal(str(usd_amount)).quantize(Decimal("0.0000000001"), rounding=ROUND_HALF_UP)
     cur = (currency or "YER").upper()
     usd_to_yer = Decimal(str(rates.get("usd_to_yer") or 535))
     sar_to_yer = Decimal(str(rates.get("sar_to_yer") or 140))
