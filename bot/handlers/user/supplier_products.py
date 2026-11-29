@@ -201,13 +201,13 @@ async def _build_categories_kb(
         # Previous
         if cat_page > 0:
             nav.append(InlineKeyboardButton(
-                text=(" Previous" if get_current_locale() == "en" else " السابق"),
+                text=(chr(0x25C0) + (" Previous" if get_current_locale() == "en" else " السابق")),
                 callback_data=f"sv_cats_page:{supplier_id}:{cat_page - 1}:{uncat_page}",
                 style="primary",
             ))
         else:
             nav.append(InlineKeyboardButton(
-                text=(" Previous" if get_current_locale() == "en" else " السابق"),
+                text=(chr(0x25C0) + (" Previous" if get_current_locale() == "en" else " السابق")),
                 callback_data="noop",
                 style="primary",
             ))
@@ -222,13 +222,13 @@ async def _build_categories_kb(
         # Next
         if cat_page < total_cat_pages - 1:
             nav.append(InlineKeyboardButton(
-                text=("Next " if get_current_locale() == "en" else "التالي "),
+                text=(chr(0x25B6) + ("Next " if get_current_locale() == "en" else "التالي ")),
                 callback_data=f"sv_cats_page:{supplier_id}:{cat_page + 1}:{uncat_page}",
                 style="primary",
             ))
         else:
             nav.append(InlineKeyboardButton(
-                text=("Next " if get_current_locale() == "en" else "التالي "),
+                text=(chr(0x25B6) + ("Next " if get_current_locale() == "en" else "التالي ")),
                 callback_data="noop",
                 style="primary",
             ))
@@ -264,7 +264,7 @@ async def _build_categories_kb(
         nav: list[InlineKeyboardButton] = []
         if uncat_page > 0:
             nav.append(InlineKeyboardButton(
-                text=(" Previous" if get_current_locale() == "en" else " السابق"),
+                text=(chr(0x25C0) + (" Previous" if get_current_locale() == "en" else " السابق")),
                 callback_data=f"sv_uncat_page:{supplier_id}:{cat_page}:{uncat_page - 1}",
                 style="primary",
             ))
@@ -275,18 +275,18 @@ async def _build_categories_kb(
         ))
         if uncat_page < total_uncat_pages - 1:
             nav.append(InlineKeyboardButton(
-                text=("Next " if get_current_locale() == "en" else "التالي "),
+                text=(chr(0x25B6) + ("Next " if get_current_locale() == "en" else "التالي ")),
                 callback_data=f"sv_uncat_page:{supplier_id}:{cat_page}:{uncat_page + 1}",
                 style="primary",
             ))
         rows.append(nav)
 
     rows.append([InlineKeyboardButton(
-        text=(" Search products" if get_current_locale() == "en" else " البحث في المنتجات"),
+        text=(chr(0x1F50D) + (" Search products" if get_current_locale() == "en" else " البحث في المنتجات")),
         callback_data=f"sv_search:{supplier_id}",
         style="primary",
     )])
-    rows.append([InlineKeyboardButton(text=(" Back" if get_current_locale() == "en" else " رجوع"), callback_data="shop", style="primary")])
+    rows.append([InlineKeyboardButton(text=(chr(0x1F519) + (" Back" if get_current_locale() == "en" else " رجوع")), callback_data="shop", style="primary")])
 
     # ---- Text ----
     icon = supplier.icon_emoji or ""
@@ -392,7 +392,7 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
             " لا توجد منتجات في هذه الفئة.",
         ])
         kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=(" Back to categories" if get_current_locale() == "en" else " رجوع للفئات"), callback_data=f"shop_supplier_{supplier_id}", style="primary")],
+            [InlineKeyboardButton(text=(chr(0x1F519) + (" Back to categories" if get_current_locale() == "en" else " رجوع للفئات")), callback_data=f"shop_supplier_{supplier_id}", style="primary")],
         ])
         return text, kb
 
@@ -438,7 +438,7 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
         nav: list[InlineKeyboardButton] = []
         if page > 0:
             nav.append(InlineKeyboardButton(
-                text=(" Previous" if get_current_locale() == "en" else " السابق"),
+                text=(chr(0x25C0) + (" Previous" if get_current_locale() == "en" else " السابق")),
                 callback_data=f"sv_prods_page:{supplier_id}:{category}:{page - 1}",
                 style="primary",
             ))
@@ -449,13 +449,13 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
         ))
         if page < total_pages - 1:
             nav.append(InlineKeyboardButton(
-                text=("Next " if get_current_locale() == "en" else "التالي "),
+                text=(chr(0x25B6) + ("Next " if get_current_locale() == "en" else "التالي ")),
                 callback_data=f"sv_prods_page:{supplier_id}:{category}:{page + 1}",
                 style="primary",
             ))
         rows.append(nav)
 
-    rows.append([InlineKeyboardButton(text=(" Back to categories" if get_current_locale() == "en" else " رجوع للفئات"), callback_data=f"shop_supplier_{supplier_id}", style="primary")])
+    rows.append([InlineKeyboardButton(text=(chr(0x1F519) + (" Back to categories" if get_current_locale() == "en" else " رجوع للفئات")), callback_data=f"shop_supplier_{supplier_id}", style="primary")])
 
     text = NL.join([
         f" <b>{category}</b>",
@@ -561,11 +561,11 @@ async def supplier_product_detail_handler(call: CallbackQuery, state: FSMContext
     if available:
         markup = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=(" Buy now" if get_current_locale() == "en" else " شراء الآن"), callback_data=f"sv_buy:{supplier_id}:{product_id}", style="success")],
-            [InlineKeyboardButton(text=(" Back" if get_current_locale() == "en" else " رجوع"), callback_data=back_cb, style="primary")],
+            [InlineKeyboardButton(text=(chr(0x1F519) + (" Back" if get_current_locale() == "en" else " رجوع")), callback_data=back_cb, style="primary")],
         ])
     else:
         markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=(" Back" if get_current_locale() == "en" else " رجوع"), callback_data=back_cb, style="primary")],
+            [InlineKeyboardButton(text=(chr(0x1F519) + (" Back" if get_current_locale() == "en" else " رجوع")), callback_data=back_cb, style="primary")],
         ])
 
     try:
@@ -682,8 +682,8 @@ async def supplier_search_message_handler(message: Message, state: FSMContext) -
             (" Try another word." if get_current_locale() == "en" else " جرّب كلمة أخرى."),
         ])
         markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=(" New search" if get_current_locale() == "en" else " بحث جديد"), callback_data=f"sv_search:{supplier_id}", style="primary")],
-            [InlineKeyboardButton(text=(" Back" if get_current_locale() == "en" else " رجوع"), callback_data=f"shop_supplier_{supplier_id}", style="primary")],
+            [InlineKeyboardButton(text=(chr(0x1F50D) + (" New search" if get_current_locale() == "en" else " بحث جديد")), callback_data=f"sv_search:{supplier_id}", style="primary")],
+            [InlineKeyboardButton(text=(chr(0x1F519) + (" Back" if get_current_locale() == "en" else " رجوع")), callback_data=f"shop_supplier_{supplier_id}", style="primary")],
         ])
         await message.answer(text, parse_mode="HTML", reply_markup=markup)
         return
@@ -713,12 +713,12 @@ async def supplier_search_message_handler(message: Message, state: FSMContext) -
         )])
 
     rows.append([InlineKeyboardButton(
-        text=(" New search" if get_current_locale() == "en" else " بحث جديد"),
+        text=(chr(0x1F50D) + (" New search" if get_current_locale() == "en" else " بحث جديد")),
         callback_data=f"sv_search:{supplier_id}",
         style="primary",
     )])
     rows.append([InlineKeyboardButton(
-        text=(" Back" if get_current_locale() == "en" else " رجوع"),
+        text=(chr(0x1F519) + (" Back" if get_current_locale() == "en" else " رجوع")),
         callback_data=f"shop_supplier_{supplier_id}",
         style="primary",
     )])

@@ -1,4 +1,4 @@
-﻿"""Supplier product purchase flow."""
+"""Supplier product purchase flow."""
 from __future__ import annotations
 
 import logging
@@ -220,11 +220,13 @@ async def supplier_buy_start(call: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(SupplierBuy.choosing_quantity)
 
     price_block = await format_price_arabic_async(price)
+    if get_current_locale() == "en":
+        price_block = price_block.replace("السعر:", "Price:").replace("ريال سعودي", "Saudi riyals").replace("ريال يمني", "Yemeni riyals")
     text = NL.join([
         f"<b>{name}</b>",
         "====================",
         price_block,
-        f"المتوفر: <b>{max_qty}</b>",
+        (f"Available: <b>{max_qty}</b>" if get_current_locale() == "en" else f"المتوفر: <b>{max_qty}</b>"),
         "",
         ("<b>Choose the required quantity:</b>" if get_current_locale() == "en" else "<b>اختر الكمية المطلوبة:</b>"),
     ])
@@ -570,7 +572,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
     try:
         await call.message.edit_text(user_text, parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="رجوع للمتجر", callback_data="shop", style="primary"),
+                InlineKeyboardButton(text=(chr(0x1F519) + " Back to store" if get_current_locale() == "en" else chr(0x1F519) + " رجوع للمتجر"), callback_data="shop", style="primary"),
             ]]))
     except TelegramBadRequest:
         await call.message.answer(user_text, parse_mode="HTML")
@@ -773,18 +775,18 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
     # Confirm to user
     await message.answer(
         NL.join([
-            " <b>تم إرسال طلبك بنجاح!</b>",
+            (" <b>Your order has been sent successfully!</b>" if get_current_locale() == "en" else " <b>تم إرسال طلبك بنجاح!</b>"),
             "",
-            f" المنتج: <b>{product_name}</b>",
-            f" الكمية: <b>{qty}</b>",
-            f" الاجمالي: <b>{_fmt(total)}</b>",
-            f" رقم الطلب: <code>#{order_id}</code>",
+            (f" Product: <b>{product_name}</b>" if get_current_locale() == "en" else f" المنتج: <b>{product_name}</b>"),
+            (f" Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f" الكمية: <b>{qty}</b>"),
+            (f" Total: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f" الاجمالي: <b>{_fmt(total)}</b>"),
+            (f" Order number: <code>#{order_id}</code>" if get_current_locale() == "en" else f" رقم الطلب: <code>#{order_id}</code>"),
             "",
-            " <i>سيتم مراجعة الحوالة ثم ارسال تفاصيل المنتج اليك قريبا.</i>",
+            (" <i>The transfer will be reviewed, then the product details will be sent to you soon.</i>" if get_current_locale() == "en" else " <i>سيتم مراجعة الحوالة ثم ارسال تفاصيل المنتج اليك قريبا.</i>"),
         ]),
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=" رجوع للمتجر", callback_data="shop", style="primary")],
+            [InlineKeyboardButton(text=(chr(0x1F519) + " Back to store" if get_current_locale() == "en" else chr(0x1F519) + " رجوع للمتجر"), callback_data="shop", style="primary")],
         ]),
     )
     await state.clear()
@@ -970,16 +972,16 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
         NL.join([
             " <b>تم التحقق من العملية وإرسال طلبك بنجاح!</b>",
             "",
-            f" المنتج: <b>{product_name}</b>",
-            f" الكمية: <b>{qty}</b>",
-            f" الاجمالي: <b>{_fmt(total)}</b>",
-            f" رقم الطلب: <code>#{order_id}</code>",
+            (f" Product: <b>{product_name}</b>" if get_current_locale() == "en" else f" المنتج: <b>{product_name}</b>"),
+            (f" Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f" الكمية: <b>{qty}</b>"),
+            (f" Total: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f" الاجمالي: <b>{_fmt(total)}</b>"),
+            (f" Order number: <code>#{order_id}</code>" if get_current_locale() == "en" else f" رقم الطلب: <code>#{order_id}</code>"),
             "",
             " <i>تم تأكيد الدفع تلقائيا. سيتم ارسال تفاصيل المنتج اليك قريبا.</i>",
         ]),
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=" رجوع للمتجر", callback_data="shop", style="primary")],
+            [InlineKeyboardButton(text=(chr(0x1F519) + " Back to store" if get_current_locale() == "en" else chr(0x1F519) + " رجوع للمتجر"), callback_data="shop", style="primary")],
         ]),
     )
     await state.clear()
