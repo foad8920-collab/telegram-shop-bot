@@ -742,9 +742,9 @@ _TXID_ERROR_AR = {
 }
 
 
-def _wallet_methods(session):
+async def _wallet_methods(session):
     """Active payment methods, bot order, with copyable account + kind."""
-    rows = (session.execute(
+    rows = (await session.execute(
         select(PaymentMethod).where(PaymentMethod.is_active == True)  # noqa: E712
     )).scalars().all()
     rows = sorted(rows, key=payment_method_order_key)
@@ -785,7 +785,7 @@ async def _wallet_context(request, message=None, error=None):
                 "sar": str(prices["sar"]) + " ريال سعودي",
                 "yer": str(prices["yer"]) + " ريال يمني",
             }
-        methods = _wallet_methods(session)
+        methods = await _wallet_methods(session)
         ops = (await session.execute(
             select(Operations).where(Operations.user_id == tid)
             .order_by(desc(Operations.operation_time)).limit(20)
@@ -927,6 +927,23 @@ async def shop_wallet_topup_txid(request: Request):
     ctx = await _wallet_context(request)
     return _render(msg=f"تم التحقق من العملية! شُحن رصيدك بـ ${received}.")
 
+async def _soon(request, title, text):
+    """Placeholder page for sidebar sections not built yet."""
+    auth = _shop_auth(request)
+    if auth is None:
+        return RedirectResponse("/shop")
+    return templates.TemplateResponse(request, "shop/soon.html", {
+        "auth": auth, "title": title, "text": text,
+    })
+
+
+async def shop_orders(request: Request):
+    return await _soon(request, "طلباتي", "ستظهر طلباتك هنا بعد تفعيل الشراء من الموقع. للشراء الآن استخدم بوت التليجرام.")
+
+
+async def shop_account(request: Request):
+    return await _soon(request, "حسابي", "صفحة حسابك قيد الإنشاء — ستجد هنا بياناتك وإعداداتك قريباً.")
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/", _shop_slash_redirect, methods=["GET", "HEAD"]),
@@ -939,4 +956,6 @@ shop_routes = [
     Route("/shop/auth/logout", shop_auth_logout, methods=["GET"]),
     Route("/shop/wallet", shop_wallet, methods=["GET", "HEAD"]),
     Route("/shop/wallet/topup-txid", shop_wallet_topup_txid, methods=["POST"]),
+    Route("/shop/orders", shop_orders, methods=["GET", "HEAD"]),
+    Route("/shop/account", shop_account, methods=["GET", "HEAD"]),
 ]
