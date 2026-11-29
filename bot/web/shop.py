@@ -914,7 +914,7 @@ async def shop_wallet_topup_txid(request: Request):
 
     async with Database().session() as session:
         await session.run_sync(
-            lambda s: VerifiedTransaction.__table__.create(s, checkfirst=True))
+            lambda s: VerifiedTransaction.__table__.create(s.bind, checkfirst=True))
         await session.commit()
     async with Database().session() as session:
         used = (await session.execute(

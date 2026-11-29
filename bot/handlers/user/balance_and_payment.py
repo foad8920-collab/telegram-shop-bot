@@ -913,7 +913,7 @@ async def pay_manual_txid(message: Message, state: FSMContext):
         return
     # Ensure the replay-protection table exists (no-op if Alembic made it).
     async with Database().session() as session:
-        await session.run_sync(lambda s: VerifiedTransaction.__table__.create(s, checkfirst=True))
+        await session.run_sync(lambda s: VerifiedTransaction.__table__.create(s.bind, checkfirst=True))
         await session.commit()
     # Replay protection: reject an already-used TxID before calling the APIs.
     async with Database().session() as session:
