@@ -297,7 +297,7 @@ async def shop_catalog(request: Request):
             )
             suppliers = [
                 {"id": s.id, "name": s.display_name or s.name,
-                 "is_local": bool(s.api_url or "").startswith("local://")}
+                 "is_local": (s.api_url or "").startswith("local://")}
                 for s in sup_res.scalars().all()
             ]
             supplier_names = {s["id"]: s["name"] for s in suppliers}
