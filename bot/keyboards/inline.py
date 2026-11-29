@@ -4,7 +4,7 @@ from sqlalchemy import select
 from typing import Callable, Iterable, Tuple
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from bot.i18n import localize, get_current_locale
+from bot.i18n import localize, get_current_locale, get_current_locale
 from bot.database.models import Permission
 from bot.misc import LazyPaginator # noqa: F401
 from bot.misc.services.stackvault_pricing import is_available
@@ -472,7 +472,7 @@ def get_payment_choice() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     #  التحويل اليدوي (صورة السند)  الخيار الأساسي
     kb.row(
-        InlineKeyboardButton(text=" تحويل يدوي (سند)", callback_data="pay_manual"),
+        InlineKeyboardButton(text=(" Manual transfer (receipt)" if get_current_locale() == "en" else " تحويل يدوي (سند)"), callback_data="pay_manual"),
     )
     kb.row(
         InlineKeyboardButton(text=localize("btn.back"), callback_data="replenish_balance"),

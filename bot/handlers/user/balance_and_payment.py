@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import hashlib
 import json
 import aiohttp
@@ -88,6 +88,10 @@ def _topup_display(data: dict) -> tuple:
     if entered is None or amount is None:
         _legacy = f"{amount}$" if amount is not None else ""
         return _legacy, _legacy
+    if get_current_locale() == "en":
+        _ns = format(Decimal(str(entered)).normalize(), "f")
+        _en = _CUR_NAME_EN.get(cur, "US dollars")
+        return f"{_ns} {_en}", f"${Decimal(str(amount))}"
     return _fmt_amt(Decimal(str(entered)), cur), f"${Decimal(str(amount))}"
 
 
