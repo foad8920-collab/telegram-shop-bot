@@ -59,6 +59,32 @@ def _fmt(value) -> str:
         return f"{value}$"
 
 
+def _product_icon(name: str, category: str = "") -> str:
+    """Emoji icon for a supplier product, by name/category keywords."""
+    text = f"{name or ''} {category or ''}".lower()
+    if any(k in text for k in ("gemini", "chatgpt", "gpt", "claude", "copilot", "perplexity", "grok", "cursor", "midjourney", "deepseek")):
+        return chr(0x1F916)
+    if any(k in text for k in ("netflix", "disney", "prime video", "youtube", "shahid", "hbo", "apple tv")):
+        return chr(0x1F4FA)
+    if any(k in text for k in ("spotify", "music", "anghami", "deezer")):
+        return chr(0x1F3B5)
+    if any(k in text for k in ("capcut", "canva", "photoshop", "premiere", "figma", "design")):
+        return chr(0x1F3A8)
+    if any(k in text for k in ("vpn", "proton", "surfshark", "nord")):
+        return chr(0x1F6E1)
+    if any(k in text for k in ("zoom", "meet", "teams")):
+        return chr(0x1F4F9)
+    if any(k in text for k in ("office", "microsoft", "onedrive", "google drive", "dropbox", "icloud", "storage")):
+        return chr(0x1F4BC)
+    if any(k in text for k in ("game", "playstation", "xbox", "steam", "nintendo")):
+        return chr(0x1F3AE)
+    if any(k in text for k in ("coursera", "udemy", "course", "learn", "education")):
+        return chr(0x1F4DA)
+    if any(k in text for k in ("telegram", "whatsapp", "instagram", "tiktok", "facebook", "snapchat", "twitter")):
+        return chr(0x1F4AC)
+    return chr(0x1F4E6)
+
+
 # ============================================================
 #  Category list
 # ============================================================
@@ -241,12 +267,12 @@ async def _build_categories_kb(
         available = prod.is_available and (prod.is_unlimited or stock > 0)
 
         if available:
-            icon = ""
+            icon = _product_icon(prod.name or "", getattr(prod, "category", "") or "")
             stock_text = "" if prod.is_unlimited else str(stock)
             style = "success"
             suffix = f" ({stock_text})"
         else:
-            icon = ""
+            icon = _product_icon(prod.name or "", getattr(prod, "category", "") or "")
             style = "danger"
             suffix = (" (Out of stock)" if get_current_locale() == "en" else " (نفدت)")
 
@@ -411,7 +437,7 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
         available = prod.is_available and (prod.is_unlimited or stock > 0)
 
         if available:
-            icon = ""
+            icon = _product_icon(prod.name or "", getattr(prod, "category", "") or "")
             if prod.is_unlimited:
                 stock_text = ""
             else:
@@ -419,7 +445,7 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
             style = "success"
             suffix = f" ({stock_text})"
         else:
-            icon = ""
+            icon = _product_icon(prod.name or "", getattr(prod, "category", "") or "")
             style = "danger"
             suffix = (" (Out of stock)" if get_current_locale() == "en" else " (نفدت)")
 
@@ -694,12 +720,12 @@ async def supplier_search_message_handler(message: Message, state: FSMContext) -
         available = prod.is_available and (prod.is_unlimited or stock > 0)
 
         if available:
-            icon = ""
+            icon = _product_icon(prod.name or "", getattr(prod, "category", "") or "")
             stock_text = "" if prod.is_unlimited else str(stock)
             style = "success"
             suffix = f" ({stock_text})"
         else:
-            icon = ""
+            icon = _product_icon(prod.name or "", getattr(prod, "category", "") or "")
             style = "danger"
             suffix = (" (Out of stock)" if get_current_locale() == "en" else " (نفدت)")
 
