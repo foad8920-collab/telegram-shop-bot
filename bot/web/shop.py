@@ -570,6 +570,7 @@ async def shop_local_detail(request: Request):
                 "share_url": str(request.url),
             }
             item["buy"] = _local_buy_info(sub, rates, qty)
+            item["methods"] = await _wallet_methods(session)
             auth = await _auth_with_balance(session, auth, rates)
     except Exception:
         logger.exception("shop local detail failed")
@@ -605,6 +606,7 @@ async def shop_supplier_detail(request: Request):
             item["description"] = description or "لا يوجد وصف."
             item["share_url"] = str(request.url)
             item["buy"] = _supplier_buy_info(prod, rates)
+            item["methods"] = await _wallet_methods(session)
             auth = await _auth_with_balance(session, auth, rates)
     except Exception:
         logger.exception("shop supplier detail failed")
@@ -1397,6 +1399,10 @@ _BUY_ERROR_AR = {
     "no_codes": "الأكواد المتاحة لا تكفي حالياً — حاول بكمية أقل.",
     "failed": "حدث خطأ غير متوقع. لم يتم الخصم. حاول لاحقاً.",
     "data": "أرسل البيانات المطلوبة (نص غير فارغ حتى 500 حرف).",
+    "txid_invalid": "رقم العملية غير صحيح — انسخ الايدي كاملاً من تفاصيل التحويل في تطبيق بينانس أو محفظتك.",
+    "txid_used": "هذا الايدي مستخدم من قبل — لا يمكن الشراء به مرة أخرى.",
+    "txid_amount_low": "المبلغ المحوَّل أقل من المطلوب — أكمل الفرق بعملية جديدة أو أرسل صورة السند.",
+    "txid_error": "تعذر التحقق الآن — حاول بعد دقيقة، أو أرسل صورة السند.",
 }
 
 _BUY_INVITE_LABELS = {
@@ -1422,6 +1428,11 @@ _SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "st
 
 def _buy_error_text(request):
     err = (request.query_params.get("err") or "").strip()
+    if err.startswith("txid_"):
+        reason = err[5:]
+        if reason in _TXID_ERROR_AR:
+            return _TXID_ERROR_AR[reason]
+        return _BUY_ERROR_AR.get(err)
     return _BUY_ERROR_AR.get(err)
 
 
@@ -1481,6 +1492,8 @@ def _local_order_display(order, delivery_type):
     """(status_ar, needs_data, field_label) for a local order row."""
     if order.delivered_content:
         return "تم التسليم", False, None
+    if (order.status or "") == "pending" and (getattr(order, "payment_type", "") or "") == "wallet":
+        return "قيد المراجعة", False, None
     if getattr(order, "awaiting_data", False):
         return ("بانتظار بياناتك", True,
                 _BUY_INVITE_LABELS.get(order.awaiting_field_type or "email", "البيانات المطلوبة"))
@@ -1766,6 +1779,680 @@ async def shop_buy_supplier(request: Request):
     return _buy_redirect(f"/shop/orders?bought=supplier:{order_id}")
 
 
+# --- Shop direct purchase (v14) -------------------------------------------
+# Direct purchase alongside balance: Binance Pay / USDT TRC20 via TxID
+# (auto-verified, same txid_verify as the wallet top-up) and Yemeni wallets
+# via receipt photo (admin review, same base64-JSON pattern as
+# shop_wallet_topup_photo). The v13 balance handlers are untouched.
+# TxID orders are verified BEFORE any order row is created, and the
+# VerifiedTransaction row is inserted in the same commit as the order, so a
+# TxID can never pay twice and a failed availability check never burns one.
+
+_PAYMENT_METHOD_AR = {
+    "balance": "رصيد",
+    "binance": "بايننس",
+    "crypto": "كريبتو",
+    "wallet": "محفظة",
+    "txid": "بايننس/كريبتو",
+}
+
+
+def _buy_photo_keyboard(kind, order_id):
+    """Admin review keyboard for a wallet-photo purchase order.
+
+    Handled in the bot (buy_approve / buy_reject), not on the site.
+    """
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ تأكيد الطلب", callback_data=f"buy_approve:{kind}:{order_id}"),
+        InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"buy_reject:{kind}:{order_id}"),
+    ]])
+
+
+async def _verify_purchase_txid(kind, txid, total):
+    """Verify a purchase TxID; returns (ok, received, reason)."""
+    try:
+        if kind == "binance_pay":
+            return await verify_binance_pay_txid(txid, total)
+        return await verify_tron_usdt_txid(txid, total)
+    except Exception:
+        logger.exception("shop buy txid verify failed")
+        return False, None, "error"
+
+
+async def shop_buy_local_txid(request: Request):
+    """Buy a local subscription with Binance Pay / USDT TRC20 (TxID).
+
+    Mirrors bot local_buy.binance_code_receive: same verification, same
+    order shape (payment_type binance/crypto, payment_reference=txid,
+    status completed, codes allocated). No balance is touched.
+    Availability (codes / stock) is checked BEFORE verification so a
+    failed check never burns the customer's TxID.
+    """
+    auth = _shop_auth(request)
+    if auth is None:
+        return _buy_redirect("/shop/login")
+    tid = auth["telegram_id"]
+    try:
+        sub_id = int(request.path_params["sub_id"])
+    except (KeyError, TypeError, ValueError):
+        return _buy_redirect("/shop")
+    try:
+        body = await request.body()
+        data = parse_qs(body.decode("utf-8", "replace"))
+        qty = int((data.get("qty") or ["1"])[0])
+        method_id = int((data.get("method_id") or ["0"])[0])
+        txid = (data.get("txid") or [""])[0].strip()
+    except (TypeError, ValueError):
+        return _buy_redirect(f"/shop/product/local/{sub_id}?err=invalid_qty")
+    rates = await get_currency_rates()
+    detail_url = f"/shop/product/local/{sub_id}"
+
+    def _fail(code):
+        return _buy_redirect(f"{detail_url}?err={code}")
+
+    if qty < 1:
+        return _fail("invalid_qty")
+    # --- pre-checks: product, method, availability (no TxID spent yet) ---
+    try:
+        async with Database().session() as session:
+            user = (await session.execute(
+                select(User).where(User.telegram_id == tid).with_for_update()
+            )).scalar_one_or_none()
+            if user is None:
+                return _fail("failed")
+            sub = (await session.execute(
+                select(LocalSubscription).where(LocalSubscription.id == sub_id).with_for_update()
+            )).scalar_one_or_none()
+            if sub is None or not sub.is_active:
+                return _fail("not_found")
+            pm = await session.get(PaymentMethod, method_id)
+            if pm is None or not pm.is_active:
+                return _fail("failed")
+            kind = classify_txid_method(pm.name or "")
+            if not kind:
+                return _fail("failed")
+            delivery_type = (sub.delivery_type or "codes").lower()
+            cpp = max(1, int(sub.codes_per_purchase or 1))
+            unit_usd = _local_unit_usd(sub, rates)
+            total = (unit_usd * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if delivery_type == "codes":
+                required_codes = qty * cpp
+                free_count = (await session.execute(
+                    select(sa_func.count()).select_from(LocalSubscriptionCode).where(
+                        LocalSubscriptionCode.subscription_id == sub_id,
+                        LocalSubscriptionCode.is_used == False,  # noqa: E712
+                    )
+                )).scalar() or 0
+                if int(free_count) < required_codes:
+                    return _fail("no_codes")
+            else:
+                if int(sub.quantity or 0) < qty:
+                    return _fail("out_of_stock")
+                required_codes = 0
+            pm_name = str(pm.name)
+            sub_name = str(sub.name)
+            invite_field = (sub.invite_field_type or "email").lower()
+    except Exception:
+        logger.exception("shop buy local txid pre-check failed")
+        return _fail("failed")
+    if kind == "binance_pay":
+        txid = normalize_binance_txid(txid)
+    if not txid or not validate_txid_format(kind, txid):
+        return _fail("txid_invalid")
+    # --- replay protection (same shape as the top-up handler) ---
+    try:
+        async with Database().session() as session:
+            await session.run_sync(
+                lambda s: VerifiedTransaction.__table__.create(s.bind, checkfirst=True))
+            await session.commit()
+        async with Database().session() as session:
+            used = (await session.execute(
+                select(VerifiedTransaction).where(VerifiedTransaction.txid == txid)
+            )).scalar_one_or_none()
+            if used is not None:
+                return _fail("txid_used")
+    except Exception:
+        logger.exception("shop buy local txid replay check failed")
+        return _fail("failed")
+    ok, received, reason = await _verify_purchase_txid(kind, txid, total)
+    if not ok:
+        return _fail(f"txid_{reason or 'error'}")
+    received_2dp = Decimal(str(received)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    payment_type = "binance" if kind == "binance_pay" else "crypto"
+    # --- VerifiedTransaction + order in one commit ---
+    try:
+        async with Database().session() as session:
+            user = (await session.execute(
+                select(User).where(User.telegram_id == tid).with_for_update()
+            )).scalar_one_or_none()
+            if user is None:
+                return _fail("failed")
+            sub = (await session.execute(
+                select(LocalSubscription).where(LocalSubscription.id == sub_id).with_for_update()
+            )).scalar_one_or_none()
+            if sub is None or not sub.is_active:
+                return _fail("not_found")
+            if delivery_type == "codes":
+                free_count = (await session.execute(
+                    select(sa_func.count()).select_from(LocalSubscriptionCode).where(
+                        LocalSubscriptionCode.subscription_id == sub_id,
+                        LocalSubscriptionCode.is_used == False,  # noqa: E712
+                    )
+                )).scalar() or 0
+                if int(free_count) < required_codes:
+                    return _fail("no_codes")
+            elif int(sub.quantity or 0) < qty:
+                return _fail("out_of_stock")
+            codes = []
+            if required_codes > 0:
+                result = await session.execute(
+                    select(LocalSubscriptionCode).where(
+                        LocalSubscriptionCode.subscription_id == sub_id,
+                        LocalSubscriptionCode.is_used == False,  # noqa: E712
+                    ).order_by(LocalSubscriptionCode.id).limit(required_codes).with_for_update()
+                )
+                codes = list(result.scalars().all())
+                if len(codes) < required_codes:
+                    return _fail("no_codes")
+            session.add(VerifiedTransaction(
+                txid=txid, method=kind, user_id=tid,
+                amount_usd=received_2dp, used_for="local_buy",
+            ))
+            now = datetime.now(timezone.utc)
+            order = LocalSubscriptionOrder(
+                user_id=tid,
+                subscription_id=sub_id,
+                quantity=qty,
+                unit_price=unit_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                total_price=total,
+                payment_method_id=method_id,
+                payment_type=payment_type,
+                status="completed",
+                decided_at=now,
+                payment_reference=txid,
+                awaiting_data=(delivery_type == "invite" and invite_field != "none"),
+                awaiting_field_type=(invite_field if delivery_type == "invite" else None),
+            )
+            session.add(order)
+            await session.flush()
+            for code in codes:
+                code.is_used = True
+                code.used_by = tid
+                code.order_id = order.id
+                code.used_at = now
+            if codes:
+                order.delivered_content = "\n".join(" " + c.content for c in codes)
+            if delivery_type != "codes":
+                sub.quantity = int(sub.quantity or 0) - qty
+            await session.commit()
+            order_id = order.id
+    except IntegrityError:
+        return _fail("txid_used")
+    except Exception:
+        logger.exception("shop buy local txid failed")
+        return _fail("failed")
+    if delivery_type in ("invite", "manual"):
+        field_line = ""
+        if delivery_type == "invite":
+            field_line = f"البيانات المطلوبة: {_BUY_INVITE_LABELS.get(invite_field, 'البيانات المطلوبة')} (سيُرسلها العميل من صفحة طلباتي)"
+        await _notify_buy_admins("\n".join([
+            "🛒 <b>طلب شراء جديد من الموقع (محلي)</b>",
+            "====================",
+            f"رقم الطلب: <code>#{order_id}</code>",
+            f"العميل: <code>{tid}</code>",
+            f"المنتج: <b>{sub_name}</b>",
+            f"الكمية: <b>{qty}</b>",
+            f"الإجمالي: <b>${total:.2f}</b>",
+            f"طريقة الدفع: <b>{pm_name}</b> (تحقق تلقائي - TxID: <code>{txid}</code>)",
+            f"نوع التسليم: <b>{_DELIVERY_LABELS.get(delivery_type, delivery_type)}</b>",
+            field_line,
+            "====================",
+            "فعّل الاشتراك للعميل كما تفعل في البوت.",
+        ]))
+    return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
+
+
+async def shop_buy_supplier_txid(request: Request):
+    """Buy a supplier product with Binance Pay / USDT TRC20 (TxID).
+
+    Mirrors bot supplier_buy.supplier_txid_handler: same verification,
+    same pending SupplierOrder with the TxID in response_data, same admin
+    message + sb_send_content / sb_reject buttons. Stock is checked
+    before verification and decremented in the same commit as the order.
+    """
+    auth = _shop_auth(request)
+    if auth is None:
+        return _buy_redirect("/shop/login")
+    tid = auth["telegram_id"]
+    try:
+        supplier_id = int(request.path_params["supplier_id"])
+        product_id = int(request.path_params["product_id"])
+    except (KeyError, TypeError, ValueError):
+        return _buy_redirect("/shop")
+    try:
+        body = await request.body()
+        data = parse_qs(body.decode("utf-8", "replace"))
+        qty = int((data.get("qty") or ["1"])[0])
+        method_id = int((data.get("method_id") or ["0"])[0])
+        txid = (data.get("txid") or [""])[0].strip()
+    except (TypeError, ValueError):
+        return _buy_redirect(f"/shop/product/supplier/{supplier_id}/{product_id}?err=invalid_qty")
+    rates = await get_currency_rates()
+    detail_url = f"/shop/product/supplier/{supplier_id}/{product_id}"
+
+    def _fail(code):
+        return _buy_redirect(f"{detail_url}?err={code}")
+
+    if qty < 1:
+        return _fail("invalid_qty")
+    # --- pre-checks: product, method, stock (no TxID spent yet) ---
+    try:
+        async with Database().session() as session:
+            user = (await session.execute(
+                select(User).where(User.telegram_id == tid).with_for_update()
+            )).scalar_one_or_none()
+            if user is None:
+                return _fail("failed")
+            product = (await session.execute(
+                select(SupplierProduct).where(SupplierProduct.id == product_id).with_for_update()
+            )).scalar_one_or_none()
+            if product is None or product.supplier_id != supplier_id or not product.is_visible:
+                return _fail("not_found")
+            if product.selling_price is None:
+                return _fail("not_found")
+            pm = await session.get(PaymentMethod, method_id)
+            if pm is None or not pm.is_active:
+                return _fail("failed")
+            kind = classify_txid_method(pm.name or "")
+            if not kind:
+                return _fail("failed")
+            unit = Decimal(str(product.selling_price))
+            total = (unit * qty).quantize(Decimal("0.01"))
+            if not product.is_unlimited and int(product.stock or 0) < qty:
+                return _fail("out_of_stock")
+            pm_name = str(pm.name)
+            product_name = str(product.name)
+            cost_price = product.cost_price
+            product_external_id = str(getattr(product, "external_id", "") or "")
+            product_in_local = bool(getattr(product, "show_in_local", False))
+            is_unlimited = bool(product.is_unlimited)
+    except Exception:
+        logger.exception("shop buy supplier txid pre-check failed")
+        return _fail("failed")
+    if kind == "binance_pay":
+        txid = normalize_binance_txid(txid)
+    if not txid or not validate_txid_format(kind, txid):
+        return _fail("txid_invalid")
+    # --- replay protection (same shape as the top-up handler) ---
+    try:
+        async with Database().session() as session:
+            await session.run_sync(
+                lambda s: VerifiedTransaction.__table__.create(s.bind, checkfirst=True))
+            await session.commit()
+        async with Database().session() as session:
+            used = (await session.execute(
+                select(VerifiedTransaction).where(VerifiedTransaction.txid == txid)
+            )).scalar_one_or_none()
+            if used is not None:
+                return _fail("txid_used")
+    except Exception:
+        logger.exception("shop buy supplier txid replay check failed")
+        return _fail("failed")
+    ok, received, reason = await _verify_purchase_txid(kind, txid, total)
+    if not ok:
+        return _fail(f"txid_{reason or 'error'}")
+    received_2dp = Decimal(str(received)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    # --- VerifiedTransaction + order + stock in one commit ---
+    try:
+        async with Database().session() as session:
+            product = (await session.execute(
+                select(SupplierProduct).where(SupplierProduct.id == product_id).with_for_update()
+            )).scalar_one_or_none()
+            if product is None or product.supplier_id != supplier_id:
+                return _fail("not_found")
+            if not product.is_unlimited and int(product.stock or 0) < qty:
+                return _fail("out_of_stock")
+            session.add(VerifiedTransaction(
+                txid=txid, method=kind, user_id=tid,
+                amount_usd=received_2dp, used_for="supplier_buy",
+            ))
+            if not product.is_unlimited:
+                product.stock = max(0, int(product.stock or 0) - qty)
+            order = SupplierOrder(
+                supplier_id=product.supplier_id,
+                user_id=tid,
+                product_id=product_id,
+                quantity=qty,
+                cost_price=cost_price,
+                selling_price=unit,
+                profit=(unit - Decimal(str(cost_price or 0))) * qty,
+                status="pending",
+                response_data={
+                    "payment_method": "txid",
+                    "payment_method_id": method_id,
+                    "payment_method_name": pm_name,
+                    "txid": txid,
+                    "verified_amount": str(received_2dp),
+                    "total": str(total),
+                },
+            )
+            session.add(order)
+            await session.commit()
+            await session.refresh(order)
+            order_id = order.id
+    except IntegrityError:
+        return _fail("txid_used")
+    except Exception:
+        logger.exception("shop buy supplier txid failed")
+        return _fail("failed")
+    supplier_name = "-"
+    supplier_internal_name = "-"
+    supplier_icon = ""
+    try:
+        async with Database().session() as session:
+            supplier = await session.get(Supplier, supplier_id)
+            if supplier is not None:
+                supplier_name = supplier.display_name or supplier.name or "-"
+                supplier_internal_name = supplier.name or "-"
+                supplier_icon = supplier.icon_emoji or ""
+    except Exception:
+        logger.warning("shop buy supplier txid: supplier lookup failed", exc_info=True)
+    if product_in_local:
+        supplier_note = "<b>ملاحظة: هذا المنتج منقول إلى الاشتراكات المميزة، لذلك لن يظهر في قسم الموردين في البوت. اشترِه من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
+    else:
+        supplier_note = "<b>اشترِ المنتج من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
+    admin_text = "\n".join([
+        f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
+        "====================",
+        f"رقم الطلب: <code>#{order_id}</code>",
+        f"العميل: <code>{tid}</code>",
+        f"المنتج: <b>{product_name}</b>",
+        f"المورد: <b>{supplier_name}</b>",
+        f"اسم المورد الداخلي: <b>{supplier_internal_name}</b> (ID: {supplier_id})",
+        f"المعرّف الخارجي: <code>{product_external_id or '-'}</code>",
+        f"الكمية: <b>{qty}</b>",
+        f"الاجمالي: <b>${total:.2f}</b>",
+        f"طريقة الدفع: <b>{pm_name}</b> (تحقق تلقائي - TxID: <code>{txid}</code>)",
+        "====================",
+        supplier_note,
+    ])
+    keyboard = None
+    try:
+        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+        rows = []
+        bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
+        if bot_handle:
+            rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=f"https://t.me/{bot_handle}")])
+        rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
+        rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
+        keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
+    except Exception:
+        logger.warning("shop buy supplier txid: keyboard build failed", exc_info=True)
+    await _notify_buy_admins(admin_text, keyboard)
+    return _buy_redirect(f"/shop/orders?bought=supplier:{order_id}")
+
+
+async def shop_buy_local_photo(request: Request):
+    """Buy a local subscription with a Yemeni-wallet receipt photo.
+
+    JSON {method_id, qty, image, filename} — same base64 pattern as
+    shop_wallet_topup_photo. The order is created PENDING REVIEW
+    (status "pending" + payment_type "wallet", the exact predicate the
+    bot's buy_approve / buy_reject handlers enforce); the admin approves
+    or rejects it from the bot. Stock is checked but NOT decremented
+    until approval, and no stock_decremented flag is set here.
+    """
+    auth = _shop_auth(request)
+    if auth is None:
+        return JSONResponse({"ok": False, "error": "سجّل الدخول أولاً."}, status_code=401)
+    tid = auth["telegram_id"]
+    try:
+        sub_id = int(request.path_params["sub_id"])
+    except (KeyError, TypeError, ValueError):
+        return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
+    try:
+        payload = await request.json()
+        method_id = int(payload.get("method_id") or 0)
+        qty = int(payload.get("qty") or 1)
+        image_b64 = str(payload.get("image") or "")
+        filename = str(payload.get("filename") or "receipt.jpg")[:80]
+    except Exception:
+        return JSONResponse({"ok": False, "error": "بيانات غير صحيحة — أعد المحاولة."}, status_code=400)
+    try:
+        image = base64.b64decode(image_b64, validate=True)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "الصورة غير صالحة."}, status_code=400)
+    if not _is_receipt_image(image) or len(image) > TOPUP_PHOTO_MAX_BYTES:
+        return JSONResponse({"ok": False, "error": "أرسل صورة JPG أو PNG حتى 5 ميجا."}, status_code=400)
+    if qty < 1:
+        return JSONResponse({"ok": False, "error": "الكمية غير صالحة."}, status_code=400)
+    rates = await get_currency_rates()
+    try:
+        async with Database().session() as session:
+            user = (await session.execute(
+                select(User).where(User.telegram_id == tid).with_for_update()
+            )).scalar_one_or_none()
+            if user is None:
+                return JSONResponse({"ok": False, "error": "تعذّر العثور على حسابك."}, status_code=400)
+            sub = (await session.execute(
+                select(LocalSubscription).where(LocalSubscription.id == sub_id).with_for_update()
+            )).scalar_one_or_none()
+            if sub is None or not sub.is_active:
+                return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
+            pm = await session.get(PaymentMethod, method_id)
+            if pm is None or not pm.is_active:
+                return JSONResponse({"ok": False, "error": "طريقة الدفع غير موجودة."}, status_code=400)
+            if classify_txid_method(pm.name or ""):
+                return JSONResponse({"ok": False, "error": "هذه الطريقة تُدفع برقم العملية (TxID) لا بصورة."}, status_code=400)
+            delivery_type = (sub.delivery_type or "codes").lower()
+            cpp = max(1, int(sub.codes_per_purchase or 1))
+            unit_usd = _local_unit_usd(sub, rates)
+            total = (unit_usd * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            buy_info = _local_buy_info(sub, rates, qty)
+            if buy_info is None:
+                return JSONResponse({"ok": False, "error": "المنتج غير متوفر حالياً."}, status_code=400)
+            total_yer = int(buy_info["unit_yer"]) * qty
+            if delivery_type == "codes":
+                required_codes = qty * cpp
+                free_count = (await session.execute(
+                    select(sa_func.count()).select_from(LocalSubscriptionCode).where(
+                        LocalSubscriptionCode.subscription_id == sub_id,
+                        LocalSubscriptionCode.is_used == False,  # noqa: E712
+                    )
+                )).scalar() or 0
+                if int(free_count) < required_codes:
+                    return JSONResponse({"ok": False, "error": "الأكواد المتاحة لا تكفي حالياً — حاول بكمية أقل."}, status_code=400)
+            elif int(sub.quantity or 0) < qty:
+                return JSONResponse({"ok": False, "error": "الكمية المطلوبة لم تعد متوفرة."}, status_code=400)
+            pm_name = str(pm.name)
+            sub_name = str(sub.name)
+    except Exception:
+        logger.exception("shop buy local photo pre-check failed")
+        return JSONResponse({"ok": False, "error": "حدث خطأ غير متوقع — حاول لاحقاً."}, status_code=500)
+    if _shop_bot is None:
+        return JSONResponse({"ok": False, "error": "إرسال السند من الموقع غير مفعّل بعد — أرسل الصورة في البوت."}, status_code=503)
+    filename = re.sub(r"[^A-Za-z0-9_.\-]", "_", filename) or "receipt.jpg"
+    # Forward the photo to the admins through the bot; Telegram returns a
+    # real file_id, which is what the order + the admin flow expect.
+    from aiogram.types import BufferedInputFile
+    file_id = None
+    for admin_id in _topup_admin_ids():
+        try:
+            msg = await _shop_bot.send_photo(
+                chat_id=admin_id, photo=BufferedInputFile(image, filename=filename))
+            if msg.photo:
+                file_id = msg.photo[-1].file_id
+        except Exception:
+            continue
+    if not file_id:
+        return JSONResponse({"ok": False, "error": "تعذّر إرسال الصورة للمشرف — أعد المحاولة."}, status_code=502)
+    try:
+        async with Database().session() as session:
+            order = LocalSubscriptionOrder(
+                user_id=tid,
+                subscription_id=sub_id,
+                quantity=qty,
+                unit_price=unit_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                total_price=total,
+                payment_method_id=method_id,
+                payment_type="wallet",
+                status="pending",
+                decided_at=None,
+                payment_proof_file_id=file_id,
+                awaiting_data=False,
+                awaiting_field_type=None,
+            )
+            session.add(order)
+            await session.commit()
+            await session.refresh(order)
+            order_id = order.id
+    except Exception:
+        logger.exception("shop buy local photo failed")
+        return JSONResponse({"ok": False, "error": "تعذّر إنشاء الطلب — حاول لاحقاً."}, status_code=500)
+    summary = "\n".join([
+        "🛒 <b>طلب شراء جديد من الموقع (محلي) — بانتظار مراجعة السند</b>",
+        "====================",
+        f"رقم الطلب: <code>#{order_id}</code>",
+        f"العميل: <code>{tid}</code>",
+        f"المنتج: <b>{sub_name}</b>",
+        f"الكمية: <b>{qty}</b>",
+        f"الإجمالي: <b>${total:.2f}</b> ({total_yer} ريال يمني)",
+        f"طريقة الدفع: <b>{pm_name}</b> (تحويل يدوي - بانتظار مراجعة السند)",
+        f"نوع التسليم: <b>{_DELIVERY_LABELS.get(delivery_type, delivery_type)}</b>",
+        "====================",
+        "راجع السند أعلاه ثم أكّد الطلب أو ارفضه.",
+    ])
+    await _notify_buy_admins(summary, _buy_photo_keyboard("local", order_id))
+    return JSONResponse({"ok": True, "order_id": order_id, "kind": "local"})
+
+
+async def shop_buy_supplier_photo(request: Request):
+    """Buy a supplier product with a Yemeni-wallet receipt photo.
+
+    JSON {method_id, qty, image, filename} — same base64 pattern as
+    shop_wallet_topup_photo. The order is created PENDING REVIEW
+    (status "pending" + response_data payment_method "wallet", the exact
+    predicate the bot's buy_approve / buy_reject handlers enforce).
+    Stock is checked but NOT decremented until approval.
+    """
+    auth = _shop_auth(request)
+    if auth is None:
+        return JSONResponse({"ok": False, "error": "سجّل الدخول أولاً."}, status_code=401)
+    tid = auth["telegram_id"]
+    try:
+        supplier_id = int(request.path_params["supplier_id"])
+        product_id = int(request.path_params["product_id"])
+    except (KeyError, TypeError, ValueError):
+        return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
+    try:
+        payload = await request.json()
+        method_id = int(payload.get("method_id") or 0)
+        qty = int(payload.get("qty") or 1)
+        image_b64 = str(payload.get("image") or "")
+        filename = str(payload.get("filename") or "receipt.jpg")[:80]
+    except Exception:
+        return JSONResponse({"ok": False, "error": "بيانات غير صحيحة — أعد المحاولة."}, status_code=400)
+    try:
+        image = base64.b64decode(image_b64, validate=True)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "الصورة غير صالحة."}, status_code=400)
+    if not _is_receipt_image(image) or len(image) > TOPUP_PHOTO_MAX_BYTES:
+        return JSONResponse({"ok": False, "error": "أرسل صورة JPG أو PNG حتى 5 ميجا."}, status_code=400)
+    if qty < 1:
+        return JSONResponse({"ok": False, "error": "الكمية غير صالحة."}, status_code=400)
+    rates = await get_currency_rates()
+    try:
+        async with Database().session() as session:
+            user = (await session.execute(
+                select(User).where(User.telegram_id == tid).with_for_update()
+            )).scalar_one_or_none()
+            if user is None:
+                return JSONResponse({"ok": False, "error": "تعذّر العثور على حسابك."}, status_code=400)
+            product = (await session.execute(
+                select(SupplierProduct).where(SupplierProduct.id == product_id).with_for_update()
+            )).scalar_one_or_none()
+            if product is None or product.supplier_id != supplier_id or not product.is_visible:
+                return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
+            if product.selling_price is None:
+                return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
+            pm = await session.get(PaymentMethod, method_id)
+            if pm is None or not pm.is_active:
+                return JSONResponse({"ok": False, "error": "طريقة الدفع غير موجودة."}, status_code=400)
+            if classify_txid_method(pm.name or ""):
+                return JSONResponse({"ok": False, "error": "هذه الطريقة تُدفع برقم العملية (TxID) لا بصورة."}, status_code=400)
+            unit = Decimal(str(product.selling_price))
+            total = (unit * qty).quantize(Decimal("0.01"))
+            if not product.is_unlimited and int(product.stock or 0) < qty:
+                return JSONResponse({"ok": False, "error": "الكمية المطلوبة لم تعد متوفرة."}, status_code=400)
+            prices = convert_price(unit, rates)
+            total_yer = int(prices["yer"]) * qty
+            pm_name = str(pm.name)
+            product_name = str(product.name)
+            cost_price = product.cost_price
+            sup = await session.get(Supplier, supplier_id)
+            supplier_name = (sup.display_name or sup.name) if sup is not None else ""
+    except Exception:
+        logger.exception("shop buy supplier photo pre-check failed")
+        return JSONResponse({"ok": False, "error": "حدث خطأ غير متوقع — حاول لاحقاً."}, status_code=500)
+    if _shop_bot is None:
+        return JSONResponse({"ok": False, "error": "إرسال السند من الموقع غير مفعّل بعد — أرسل الصورة في البوت."}, status_code=503)
+    filename = re.sub(r"[^A-Za-z0-9_.\-]", "_", filename) or "receipt.jpg"
+    from aiogram.types import BufferedInputFile
+    file_id = None
+    for admin_id in _topup_admin_ids():
+        try:
+            msg = await _shop_bot.send_photo(
+                chat_id=admin_id, photo=BufferedInputFile(image, filename=filename))
+            if msg.photo:
+                file_id = msg.photo[-1].file_id
+        except Exception:
+            continue
+    if not file_id:
+        return JSONResponse({"ok": False, "error": "تعذّر إرسال الصورة للمشرف — أعد المحاولة."}, status_code=502)
+    try:
+        async with Database().session() as session:
+            order = SupplierOrder(
+                supplier_id=supplier_id,
+                user_id=tid,
+                product_id=product_id,
+                quantity=qty,
+                cost_price=cost_price,
+                selling_price=unit,
+                profit=(unit - Decimal(str(cost_price or 0))) * qty,
+                status="pending",
+                response_data={
+                    "payment_method": "wallet",
+                    "payment_method_id": method_id,
+                    "payment_method_name": pm_name,
+                    "payment_proof_file_id": file_id,
+                    "total": str(total),
+                },
+            )
+            session.add(order)
+            await session.commit()
+            await session.refresh(order)
+            order_id = order.id
+    except Exception:
+        logger.exception("shop buy supplier photo failed")
+        return JSONResponse({"ok": False, "error": "تعذّر إنشاء الطلب — حاول لاحقاً."}, status_code=500)
+    summary = "\n".join([
+        "🛒 <b>طلب شراء جديد من الموقع — بانتظار مراجعة السند</b>",
+        "====================",
+        f"رقم الطلب: <code>#{order_id}</code>",
+        f"العميل: <code>{tid}</code>",
+        f"المنتج: <b>{product_name}</b>",
+        f"المورد: <b>{supplier_name}</b>",
+        f"الكمية: <b>{qty}</b>",
+        f"الإجمالي: <b>${total:.2f}</b> ({total_yer} ريال يمني)",
+        f"طريقة الدفع: <b>{pm_name}</b> (تحويل يدوي - بانتظار مراجعة السند)",
+        "====================",
+        "راجع السند أعلاه ثم أكّد الطلب أو ارفضه.",
+    ])
+    await _notify_buy_admins(summary, _buy_photo_keyboard("supplier", order_id))
+    return JSONResponse({"ok": True, "order_id": order_id, "kind": "supplier"})
+
+
 async def shop_order_local_data(request: Request):
     """Customer submits the invite data for a local order (from /shop/orders).
 
@@ -1867,11 +2554,13 @@ async def shop_orders(request: Request):
                 "status": o.status, "status_ar": status_ar,
                 "needs_data": needs_data, "field_label": field_label,
                 "field_type": o.awaiting_field_type,
-                "waiting": status_ar == "قيد التفعيل",
+                "waiting": status_ar in ("قيد التفعيل", "قيد المراجعة"),
                 "status_class": _local_cls,
+                "payment_method": o.payment_type or "balance",
+                "payment_label": _PAYMENT_METHOD_AR.get(o.payment_type or "balance", o.payment_type or "balance"),
                 "delivered": o.delivered_content,
                 "customer_data": o.customer_data,
-                "error": None,
+                "error": o.admin_note,
                 "time": _fmt_dt(o.created_at),
                 "ts": o.created_at,
             })
@@ -1897,6 +2586,14 @@ async def shop_orders(request: Request):
                 content = o.response_data.get("content")
             total = (Decimal(str(o.selling_price or 0)) * int(o.quantity or 0)).quantize(Decimal("0.01"))
             _sup_st = o.status or "pending"
+            _sup_rd = o.response_data if isinstance(o.response_data, dict) else {}
+            _sup_pm = _sup_rd.get("payment_method") or "balance"
+            if _sup_pm == "txid":
+                _sup_kind = classify_txid_method(_sup_rd.get("payment_method_name") or "")
+                _sup_pm = "binance" if _sup_kind == "binance_pay" else "crypto" if _sup_kind == "tron_usdt" else "txid"
+            _sup_status_ar = _SUPPLIER_STATUS_AR.get(_sup_st, _sup_st)
+            if _sup_st == "pending" and _sup_pm == "wallet":
+                _sup_status_ar = "قيد المراجعة"
             if _sup_st == "completed":
                 _sup_cls = "delivered"
             elif _sup_st in ("pending", "processing"):
@@ -1912,10 +2609,12 @@ async def shop_orders(request: Request):
                 "quantity": o.quantity,
                 "total": f"${total:.2f}",
                 "status": o.status or "pending",
-                "status_ar": _SUPPLIER_STATUS_AR.get(o.status or "pending", o.status or "pending"),
+                "status_ar": _sup_status_ar,
                 "needs_data": False, "field_label": None, "field_type": None,
                 "waiting": (o.status or "pending") == "pending",
                 "status_class": _sup_cls,
+                "payment_method": _sup_pm,
+                "payment_label": _PAYMENT_METHOD_AR.get(_sup_pm, _sup_pm),
                 "delivered": content,
                 "customer_data": None,
                 "error": o.error_message,
@@ -1963,5 +2662,9 @@ shop_routes = [
     Route("/shop/buy/local/{sub_id:int}", shop_buy_local, methods=["POST"]),
     Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}", shop_buy_supplier, methods=["POST"]),
     Route("/shop/orders/local/{order_id:int}/data", shop_order_local_data, methods=["POST"]),
+    Route("/shop/buy/local/{sub_id:int}/txid", shop_buy_local_txid, methods=["POST"]),
+    Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}/txid", shop_buy_supplier_txid, methods=["POST"]),
+    Route("/shop/buy/local/{sub_id:int}/photo", shop_buy_local_photo, methods=["POST"]),
+    Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}/photo", shop_buy_supplier_photo, methods=["POST"]),
     Route("/shop/account", shop_account, methods=["GET", "HEAD"]),
 ]

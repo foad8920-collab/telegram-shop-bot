@@ -34,6 +34,7 @@
   </div>
   <p class="supplier">{{ o.supplier_name or "اشتراك محلي" }} — طلب #{{ o.id }} — {{ o.time or "" }}</p>
   <p>الكمية: {{ o.quantity }} — الإجمالي: {{ o.total }}</p>
+  {% if o.payment_label %}<p>طريقة الدفع: {{ o.payment_label }}</p>{% endif %}
   {% if o.delivered %}
   <p>بيانات التسليم:</p>
   <div class="delivered-box">{{ o.delivered }}</div>

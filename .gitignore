@@ -161,3 +161,4 @@ diagnostic_report.txt
 *.bak
 *.bak*
 backup/
+PowerShell 7.lnk

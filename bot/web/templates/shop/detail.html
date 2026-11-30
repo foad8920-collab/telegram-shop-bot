@@ -37,8 +37,15 @@
   </p>
   {% if item.buy %}
   <section class="card buy-card">
-    <h2>شراء بالرصيد</h2>
+    <h2>الشراء من الموقع</h2>
     {% if auth %}
+    <div class="pay-methods">
+      <button type="button" class="btn pay-method active" data-panel="panel-balance">💰 رصيد الموقع</button>
+      {% for m in item.methods %}
+      <button type="button" class="btn ghost pay-method" data-panel="panel-m{{ m.id }}" data-kind="{{ m.kind }}">{{ m.name }}</button>
+      {% endfor %}
+    </div>
+    <div class="pay-panel" id="panel-balance">
     <form method="post" action="{{ item.buy.url }}" class="wallet-form" id="buy-form">
       <label>الكمية
         <input type="number" name="qty" id="buy-qty" value="1" min="1" max="{{ item.buy.max_qty }}" required>
@@ -64,13 +71,105 @@
         upd();
       })();
     </script>
+    </div>
+    {% for m in item.methods %}
+    {% if m.kind == "binance_pay" or m.kind == "tron_usdt" %}
+    <div class="pay-panel" id="panel-m{{ m.id }}" hidden>
+      <h3>{{ m.name }}</h3>
+      {% if m.copyable %}
+      <p>حوّل إلى: <code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}">نسخ</button></p>
+      {% endif %}
+      {% for line in m.rest_lines %}
+      <p>{{ line }}</p>
+      {% endfor %}
+      <form method="post" action="{{ item.buy.url }}/txid" class="wallet-form">
+        <input type="hidden" name="method_id" value="{{ m.id }}">
+        <label>الكمية
+          <input type="number" name="qty" class="txid-qty" value="1" min="1" max="{{ item.buy.max_qty }}" required>
+        </label>
+        <p class="buy-total">الإجمالي: <b class="txid-total" data-usd="{{ item.buy.unit_usd }}"></b></p>
+        <label>رقم العملية (TxID)
+          <input type="text" name="txid" required placeholder="{{ m.txid_hint }}">
+        </label>
+        <button type="submit" class="btn">✅ تأكيد الدفع</button>
+      </form>
+    </div>
+    {% else %}
+    <div class="pay-panel" id="panel-m{{ m.id }}" hidden>
+      <h3>{{ m.name }}</h3>
+      {% if m.copyable %}
+      <p>حوّل إلى: <code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}">نسخ</button></p>
+      {% endif %}
+      {% for line in m.rest_lines %}
+      <p>{{ line }}</p>
+      {% endfor %}
+      <label>الكمية
+        <input type="number" class="photo-qty" value="1" min="1" max="{{ item.buy.max_qty }}" required>
+      </label>
+      <p class="buy-total">الإجمالي: <b class="photo-total" data-yer="{{ item.buy.unit_yer }}" data-usd="{{ item.buy.unit_usd }}"></b></p>
+      <label>صورة سند الحوالة
+        <input type="file" class="photo-file" accept="image/jpeg,image/png" required>
+      </label>
+      <p class="photo-error" hidden></p>
+      <button type="button" class="btn photo-submit" data-method="{{ m.id }}" data-url="{{ item.buy.url }}/photo">📷 إرسال السند</button>
+    </div>
+    {% endif %}
+    {% endfor %}
+    <script>
+      (function () {
+        var btns = document.querySelectorAll(".pay-method");
+        function show(id) {
+          document.querySelectorAll(".pay-panel").forEach(function (p) { p.hidden = (p.id !== id); });
+          btns.forEach(function (b) { b.classList.toggle("active", b.getAttribute("data-panel") === id); });
+        }
+        btns.forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-panel")); }); });
+        function fmt(n) { return (Math.round(n * 100) / 100).toLocaleString("en-US"); }
+        document.querySelectorAll(".txid-qty").forEach(function (q) {
+          var t = q.closest(".pay-panel").querySelector(".txid-total");
+          var usd = parseFloat(t.getAttribute("data-usd"));
+          function upd() { var n = parseInt(q.value, 10) || 1; t.textContent = "$" + fmt(usd * n); }
+          q.addEventListener("input", upd);
+          upd();
+        });
+        document.querySelectorAll(".photo-qty").forEach(function (q) {
+          var panel = q.closest(".pay-panel");
+          var t = panel.querySelector(".photo-total");
+          var yer = parseFloat(t.getAttribute("data-yer"));
+          var usd = parseFloat(t.getAttribute("data-usd"));
+          function upd() { var n = parseInt(q.value, 10) || 1; t.textContent = "$" + fmt(usd * n) + " — " + fmt(yer * n) + " ريال يمني"; }
+          q.addEventListener("input", upd);
+          upd();
+        });
+        document.querySelectorAll(".photo-submit").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var panel = btn.closest(".pay-panel");
+            var file = panel.querySelector(".photo-file").files[0];
+            var qty = panel.querySelector(".photo-qty").value || "1";
+            var err = panel.querySelector(".photo-error");
+            if (!file) { err.textContent = "اختر صورة السند أولاً."; err.hidden = false; return; }
+            var reader = new FileReader();
+            reader.onload = function () {
+              var b64 = String(reader.result).split(",")[1] || "";
+              fetch(btn.getAttribute("data-url"), {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({method_id: parseInt(btn.getAttribute("data-method"), 10), qty: parseInt(qty, 10), image: b64, filename: file.name})
+              }).then(function (r) { return r.json(); }).then(function (d) {
+                if (d.ok) { window.location.href = "/shop/orders?bought=" + d.kind + ":" + d.order_id; }
+                else { err.textContent = d.error || "تعذّر إرسال السند."; err.hidden = false; }
+              }).catch(function () { err.textContent = "تعذّر الاتصال — أعد المحاولة."; err.hidden = false; });
+            };
+            reader.readAsDataURL(file);
+          });
+        });
+      })();
+    </script>
     {% else %}
     <p>للشراء من الموقع سجّل الدخول أولاً.</p>
     <p><a class="btn" href="/shop/login">تسجيل الدخول</a></p>
     {% endif %}
   </section>
-  {% endif %}
-  <p><a class="btn" href="https://t.me/YemenSubscriptionsBot">شراء عبر بوت التليجرام</a></p>
+  {% endif %}  <p><a class="btn" href="https://t.me/YemenSubscriptionsBot">شراء عبر بوت التليجرام</a></p>
 </article>
 {% endif %}
 {% endblock %}
