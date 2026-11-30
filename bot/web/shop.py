@@ -2389,9 +2389,13 @@ async def shop_buy_supplier_photo(request: Request):
             total_yer = int(prices["yer"]) * qty
             pm_name = str(pm.name)
             product_name = str(product.name)
+            product_external_id = str(getattr(product, "external_id", "") or "")
+            product_in_local = bool(getattr(product, "show_in_local", False))
             cost_price = product.cost_price
             sup = await session.get(Supplier, supplier_id)
             supplier_name = (sup.display_name or sup.name) if sup is not None else ""
+            supplier_internal_name = str(sup.name) if sup is not None else ""
+            supplier_icon = str(getattr(sup, "icon_emoji", "") or "") if sup is not None else ""
     except Exception:
         logger.exception("shop buy supplier photo pre-check failed")
         return JSONResponse({"ok": False, "error": "حدث خطأ غير متوقع — حاول لاحقاً."}, status_code=500)
@@ -2436,20 +2440,79 @@ async def shop_buy_supplier_photo(request: Request):
     except Exception:
         logger.exception("shop buy supplier photo failed")
         return JSONResponse({"ok": False, "error": "تعذّر إنشاء الطلب — حاول لاحقاً."}, status_code=500)
-    summary = "\n".join([
-        "🛒 <b>طلب شراء جديد من الموقع — بانتظار مراجعة السند</b>",
+    # v14.4: the site now sends the STANDARD supplier notification — the
+    # exact text/buttons the bot's own wallet flow sends ("طلب شراء جديد
+    # من {المورد}" + sb_send_content / sb_reject). No separate review
+    # step, no buy_approve/buy_reject, no "تمت الموافقة على دفعتك!".
+    if product_in_local:
+        supplier_note = "<b>ملاحظة: هذا المنتج منقول إلى الاشتراكات المميزة، لذلك لن يظهر في قسم الموردين في البوت. اشترِه من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
+    else:
+        supplier_note = "<b>اشترِ المنتج من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
+    admin_text = "\n".join([
+        f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
         "====================",
         f"رقم الطلب: <code>#{order_id}</code>",
         f"العميل: <code>{tid}</code>",
         f"المنتج: <b>{product_name}</b>",
         f"المورد: <b>{supplier_name}</b>",
+        f"اسم المورد الداخلي: <b>{supplier_internal_name}</b> (ID: {supplier_id})",
+        f"المعرف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
-        f"الإجمالي: <b>${total:.2f}</b> ({total_yer} ريال يمني)",
+        f"الاجمالي: <b>{total:.2f}$</b>",
         f"طريقة الدفع: <b>{pm_name}</b> (تحويل يدوي - بانتظار مراجعة السند)",
         "====================",
-        "راجع السند أعلاه ثم أكّد الطلب أو ارفضه.",
+        supplier_note,
     ])
-    await _notify_buy_admins(summary, _buy_photo_keyboard("supplier", order_id))
+    keyboard = None
+    try:
+        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+        rows = []
+        bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
+        if bot_handle:
+            rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=f"https://t.me/{bot_handle}", style="primary")])
+        rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}", style="success")])
+        rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}", style="danger")])
+        keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
+    except Exception:
+        logger.warning("shop buy supplier photo: keyboard build failed", exc_info=True)
+        try:
+            from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            rows = []
+            bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
+            if bot_handle:
+                rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=f"https://t.me/{bot_handle}")])
+            rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
+            rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
+            keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
+        except Exception:
+            keyboard = None
+            logger.warning("shop buy supplier photo: keyboard build failed twice", exc_info=True)
+    await _notify_buy_admins(admin_text, keyboard)
+    # v14.4: confirm to the buyer exactly as the bot does for its own
+    # wallet orders (Arabic, best-effort, Telegram customers only — an
+    # email/Google customer has no Telegram chat; the site orders page
+    # shows them the waiting message instead).
+    if int(tid or 0) > 0:
+        try:
+            from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            buyer_text = "\n".join([
+                " <b>تم إرسال طلبك بنجاح!</b>",
+                "",
+                f" المنتج: <b>{product_name}</b>",
+                f" الكمية: <b>{qty}</b>",
+                f" الاجمالي: <b>{total:.2f}$</b>",
+                f" رقم الطلب: <code>#{order_id}</code>",
+                "",
+                " <i>سيتم مراجعة الحوالة ثم ارسال تفاصيل المنتج اليك قريبا.</i>",
+            ])
+            await _shop_bot.send_message(
+                tid, buyer_text, parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="🔙 رجوع للمتجر", callback_data="shop", style="primary"),
+                ]]),
+            )
+        except Exception:
+            logger.warning("shop buy supplier photo: buyer confirmation failed", exc_info=True)
     return JSONResponse({"ok": True, "order_id": order_id, "kind": "supplier"})
 
 

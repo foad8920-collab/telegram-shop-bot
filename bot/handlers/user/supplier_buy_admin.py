@@ -197,9 +197,32 @@ async def supplier_send_content_receive(message: Message, state: FSMContext) -> 
                 await state.clear()
                 return
 
+            # v14.4: wallet orders never decremented stock at creation (no
+            # approve step any more) — decrement it here, at delivery.
+            # (Balance/TxID orders already decremented at creation.)
+            _rd = order.response_data if isinstance(order.response_data, dict) else {}
+            _is_wallet = (_rd.get("payment_method") or "") == "wallet"
+            _stock_decremented = bool(_rd.get("stock_decremented"))
+            if _is_wallet and not _stock_decremented:
+                _product = (await session.execute(
+                    select(SupplierProduct).where(SupplierProduct.id == order.product_id).with_for_update()
+                )).scalar_one_or_none()
+                if _product is not None and not _product.is_unlimited:
+                    if int(_product.stock or 0) < int(order.quantity or 1):
+                        await message.answer(
+                            f"المخزون لا يكفي (المتاح {int(_product.stock or 0)}، المطلوب {int(order.quantity or 1)}). بقي الطلب قيد الانتظار."
+                        )
+                        await state.clear()
+                        return
+                    _product.stock = max(0, int(_product.stock or 0) - int(order.quantity or 1))
+                    _stock_decremented = True
+
             order.status = "completed"
             order.completed_at = datetime.now(timezone.utc)
-            order.response_data = {**(order.response_data or {}), "content": content, "delivered_by": admin_id}
+            _new_rd = {**(order.response_data or {}), "content": content, "delivered_by": admin_id}
+            if _is_wallet:
+                _new_rd["stock_decremented"] = _stock_decremented
+            order.response_data = _new_rd
 
             await session.commit()
 
@@ -232,20 +255,25 @@ async def supplier_send_content_receive(message: Message, state: FSMContext) -> 
         (f"{chr(0x1F4A1)} Keep this message." if get_user_locale(buyer_id) == "en" else f"{chr(0x1F4A1)} احتفظ بهذه الرسالة."),
     ])
 
-    try:
-        await bot.send_message(
-            chat_id=buyer_id,
-            text=buyer_text,
-            parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text=(chr(0x1F519) + " Back to store" if get_user_locale(buyer_id) == "en" else chr(0x1F519) + " رجوع للمتجر"), callback_data="shop", style="primary"),
-            ]]),
-        )
-    except Exception as e:
-        logger.warning("Failed to send content to buyer %s: %s", buyer_id, e)
-        await message.answer(f"تم الحفظ لكن فشل الارسال للعميل: {e}")
-        await state.clear()
-        return
+    # v14.4: email/Google customers have no Telegram chat — the site orders
+    # page is their delivery channel, so there is no DM to send. Delivery
+    # is complete via the site; the purchase post below still goes out.
+    _is_email_customer = int(buyer_id or 0) < 0
+    if not _is_email_customer:
+        try:
+            await bot.send_message(
+                chat_id=buyer_id,
+                text=buyer_text,
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text=(chr(0x1F519) + " Back to store" if get_user_locale(buyer_id) == "en" else chr(0x1F519) + " رجوع للمتجر"), callback_data="shop", style="primary"),
+                ]]),
+            )
+        except Exception as e:
+            logger.warning("Failed to send content to buyer %s: %s", buyer_id, e)
+            await message.answer(f"تم الحفظ لكن فشل الارسال للعميل: {e}")
+            await state.clear()
+            return
 
     # Update admin
     await message.answer(
@@ -256,7 +284,7 @@ async def supplier_send_content_receive(message: Message, state: FSMContext) -> 
             f"المنتج: <b>{product_name}</b>",
             f"الكمية: <b>{quantity}</b>",
             "====================",
-            f"{chr(0x1F4E8)} تم ارسال المحتوى للعميل",
+            (f"{chr(0x1F4E8)} تم التسليم — سيرى العميل البيانات في صفحة طلباتي في الموقع" if _is_email_customer else f"{chr(0x1F4E8)} تم ارسال المحتوى للعميل"),
         ]),
         parse_mode="HTML",
     )
@@ -381,13 +409,21 @@ async def supplier_reject_reason_receive(message: Message, state: FSMContext) ->
                     current = Decimal(str(user.balance or 0))
                     user.balance = (current + refund_amount).quantize(Decimal("0.01"))
 
-                # Restore stock
+                # Restore stock — but only if it was decremented. Balance /
+                # TxID orders decrement at creation; wallet orders decrement
+                # at delivery (v14.4), so a never-delivered wallet order has
+                # nothing to restore.
+                _rrd = order.response_data if isinstance(order.response_data, dict) else {}
+                _restore_stock = True
+                if (_rrd.get("payment_method") or "") == "wallet":
+                    _restore_stock = bool(_rrd.get("stock_decremented"))
                 product = (await session.execute(
                     select(SupplierProduct).where(SupplierProduct.id == order.product_id).with_for_update()
                 )).scalar_one_or_none()
 
                 if product is not None and not product.is_unlimited:
-                    product.stock = int(product.stock or 0) + int(order.quantity or 1)
+                    if _restore_stock:
+                        product.stock = int(product.stock or 0) + int(order.quantity or 1)
                     product_name = str(product.name)
 
             order.status = "failed"
@@ -468,14 +504,6 @@ def _is_pending_review_local(order) -> bool:
     return (getattr(order, "status", "") or "") == "pending" and (
         getattr(order, "payment_type", "") or ""
     ) == "wallet"
-
-
-def _is_pending_review_supplier(order) -> bool:
-    """True when a supplier order is still awaiting payment review."""
-    rd = getattr(order, "response_data", None) or {}
-    return (getattr(order, "status", "") or "") == "pending" and (
-        (rd.get("payment_method") or "") == "wallet"
-    )
 
 
 async def _approve_buy_local(session, order, admin_id):
@@ -561,81 +589,22 @@ async def _approve_buy_local(session, order, admin_id):
     }
 
 
-async def _approve_buy_supplier(session, order, admin_id):
-    """Approve a pending-review supplier order. Mutates order/product; caller commits.
-
-    Stock is decremented here (site photo orders do NOT decrement stock at
-    creation) and the order stays "pending" so the admin can then deliver
-    via sb_send_content or reject via sb_reject. The approval is recorded
-    in response_data WITHOUT wiping the payment proof. Idempotent: a second
-    call returns ok=False ("not_pending_review") and changes nothing.
-    """
-    if not _is_pending_review_supplier(order):
-        return {"ok": False, "reason": "not_pending_review", "status": order.status}
-
-    product = await session.get(SupplierProduct, order.product_id)
-    if product is None:
-        return {"ok": False, "reason": "product_missing", "status": order.status}
-
-    qty = int(order.quantity or 1)
-    decremented = False
-    if not product.is_unlimited:
-        if int(product.stock or 0) < qty:
-            return {
-                "ok": False,
-                "reason": "insufficient_stock",
-                "status": order.status,
-                "stock": int(product.stock or 0),
-                "required": qty,
-            }
-        product.stock = max(0, int(product.stock or 0) - qty)
-        decremented = True
-
-    rd = order.response_data or {}
-    order.response_data = {**rd, "approved_by": admin_id, "stock_decremented": decremented}
-    # status stays "pending": delivery still awaits the admin.
-    return {
-        "ok": True,
-        "kind": "supplier",
-        "status": "pending",
-        "stock_decremented": decremented,
-        "buyer_id": order.user_id,
-        "product_id": order.product_id,
-        "supplier_id": order.supplier_id,
-        "product_name": str(product.name),
-        "quantity": qty,
-        "total": (Decimal(str(order.selling_price or 0)) * qty).quantize(Decimal("0.01")),
-        "payment_method_name": str(rd.get("payment_method_name") or "-"),
-    }
-
-
 async def _reject_buy_order(session, order, kind, reason, admin_id):
-    """Reject a pending-review order and refund the paid amount to the
-    customer's site balance. Mutates order (+user balance, +product stock
-    when applicable); caller commits.
-
-    STOCK RULE (explicit): stock is restored ONLY when it was decremented
-    at approval, i.e. response_data["stock_decremented"] is True. Site
-    photo orders do NOT decrement stock at creation, so rejecting a
-    pending-review supplier order restores NOTHING. If an approved order
-    (stock already decremented) is rejected afterwards, the stock IS
-    restored here. Local orders never touch stock in this function.
+    """Reject a pending-review LOCAL order and refund the paid amount to
+    the customer's site balance. Mutates order (+user balance); caller
+    commits. v14.4: supplier orders no longer use this helper (they are
+    rejected via the standard sb_reject flow); local orders never touch
+    stock. The refund is the order total (the customer paid externally
+    and the order is not delivered).
     """
     reason = (reason or "").strip()[:500]
     now = datetime.now(timezone.utc)
 
-    if kind == "local":
-        if not _is_pending_review_local(order):
-            return {"ok": False, "reason": "not_pending_review", "status": order.status}
-        total = Decimal(str(order.total_price or 0)).quantize(Decimal("0.01"))
-    elif kind == "supplier":
-        if not _is_pending_review_supplier(order):
-            return {"ok": False, "reason": "not_pending_review", "status": order.status}
-        total = (
-            Decimal(str(order.selling_price or 0)) * int(order.quantity or 1)
-        ).quantize(Decimal("0.01"))
-    else:
+    if kind != "local":
         return {"ok": False, "reason": "bad_kind", "status": getattr(order, "status", None)}
+    if not _is_pending_review_local(order):
+        return {"ok": False, "reason": "not_pending_review", "status": order.status}
+    total = Decimal(str(order.total_price or 0)).quantize(Decimal("0.01"))
 
     refunded = Decimal("0")
     user = await session.get(User, order.user_id)
@@ -643,27 +612,11 @@ async def _reject_buy_order(session, order, kind, reason, admin_id):
         user.balance = (Decimal(str(user.balance or 0)) + total).quantize(Decimal("0.01"))
         refunded = total
 
-    stock_restored = False
-    if kind == "supplier":
-        rd = dict(order.response_data or {})
-        if rd.get("stock_decremented"):
-            product = await session.get(SupplierProduct, order.product_id)
-            if product is not None and not product.is_unlimited:
-                product.stock = int(product.stock or 0) + int(order.quantity or 1)
-                stock_restored = True
-            rd["stock_decremented"] = False
-        rd["rejected_by"] = admin_id
-        order.response_data = rd
-
     order.status = "failed"
-    if kind == "local":
-        # LocalSubscriptionOrder has no error_message / completed_at columns.
-        order.decided_at = now
-        order.admin_id = admin_id
-        order.admin_note = reason
-    else:
-        order.completed_at = now
-        order.error_message = reason
+    # LocalSubscriptionOrder has no error_message / completed_at columns.
+    order.decided_at = now
+    order.admin_id = admin_id
+    order.admin_note = reason
 
     return {
         "ok": True,
@@ -671,7 +624,7 @@ async def _reject_buy_order(session, order, kind, reason, admin_id):
         "status": "failed",
         "refunded": refunded,
         "total": total,
-        "stock_restored": stock_restored,
+        "stock_restored": False,
         "buyer_id": order.user_id,
     }
 
@@ -688,67 +641,6 @@ async def _notify_buyer_best_effort(bot, buyer_id, text):
     return True
 
 
-def _supplier_admin_notification(order_id, buyer_id, product, supplier, qty, total, payment_method_name):
-    """Standard supplier admin notification (same text/buttons as the
-    balance path): sb_send_content / sb_reject, plus the supplier bot link.
-    Returns (text, markup)."""
-    product_name = str(getattr(product, "name", "-") or "-")
-    product_external_id = str(getattr(product, "external_id", "") or "")
-    product_in_local = bool(getattr(product, "show_in_local", False))
-    supplier_id = int(getattr(product, "supplier_id", 0) or 0)
-    supplier_name = "-"
-    supplier_internal_name = "-"
-    supplier_icon = ""
-    if supplier is not None:
-        supplier_name = str(
-            getattr(supplier, "display_name", None) or getattr(supplier, "name", "-") or "-"
-        )
-        supplier_internal_name = str(getattr(supplier, "name", "-") or "-")
-        supplier_icon = str(getattr(supplier, "icon_emoji", "") or "")
-
-    if product_in_local:
-        supplier_note = "<b>ملاحظة: هذا المنتج منقول إلى الاشتراكات المميزة، لذلك لن يظهر في قسم الموردين في البوت. اشترِه من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
-    else:
-        supplier_note = "<b>اشترِ المنتج من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
-
-    text = NL.join([
-        f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
-        "====================",
-        f"رقم الطلب: <code>#{order_id}</code>",
-        f"العميل: <code>{buyer_id}</code>",
-        f"المنتج: <b>{product_name}</b>",
-        f"المورد: <b>{supplier_name}</b>",
-        f"اسم المورد الداخلي: <b>{supplier_internal_name}</b> (ID: {supplier_id})",
-        f"المعرّف الخارجي: <code>{product_external_id or '-'}</code>",
-        f"الكمية: <b>{qty}</b>",
-        f"الاجمالي: <b>{_fmt(total)}</b>",
-        f"طريقة الدفع: <b>{payment_method_name}</b> (تحويل يدوي - تمت الموافقة على السند)",
-        "====================",
-        supplier_note,
-    ])
-
-    SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot"}
-    supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
-    rows: list[list[InlineKeyboardButton]] = []
-    if supplier_telegram_bot:
-        rows.append([InlineKeyboardButton(
-            text=f"فتح بوت {supplier_internal_name} في تيليجرام",
-            url=f"https://t.me/{supplier_telegram_bot}",
-            style="primary",
-        )])
-    rows.append([InlineKeyboardButton(
-        text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
-        callback_data=f"sb_send_content:{order_id}",
-        style="success",
-    )])
-    rows.append([InlineKeyboardButton(
-        text=chr(0x274C) + " رفض الطلب",
-        callback_data=f"sb_reject:{order_id}",
-        style="danger",
-    )])
-    return text, InlineKeyboardMarkup(inline_keyboard=rows)
-
-
 # --- v14-helpers-END ---
 
 
@@ -758,7 +650,17 @@ def _supplier_admin_notification(order_id, buyer_id, product, supplier, qty, tot
 
 @router.callback_query(F.data.startswith("buy_approve:"))
 async def buy_approve_start(call: CallbackQuery, state: FSMContext) -> None:
-    """Admin approved a site direct-purchase order (buy_approve:{kind}:{id})."""
+    """Admin approved a site local direct-purchase order (buy_approve:local:{id}).
+
+    v14.4: supplier orders no longer use this review step — they arrive as
+    the standard "طلب شراء جديد" notification (sb_send_content / sb_reject),
+    exactly like the bot's own wallet flow. A stale supplier button from an
+    old message just gets a pointer to that notification.
+    Approving a local order confirms the payment AND delivers in one step
+    (codes are allocated and sent to the buyer, or the order is marked
+    awaiting the customer's data). There is no separate "payment approved"
+    message — the buyer gets the delivery/activation message itself.
+    """
     await _safe_answer(call)
 
     if not _is_admin(call.from_user.id):
@@ -774,43 +676,31 @@ async def buy_approve_start(call: CallbackQuery, state: FSMContext) -> None:
         await call.answer("معرّف غير صالح.", show_alert=True)
         return
 
+    if kind == "supplier":
+        await call.answer("هذا الطلب يُدار من إشعار «طلب شراء جديد» (إرسال الاشتراك / رفض).", show_alert=True)
+        return
+
     admin_id = call.from_user.id
 
     try:
         async with Database().session() as session:
-            if kind == "local":
-                order = (await session.execute(
-                    select(LocalSubscriptionOrder)
-                    .where(LocalSubscriptionOrder.id == order_id)
-                    .with_for_update()
-                )).scalar_one_or_none()
-            else:
-                order = (await session.execute(
-                    select(SupplierOrder)
-                    .where(SupplierOrder.id == order_id)
-                    .with_for_update()
-                )).scalar_one_or_none()
+            order = (await session.execute(
+                select(LocalSubscriptionOrder)
+                .where(LocalSubscriptionOrder.id == order_id)
+                .with_for_update()
+            )).scalar_one_or_none()
 
             if order is None:
                 await call.answer("الطلب غير موجود.", show_alert=True)
                 return
 
-            if kind == "local":
-                if not _is_pending_review_local(order):
-                    await call.answer(
-                        f"الطلب في حالة: {order.status} — تمت مراجعته من قبل.",
-                        show_alert=True,
-                    )
-                    return
-                result = await _approve_buy_local(session, order, admin_id)
-            else:
-                if not _is_pending_review_supplier(order):
-                    await call.answer(
-                        f"الطلب في حالة: {order.status} — تمت مراجعته من قبل.",
-                        show_alert=True,
-                    )
-                    return
-                result = await _approve_buy_supplier(session, order, admin_id)
+            if not _is_pending_review_local(order):
+                await call.answer(
+                    f"الطلب في حالة: {order.status} — تمت مراجعته من قبل.",
+                    show_alert=True,
+                )
+                return
+            result = await _approve_buy_local(session, order, admin_id)
 
             if not result.get("ok"):
                 reason = result.get("reason")
@@ -819,13 +709,8 @@ async def buy_approve_start(call: CallbackQuery, state: FSMContext) -> None:
                         f"الأكواد المتاحة لا تكفي (المطلوب {result.get('required')}، المتاح {result.get('available')}). بقي الطلب قيد الانتظار.",
                         show_alert=True,
                     )
-                elif reason == "insufficient_stock":
-                    await call.answer(
-                        f"المخزون لا يكفي (المطلوب {result.get('required')}، المتاح {result.get('stock')}). بقي الطلب قيد الانتظار.",
-                        show_alert=True,
-                    )
-                elif reason in ("sub_missing", "product_missing"):
-                    await call.answer("الاشتراك / المنتج غير موجود.", show_alert=True)
+                elif reason == "sub_missing":
+                    await call.answer("الاشتراك غير موجود.", show_alert=True)
                 else:
                     await call.answer(
                         f"الطلب في حالة: {result.get('status')}.", show_alert=True
@@ -835,11 +720,8 @@ async def buy_approve_start(call: CallbackQuery, state: FSMContext) -> None:
             # Capture everything the notifications need before commit.
             buyer_id = result.get("buyer_id")
             notify = {"kind": kind, "result": result, "order_id": order_id}
-            if kind == "local" and result.get("delivery_type") == "codes":
+            if result.get("delivery_type") == "codes":
                 notify["delivered_content"] = order.delivered_content
-            if kind == "supplier":
-                notify["product_id"] = result.get("product_id")
-                notify["supplier_id"] = result.get("supplier_id")
 
             await session.commit()
 
@@ -851,123 +733,85 @@ async def buy_approve_start(call: CallbackQuery, state: FSMContext) -> None:
     bot: Bot = call.bot
     result = notify["result"]
 
-    if kind == "local":
-        sub_name = result.get("subscription_name", "-")
-        qty = result.get("quantity", 1)
-        if result.get("delivery_type") == "codes":
-            codes_lines = []
-            for c in result.get("codes", []):
-                for _line in str(c).splitlines():
-                    _line = _line.strip()
-                    if not _line:
-                        continue
-                    if ": " in _line:
-                        _label, _value = _line.split(": ", 1)
-                        _value = _value.strip()
-                        if _value:
-                            codes_lines.append(f"{html.escape(_label.strip(), quote=False)}: <code>{html.escape(_value, quote=False)}</code>")
-                        else:
-                            codes_lines.append(f"<code>{html.escape(_line, quote=False)}</code>")
+    sub_name = result.get("subscription_name", "-")
+    qty = result.get("quantity", 1)
+    if result.get("delivery_type") == "codes":
+        codes_lines = []
+        for c in result.get("codes", []):
+            for _line in str(c).splitlines():
+                _line = _line.strip()
+                if not _line:
+                    continue
+                if ": " in _line:
+                    _label, _value = _line.split(": ", 1)
+                    _value = _value.strip()
+                    if _value:
+                        codes_lines.append(f"{html.escape(_label.strip(), quote=False)}: <code>{html.escape(_value, quote=False)}</code>")
                     else:
                         codes_lines.append(f"<code>{html.escape(_line, quote=False)}</code>")
-            buyer_text = NL.join([
-                f"{chr(0x2705)} <b>تمت الموافقة على دفعتك!</b>",
-                "====================",
-                f"المنتج: <b>{sub_name}</b>",
-                f"الكمية: <b>{qty}</b>",
-                f"رقم الطلب: <code>#{order_id}</code>",
-                "====================",
-                f"<b>{chr(0x1F4CB)} الأكواد / المفاتيح الخاصة بك:</b>",
-                "",
-                *codes_lines,
-                "",
-                "====================",
-                f"{chr(0x1F4A1)} احتفظ بهذه الأكواد — لن تُعرض مرة أخرى.",
-            ])
-            await call.answer("تمت الموافقة وإرسال الأكواد للعميل.")
-        elif result.get("awaiting_data"):
-            field_titles = {
-                "email": "البريد الإلكتروني",
-                "phone": "رقم الجوال",
-                "username": "اسم المستخدم",
-                "telegram_id": "معرّف تيليجرام",
-                "text": "النص المطلوب",
-            }
-            field_label = field_titles.get(result.get("awaiting_field_type") or "", "البيانات المطلوبة")
-            buyer_text = NL.join([
-                f"{chr(0x2705)} <b>تمت الموافقة على دفعتك!</b>",
-                "====================",
-                f"المنتج: <b>{sub_name}</b>",
-                f"الكمية: <b>{qty}</b>",
-                f"رقم الطلب: <code>#{order_id}</code>",
-                "====================",
-                f"يرجى إدخال <b>{field_label}</b> من صفحة طلباتي في الموقع ليتم تفعيل اشتراكك.",
-                "",
-                f"{chr(0x23F3)} جاري تفعيل اشتراكك من قبل المشرف — يرجى الانتظار.",
-            ])
-            await call.answer("تمت الموافقة. سيُطلب من العميل إدخال بياناته في الموقع.")
-        else:
-            buyer_text = NL.join([
-                f"{chr(0x2705)} <b>تمت الموافقة على دفعتك!</b>",
-                "====================",
-                f"المنتج: <b>{sub_name}</b>",
-                f"الكمية: <b>{qty}</b>",
-                f"رقم الطلب: <code>#{order_id}</code>",
-                "====================",
-                f"{chr(0x23F3)} جاري تفعيل اشتراكك من قبل المشرف — يرجى الانتظار.",
-            ])
-            await call.answer("تمت الموافقة.")
-        await _notify_buyer_best_effort(bot, buyer_id, buyer_text)
-        return
-
-    # supplier: order stays pending — send the STANDARD admin notification
-    # (sb_send_content / sb_reject) so the admin can deliver or reject.
-    try:
-        async with Database().session() as session:
-            product = await session.get(SupplierProduct, notify["product_id"])
-            supplier = await session.get(Supplier, notify["supplier_id"])
-    except Exception as e:
-        logger.exception("Failed to load supplier info for approval notice: %s", e)
-        product = None
-        supplier = None
-
-    admin_text, admin_markup = _supplier_admin_notification(
-        order_id,
-        buyer_id,
-        product,
-        supplier,
-        result.get("quantity", 1),
-        result.get("total", Decimal("0")),
-        result.get("payment_method_name", "-"),
-    )
-    for _admin_id in _admin_ids():
-        try:
-            await bot.send_message(
-                _admin_id, admin_text, parse_mode="HTML", reply_markup=admin_markup
-            )
-        except Exception as e:
-            logger.warning("Failed to notify admin %s: %s", _admin_id, e)
-
-    buyer_text = NL.join([
-        f"{chr(0x2705)} <b>تمت الموافقة على دفعتك!</b>",
-        "====================",
-        f"المنتج: <b>{result.get('product_name', '-')}</b>",
-        f"الكمية: <b>{result.get('quantity', 1)}</b>",
-        f"رقم الطلب: <code>#{order_id}</code>",
-        "====================",
-        "سيتم ارسال تفاصيل المنتج اليك قريبا.",
-    ])
+                else:
+                    codes_lines.append(f"<code>{html.escape(_line, quote=False)}</code>")
+        buyer_text = NL.join([
+            f"{chr(0x1F381)} <b>تم تسليم طلبك بنجاح!</b>",
+            "====================",
+            f"المنتج: <b>{sub_name}</b>",
+            f"الكمية: <b>{qty}</b>",
+            f"رقم الطلب: <code>#{order_id}</code>",
+            "====================",
+            f"<b>{chr(0x1F4CB)} الأكواد / المفاتيح الخاصة بك:</b>",
+            "",
+            *codes_lines,
+            "",
+            "====================",
+            f"{chr(0x1F4A1)} احتفظ بهذه الأكواد — لن تُعرض مرة أخرى.",
+        ])
+        await call.answer("تمت الموافقة وإرسال الأكواد للعميل.")
+    elif result.get("awaiting_data"):
+        field_titles = {
+            "email": "البريد الإلكتروني",
+            "phone": "رقم الجوال",
+            "username": "اسم المستخدم",
+            "telegram_id": "معرّف تيليجرام",
+            "text": "النص المطلوب",
+        }
+        field_label = field_titles.get(result.get("awaiting_field_type") or "", "البيانات المطلوبة")
+        buyer_text = NL.join([
+            f"{chr(0x2705)} <b>تم تأكيد طلبك!</b>",
+            "====================",
+            f"المنتج: <b>{sub_name}</b>",
+            f"الكمية: <b>{qty}</b>",
+            f"رقم الطلب: <code>#{order_id}</code>",
+            "====================",
+            f"يرجى إدخال <b>{field_label}</b> من صفحة طلباتي في الموقع ليتم تفعيل اشتراكك.",
+            "",
+            f"{chr(0x23F3)} جاري تفعيل اشتراكك من قبل المشرف — يرجى الانتظار.",
+        ])
+        await call.answer("تمت الموافقة. سيُطلب من العميل إدخال بياناته في الموقع.")
+    else:
+        buyer_text = NL.join([
+            f"{chr(0x2705)} <b>تم تأكيد طلبك!</b>",
+            "====================",
+            f"المنتج: <b>{sub_name}</b>",
+            f"الكمية: <b>{qty}</b>",
+            f"رقم الطلب: <code>#{order_id}</code>",
+            "====================",
+            f"{chr(0x23F3)} جاري تفعيل اشتراكك من قبل المشرف — يرجى الانتظار.",
+        ])
+        await call.answer("تمت الموافقة.")
     await _notify_buyer_best_effort(bot, buyer_id, buyer_text)
-    await call.answer("تمت الموافقة. أُرسل إشعار التسليم للمشرفين.")
+    return
 
 
 # ============================================================
 #  BUY REJECT (site direct purchase, two-step with reason)
 # ============================================================
+# v14.4: local orders only. Supplier orders are rejected via the standard
+# sb_reject flow (from the "طلب شراء جديد" notification), exactly like the
+# bot's own wallet flow. A stale supplier button just gets a pointer there.
 
 @router.callback_query(F.data.startswith("buy_reject:"))
 async def buy_reject_start(call: CallbackQuery, state: FSMContext) -> None:
-    """Admin clicked reject on a site order — ask for the reason."""
+    """Admin clicked reject on a site LOCAL order — ask for the reason."""
     await _safe_answer(call)
 
     if not _is_admin(call.from_user.id):
@@ -983,13 +827,13 @@ async def buy_reject_start(call: CallbackQuery, state: FSMContext) -> None:
         await call.answer("معرّف غير صالح.", show_alert=True)
         return
 
+    if kind == "supplier":
+        await call.answer("هذا الطلب يُرفض من إشعار «طلب شراء جديد» (زر رفض الطلب).", show_alert=True)
+        return
+
     async with Database().session() as session:
-        if kind == "local":
-            order = await session.get(LocalSubscriptionOrder, order_id)
-            pending = _is_pending_review_local(order) if order is not None else False
-        else:
-            order = await session.get(SupplierOrder, order_id)
-            pending = _is_pending_review_supplier(order) if order is not None else False
+        order = await session.get(LocalSubscriptionOrder, order_id)
+        pending = _is_pending_review_local(order) if order is not None else False
 
         if order is None:
             await call.answer("الطلب غير موجود.", show_alert=True)
@@ -1063,18 +907,11 @@ async def buy_reject_reason_receive(message: Message, state: FSMContext) -> None
 
     try:
         async with Database().session() as session:
-            if kind == "local":
-                order = (await session.execute(
-                    select(LocalSubscriptionOrder)
-                    .where(LocalSubscriptionOrder.id == order_id)
-                    .with_for_update()
-                )).scalar_one_or_none()
-            else:
-                order = (await session.execute(
-                    select(SupplierOrder)
-                    .where(SupplierOrder.id == order_id)
-                    .with_for_update()
-                )).scalar_one_or_none()
+            order = (await session.execute(
+                select(LocalSubscriptionOrder)
+                .where(LocalSubscriptionOrder.id == order_id)
+                .with_for_update()
+            )).scalar_one_or_none()
 
             if order is None:
                 await message.answer("الطلب غير موجود.")
@@ -1089,12 +926,8 @@ async def buy_reject_reason_receive(message: Message, state: FSMContext) -> None
                 await state.clear()
                 return
 
-            if kind == "local":
-                sub = await session.get(LocalSubscription, order.subscription_id)
-                product_name = str(sub.name) if sub else "-"
-            else:
-                product = await session.get(SupplierProduct, order.product_id)
-                product_name = str(product.name) if product else "-"
+            sub = await session.get(LocalSubscription, order.subscription_id)
+            product_name = str(sub.name) if sub else "-"
 
             refunded = result.get("refunded", Decimal("0"))
 
