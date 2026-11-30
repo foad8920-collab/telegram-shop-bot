@@ -1411,7 +1411,8 @@ _SUPPLIER_STATUS_AR = {
     "pending": "قيد الانتظار",
     "processing": "قيد المعالجة",
     "completed": "تم التسليم",
-    "failed": "فشل الطلب",
+    "failed": "مرفوض",
+    "cancelled": "ملغي",
 }
 
 # Same hardcoded map as the bot (supplier_buy.py): the admin buys from the
@@ -1849,6 +1850,14 @@ async def shop_orders(request: Request):
             sub = o.subscription
             delivery_type = (sub.delivery_type or "codes").lower() if sub is not None else "codes"
             status_ar, needs_data, field_label = _local_order_display(o, delivery_type)
+            if o.delivered_content:
+                _local_cls = "delivered"
+            elif needs_data or status_ar == "قيد التفعيل":
+                _local_cls = "waiting"
+            elif (o.status or "") in ("rejected", "cancelled"):
+                _local_cls = "failed"
+            else:
+                _local_cls = "waiting"
             orders.append({
                 "kind": "local", "id": o.id,
                 "name": sub.name if sub is not None else "اشتراك محلي",
@@ -1859,6 +1868,7 @@ async def shop_orders(request: Request):
                 "needs_data": needs_data, "field_label": field_label,
                 "field_type": o.awaiting_field_type,
                 "waiting": status_ar == "قيد التفعيل",
+                "status_class": _local_cls,
                 "delivered": o.delivered_content,
                 "customer_data": o.customer_data,
                 "error": None,
@@ -1886,6 +1896,15 @@ async def shop_orders(request: Request):
             if isinstance(o.response_data, dict):
                 content = o.response_data.get("content")
             total = (Decimal(str(o.selling_price or 0)) * int(o.quantity or 0)).quantize(Decimal("0.01"))
+            _sup_st = o.status or "pending"
+            if _sup_st == "completed":
+                _sup_cls = "delivered"
+            elif _sup_st in ("pending", "processing"):
+                _sup_cls = "waiting"
+            elif _sup_st in ("failed", "cancelled"):
+                _sup_cls = "failed"
+            else:
+                _sup_cls = "waiting"
             orders.append({
                 "kind": "supplier", "id": o.id,
                 "name": p.name if p is not None else "منتج مورد",
@@ -1896,6 +1915,7 @@ async def shop_orders(request: Request):
                 "status_ar": _SUPPLIER_STATUS_AR.get(o.status or "pending", o.status or "pending"),
                 "needs_data": False, "field_label": None, "field_type": None,
                 "waiting": (o.status or "pending") == "pending",
+                "status_class": _sup_cls,
                 "delivered": content,
                 "customer_data": None,
                 "error": o.error_message,

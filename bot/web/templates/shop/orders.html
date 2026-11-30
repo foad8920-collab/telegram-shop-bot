@@ -11,6 +11,9 @@
 .order-data-form input{width:100%;padding:10px;border:1px solid var(--card-border);border-radius:10px;background:var(--card);color:var(--text)}
 .buy-ok{background:#12351f;border:1px solid #2c6b3f;border-radius:12px;padding:12px 14px;margin:0 0 14px}
 .wait-note{background:var(--card);border:1px solid var(--accent);border-radius:10px;padding:10px 12px}
+.order-card.delivered{border-inline-start:4px solid var(--green)}
+.order-card.waiting{border-inline-start:4px solid var(--gold)}
+.order-card.failed{border-inline-start:4px solid var(--red)}
 </style>
 <h1>طلباتي</h1>
 {% if bought_id %}
@@ -24,10 +27,10 @@
 {% endif %}
 {% if orders %}
 {% for o in orders %}
-<article class="card order-card">
+<article class="card order-card {{ o.status_class }}">
   <div class="order-head">
     <b>{{ o.name }}</b>
-    <span class="order-status {% if o.status == 'completed' and o.delivered %}delivered{% elif o.needs_data %}waiting{% elif o.status == 'failed' %}failed{% endif %}">{{ o.status_ar }}</span>
+    <span class="order-status {{ o.status_class }}">{{ o.status_ar }}</span>
   </div>
   <p class="supplier">{{ o.supplier_name or "اشتراك محلي" }} — طلب #{{ o.id }} — {{ o.time or "" }}</p>
   <p>الكمية: {{ o.quantity }} — الإجمالي: {{ o.total }}</p>
@@ -51,4 +54,16 @@
 {% else %}
 <p class="card">لا توجد طلبات بعد — تصفح <a href="/shop">المتجر</a> واشترِ أول اشتراك.</p>
 {% endif %}
+<script>
+(function () {
+  if (!document.querySelector('.wait-note')) return;
+  setInterval(function () {
+    var active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
+    var typed = false;
+    document.querySelectorAll('input, textarea').forEach(function (el) { if (el.value) typed = true; });
+    if (!typed) location.reload();
+  }, 30000);
+})();
+</script>
 {% endblock %}
