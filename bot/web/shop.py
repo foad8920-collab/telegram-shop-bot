@@ -1492,7 +1492,16 @@ def _local_order_display(order, delivery_type):
     """(status_ar, needs_data, field_label) for a local order row."""
     if order.delivered_content:
         return "تم التسليم", False, None
-    if (order.status or "") == "pending" and (getattr(order, "payment_type", "") or "") == "wallet":
+    status = (order.status or "")
+    # v14.6: terminal statuses win over the delivery-type fallback below —
+    # a rejected invite/manual order must read "مرفوض", not "قيد التفعيل".
+    if status in ("failed", "rejected"):
+        return "مرفوض", False, None
+    if status == "cancelled":
+        return "ملغي", False, None
+    if status == "completed":
+        return "مكتمل", False, None
+    if status == "pending" and (getattr(order, "payment_type", "") or "") == "wallet":
         return "قيد المراجعة", False, None
     if getattr(order, "awaiting_data", False):
         return ("بانتظار بياناتك", True,
@@ -1501,7 +1510,6 @@ def _local_order_display(order, delivery_type):
         return "قيد التفعيل", False, None
     if delivery_type == "manual":
         return "قيد التفعيل", False, None
-    status = order.status or ""
     return {
         "pending": "قيد الانتظار",
         "approved": "تمت الموافقة",
@@ -2310,16 +2318,42 @@ async def shop_buy_local_photo(request: Request):
     except Exception:
         logger.exception("shop buy local photo failed")
         return JSONResponse({"ok": False, "error": "تعذّر إنشاء الطلب — حاول لاحقاً."}, status_code=500)
+    # v14.6: the local photo notification is the STANDARD "طلب شراء جديد"
+    # message — the exact field-for-field shape of the supplier wallet
+    # notification (S2 in shop_buy_supplier_photo), with the local source
+    # in the supplier slots. No YER total, no "نوع التسليم" line,
+    # "الاجمالي" without hamza, second separator + note kept.
+    local_name = "الاشتراكات المميزة"
+    local_internal_name = "الاشتراكات المحلية"
+    local_icon = "🏆"
+    local_supplier_id = "-"
+    try:
+        async with Database().session() as session:
+            local_sup = (await session.execute(
+                select(Supplier).where(Supplier.api_url.like("local://%"))
+            )).scalars().first()
+            if local_sup is not None:
+                local_name = local_sup.display_name or local_sup.name or local_name
+                local_internal_name = local_sup.name or local_internal_name
+                local_icon = local_sup.icon_emoji or local_icon
+                local_supplier_id = str(local_sup.id)
+    except Exception:
+        logger.warning("shop buy local photo: local supplier lookup failed", exc_info=True)
+    local_note = "<b>ملاحظة: هذا اشتراك محلي — الأكواد في قاعدة البيانات. اضغط «إرسال الاشتراك للعميل» لتسليمها، أو لطلب بيانات العميل إن كان التسليم بدعوة أو تفعيل يدوي.</b>"
     summary = "\n".join([
-        "🛒 <b>طلب شراء جديد من الموقع (محلي)</b>",
+        f"{local_icon} <b>طلب شراء جديد من {local_name}</b>",
         "====================",
         f"رقم الطلب: <code>#{order_id}</code>",
         f"العميل: <code>{tid}</code>",
         f"المنتج: <b>{sub_name}</b>",
+        f"المورد: <b>{local_name}</b>",
+        f"اسم المورد الداخلي: <b>{local_internal_name}</b> (ID: {local_supplier_id})",
+        f"المعرف الخارجي: <code>-</code>",
         f"الكمية: <b>{qty}</b>",
-        f"الإجمالي: <b>${total:.2f}</b> ({total_yer} ريال يمني)",
+        f"الاجمالي: <b>{total:.2f}$</b>",
         f"طريقة الدفع: <b>{pm_name}</b> (تحويل يدوي - بانتظار مراجعة السند)",
-        f"نوع التسليم: <b>{_DELIVERY_LABELS.get(delivery_type, delivery_type)}</b>",
+        "====================",
+        local_note,
     ])
     await _notify_buy_admins(summary, _buy_photo_keyboard("local", order_id))
     return JSONResponse({"ok": True, "order_id": order_id, "kind": "local"})
@@ -2603,10 +2637,10 @@ async def shop_orders(request: Request):
             status_ar, needs_data, field_label = _local_order_display(o, delivery_type)
             if o.delivered_content:
                 _local_cls = "delivered"
+            elif (o.status or "") in ("failed", "rejected", "cancelled"):
+                _local_cls = "failed"
             elif needs_data or status_ar == "قيد التفعيل":
                 _local_cls = "waiting"
-            elif (o.status or "") in ("rejected", "cancelled"):
-                _local_cls = "failed"
             else:
                 _local_cls = "waiting"
             orders.append({
