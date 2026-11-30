@@ -14,6 +14,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.exceptions import TelegramBadRequest
 from sqlalchemy import select
+from sqlalchemy.orm import noload
 
 from bot.database.main import Database
 from bot.database.models.main import (
@@ -686,6 +687,7 @@ async def buy_approve_start(call: CallbackQuery, state: FSMContext) -> None:
         async with Database().session() as session:
             order = (await session.execute(
                 select(LocalSubscriptionOrder)
+                .options(noload(LocalSubscriptionOrder.subscription))
                 .where(LocalSubscriptionOrder.id == order_id)
                 .with_for_update()
             )).scalar_one_or_none()
@@ -909,6 +911,7 @@ async def buy_reject_reason_receive(message: Message, state: FSMContext) -> None
         async with Database().session() as session:
             order = (await session.execute(
                 select(LocalSubscriptionOrder)
+                .options(noload(LocalSubscriptionOrder.subscription))
                 .where(LocalSubscriptionOrder.id == order_id)
                 .with_for_update()
             )).scalar_one_or_none()

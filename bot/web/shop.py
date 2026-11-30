@@ -47,7 +47,7 @@ from urllib.parse import parse_qs, urlencode
 from sqlalchemy import func as sa_func
 from sqlalchemy import desc, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import noload, selectinload
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
@@ -1597,7 +1597,7 @@ async def shop_buy_local(request: Request):
                     select(LocalSubscriptionCode).where(
                         LocalSubscriptionCode.subscription_id == sub_id,
                         LocalSubscriptionCode.is_used == False,  # noqa: E712
-                    ).order_by(LocalSubscriptionCode.id).limit(required_codes).with_for_update()
+                    ).options(noload(LocalSubscriptionCode.subscription)).order_by(LocalSubscriptionCode.id).limit(required_codes).with_for_update()
                 )
                 codes = list(result.scalars().all())
                 if len(codes) < required_codes:
@@ -1804,7 +1804,7 @@ def _buy_photo_keyboard(kind, order_id):
     """
     from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✅ تأكيد الطلب", callback_data=f"buy_approve:{kind}:{order_id}"),
+        InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"buy_approve:{kind}:{order_id}"),
         InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"buy_reject:{kind}:{order_id}"),
     ]])
 
@@ -1950,7 +1950,7 @@ async def shop_buy_local_txid(request: Request):
                     select(LocalSubscriptionCode).where(
                         LocalSubscriptionCode.subscription_id == sub_id,
                         LocalSubscriptionCode.is_used == False,  # noqa: E712
-                    ).order_by(LocalSubscriptionCode.id).limit(required_codes).with_for_update()
+                    ).options(noload(LocalSubscriptionCode.subscription)).order_by(LocalSubscriptionCode.id).limit(required_codes).with_for_update()
                 )
                 codes = list(result.scalars().all())
                 if len(codes) < required_codes:
@@ -2311,7 +2311,7 @@ async def shop_buy_local_photo(request: Request):
         logger.exception("shop buy local photo failed")
         return JSONResponse({"ok": False, "error": "تعذّر إنشاء الطلب — حاول لاحقاً."}, status_code=500)
     summary = "\n".join([
-        "🛒 <b>طلب شراء جديد من الموقع (محلي) — بانتظار مراجعة السند</b>",
+        "🛒 <b>طلب شراء جديد من الموقع (محلي)</b>",
         "====================",
         f"رقم الطلب: <code>#{order_id}</code>",
         f"العميل: <code>{tid}</code>",
@@ -2320,8 +2320,6 @@ async def shop_buy_local_photo(request: Request):
         f"الإجمالي: <b>${total:.2f}</b> ({total_yer} ريال يمني)",
         f"طريقة الدفع: <b>{pm_name}</b> (تحويل يدوي - بانتظار مراجعة السند)",
         f"نوع التسليم: <b>{_DELIVERY_LABELS.get(delivery_type, delivery_type)}</b>",
-        "====================",
-        "راجع السند أعلاه ثم أكّد الطلب أو ارفضه.",
     ])
     await _notify_buy_admins(summary, _buy_photo_keyboard("local", order_id))
     return JSONResponse({"ok": True, "order_id": order_id, "kind": "local"})
@@ -2541,7 +2539,10 @@ async def shop_order_local_data(request: Request):
     try:
         async with Database().session() as session:
             order = (await session.execute(
-                select(LocalSubscriptionOrder).where(LocalSubscriptionOrder.id == order_id).with_for_update()
+                select(LocalSubscriptionOrder)
+                .options(noload(LocalSubscriptionOrder.subscription))
+                .where(LocalSubscriptionOrder.id == order_id)
+                .with_for_update()
             )).scalar_one_or_none()
             if order is None or order.user_id != tid or not order.awaiting_data:
                 return _buy_redirect("/shop/orders")
