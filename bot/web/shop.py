@@ -1812,8 +1812,8 @@ def _buy_photo_keyboard(kind, order_id):
     """
     from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"buy_approve:{kind}:{order_id}"),
-        InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"buy_reject:{kind}:{order_id}"),
+        InlineKeyboardButton(text="تأكيد", callback_data=f"buy_approve:{kind}:{order_id}", style="success"),
+        InlineKeyboardButton(text="رفض", callback_data=f"buy_reject:{kind}:{order_id}", style="danger"),
     ]])
 
 
@@ -2318,42 +2318,20 @@ async def shop_buy_local_photo(request: Request):
     except Exception:
         logger.exception("shop buy local photo failed")
         return JSONResponse({"ok": False, "error": "تعذّر إنشاء الطلب — حاول لاحقاً."}, status_code=500)
-    # v14.6: the local photo notification is the STANDARD "طلب شراء جديد"
-    # message — the exact field-for-field shape of the supplier wallet
-    # notification (S2 in shop_buy_supplier_photo), with the local source
-    # in the supplier slots. No YER total, no "نوع التسليم" line,
-    # "الاجمالي" without hamza, second separator + note kept.
-    local_name = "الاشتراكات المميزة"
-    local_internal_name = "الاشتراكات المحلية"
-    local_icon = "🏆"
-    local_supplier_id = "-"
-    try:
-        async with Database().session() as session:
-            local_sup = (await session.execute(
-                select(Supplier).where(Supplier.api_url.like("local://%"))
-            )).scalars().first()
-            if local_sup is not None:
-                local_name = local_sup.display_name or local_sup.name or local_name
-                local_internal_name = local_sup.name or local_internal_name
-                local_icon = local_sup.icon_emoji or local_icon
-                local_supplier_id = str(local_sup.id)
-    except Exception:
-        logger.warning("shop buy local photo: local supplier lookup failed", exc_info=True)
-    local_note = "<b>ملاحظة: هذا اشتراك محلي — الأكواد في قاعدة البيانات. اضغط «إرسال الاشتراك للعميل» لتسليمها، أو لطلب بيانات العميل إن كان التسليم بدعوة أو تفعيل يدوي.</b>"
+    # v14.7: the local (المميزة) notification is the LOCAL message — the
+    # simple format from the admin's reference (order #23). No supplier
+    # fields and no bot button: المميزة subscriptions are already bought
+    # and ready for direct delivery, so there is no supplier bot to open.
+    username = auth.get("name") or str(tid)
     summary = "\n".join([
-        f"{local_icon} <b>طلب شراء جديد من {local_name}</b>",
-        "====================",
-        f"رقم الطلب: <code>#{order_id}</code>",
-        f"العميل: <code>{tid}</code>",
+        "<b>طلب شراء جديد</b>",
+        f"الطلب: <code>#{order_id}</code>",
+        f"المستخدم: <a href=\"tg://user?id={tid}\">{username}</a>",
+        f"<code>{tid}</code>",
         f"المنتج: <b>{sub_name}</b>",
-        f"المورد: <b>{local_name}</b>",
-        f"اسم المورد الداخلي: <b>{local_internal_name}</b> (ID: {local_supplier_id})",
-        f"المعرف الخارجي: <code>-</code>",
         f"الكمية: <b>{qty}</b>",
-        f"الاجمالي: <b>{total:.2f}$</b>",
-        f"طريقة الدفع: <b>{pm_name}</b> (تحويل يدوي - بانتظار مراجعة السند)",
-        "====================",
-        local_note,
+        f"الإجمالي: <b>${total:.2f}</b>",
+        f"الدفع: <b>{pm_name}</b>",
     ])
     await _notify_buy_admins(summary, _buy_photo_keyboard("local", order_id))
     return JSONResponse({"ok": True, "order_id": order_id, "kind": "local"})
