@@ -1511,16 +1511,25 @@ async def _notify_buy_admins(text, keyboard=None):
         except Exception:
             logger.warning("shop buy: failed to notify admin %s", admin_id, exc_info=True)
 
+def _buy_redirect(url):
+    """POST-redirect-GET: 303 so the browser re-issues the redirect as GET.
+
+    A 307 keeps the POST and /shop/orders (and /shop/login, detail pages)
+    only accept GET, so the browser gets 405 Method Not Allowed even
+    though the purchase itself succeeded.
+    """
+    return RedirectResponse(url, status_code=303)
+
 async def shop_buy_local(request: Request):
     """Buy a local subscription from balance. Mirrors bot payment_balance_handler."""
     auth = _shop_auth(request)
     if auth is None:
-        return RedirectResponse("/shop/login")
+        return _buy_redirect("/shop/login")
     tid = auth["telegram_id"]
     try:
         sub_id = int(request.path_params["sub_id"])
     except (KeyError, TypeError, ValueError):
-        return RedirectResponse("/shop")
+        return _buy_redirect("/shop")
     try:
         body = await request.body()
         data = parse_qs(body.decode("utf-8", "replace"))
@@ -1531,7 +1540,7 @@ async def shop_buy_local(request: Request):
     detail_url = f"/shop/product/local/{sub_id}"
 
     def _fail(code):
-        return RedirectResponse(f"{detail_url}?err={code}")
+        return _buy_redirect(f"{detail_url}?err={code}")
 
     if qty < 1:
         return _fail("invalid_qty")
@@ -1632,7 +1641,7 @@ async def shop_buy_local(request: Request):
             "====================",
             "فعّل الاشتراك للعميل كما تفعل في البوت.",
         ]))
-    return RedirectResponse(f"/shop/orders?bought=local:{order_id}")
+    return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 
 async def shop_buy_supplier(request: Request):
     """Buy a supplier product from balance. Mirrors bot supplier_buy_balance:
@@ -1643,13 +1652,13 @@ async def shop_buy_supplier(request: Request):
     """
     auth = _shop_auth(request)
     if auth is None:
-        return RedirectResponse("/shop/login")
+        return _buy_redirect("/shop/login")
     tid = auth["telegram_id"]
     try:
         supplier_id = int(request.path_params["supplier_id"])
         product_id = int(request.path_params["product_id"])
     except (KeyError, TypeError, ValueError):
-        return RedirectResponse("/shop")
+        return _buy_redirect("/shop")
     try:
         body = await request.body()
         data = parse_qs(body.decode("utf-8", "replace"))
@@ -1660,7 +1669,7 @@ async def shop_buy_supplier(request: Request):
     detail_url = f"/shop/product/supplier/{supplier_id}/{product_id}"
 
     def _fail(code):
-        return RedirectResponse(f"{detail_url}?err={code}")
+        return _buy_redirect(f"{detail_url}?err={code}")
 
     if qty < 1:
         return _fail("invalid_qty")
@@ -1753,7 +1762,7 @@ async def shop_buy_supplier(request: Request):
     except Exception:
         logger.warning("shop buy supplier: keyboard build failed", exc_info=True)
     await _notify_buy_admins(admin_text, keyboard)
-    return RedirectResponse(f"/shop/orders?bought=supplier:{order_id}")
+    return _buy_redirect(f"/shop/orders?bought=supplier:{order_id}")
 
 
 async def shop_order_local_data(request: Request):
@@ -1764,12 +1773,12 @@ async def shop_order_local_data(request: Request):
     """
     auth = _shop_auth(request)
     if auth is None:
-        return RedirectResponse("/shop/login")
+        return _buy_redirect("/shop/login")
     tid = auth["telegram_id"]
     try:
         order_id = int(request.path_params["order_id"])
     except (KeyError, TypeError, ValueError):
-        return RedirectResponse("/shop/orders")
+        return _buy_redirect("/shop/orders")
     try:
         body = await request.body()
         data = parse_qs(body.decode("utf-8", "replace"))
@@ -1777,14 +1786,14 @@ async def shop_order_local_data(request: Request):
     except Exception:
         value = ""
     if not value or len(value) > 500:
-        return RedirectResponse("/shop/orders?err=data")
+        return _buy_redirect("/shop/orders?err=data")
     try:
         async with Database().session() as session:
             order = (await session.execute(
                 select(LocalSubscriptionOrder).where(LocalSubscriptionOrder.id == order_id).with_for_update()
             )).scalar_one_or_none()
             if order is None or order.user_id != tid or not order.awaiting_data:
-                return RedirectResponse("/shop/orders")
+                return _buy_redirect("/shop/orders")
             sub = await session.get(LocalSubscription, order.subscription_id)
             sub_name = sub.name if sub is not None else "اشتراك محلي"
             field_type = order.awaiting_field_type or "email"
@@ -1793,7 +1802,7 @@ async def shop_order_local_data(request: Request):
             await session.commit()
     except Exception:
         logger.exception("shop order data failed")
-        return RedirectResponse("/shop/orders?err=data")
+        return _buy_redirect("/shop/orders?err=data")
     await _notify_buy_admins("\n".join([
         "📩 <b>وصلت بيانات عميل من الموقع (دعوة)</b>",
         "====================",
@@ -1804,7 +1813,7 @@ async def shop_order_local_data(request: Request):
         "====================",
         "فعّل الاشتراك للعميل كما تفعل في البوت.",
     ]))
-    return RedirectResponse(f"/shop/orders?bought=local:{order_id}")
+    return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 async def _soon(request, title, text):
     """Placeholder page for sidebar sections not built yet."""
     auth = _shop_auth(request)
