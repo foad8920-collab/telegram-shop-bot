@@ -800,7 +800,52 @@ async def buy_approve_start(call: CallbackQuery, state: FSMContext) -> None:
             f"{chr(0x23F3)} جاري تفعيل اشتراكك من قبل المشرف — يرجى الانتظار.",
         ])
         await call.answer("تمت الموافقة.")
-    await _notify_buyer_best_effort(bot, buyer_id, buyer_text)
+    notified = await _notify_buyer_best_effort(bot, buyer_id, buyer_text)
+
+    # v15.1: persistent admin feedback — the toast fades, so the review
+    # message itself must show the outcome and lose its buttons. Email
+    # customers (negative id) have no Telegram chat; the site orders page
+    # is their channel, so a failed notify is expected, not an error.
+    if result.get("delivery_type") == "codes":
+        _status_line = " تم التأكيد — تم التسليم للعميل."
+    elif result.get("awaiting_data"):
+        _status_line = " تم التأكيد — بانتظار بيانات العميل."
+    else:
+        _status_line = " تم التأكيد — جاري التفعيل."
+    _is_email_buyer = False
+    try:
+        _is_email_buyer = int(buyer_id or 0) < 0
+    except (TypeError, ValueError):
+        _is_email_buyer = False
+    if _is_email_buyer:
+        _site_note = NL + " العميل حساب إيميل — سيرى حالته في صفحة طلباتي في الموقع."
+    elif not notified:
+        _site_note = NL + " تعذّر إرسال رسالة تليجرام للمشتري — سيرى حالته في صفحة طلباتي في الموقع."
+    else:
+        _site_note = ""
+    try:
+        _old_caption = (
+            getattr(call.message, "html_caption", None)
+            or call.message.caption
+            or ""
+        )
+        await call.message.edit_caption(
+            caption=_old_caption + NL + "================" + NL + _status_line + _site_note,
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+        )
+    except Exception as e:
+        logger.warning("Failed to update admin caption after approve: %s", e)
+        try:
+            await call.message.answer(
+                NL.join([
+                    f" الطلب: <code>#{order_id}</code>",
+                    _status_line + _site_note,
+                ]),
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
     return
 
 
@@ -957,13 +1002,20 @@ async def buy_reject_reason_receive(message: Message, state: FSMContext) -> None
     ])
     if refunded > 0:
         buyer_text += NL + f"{chr(0x1F4B0)} تم ارجاع <b>{_fmt(refunded)}</b> الى رصيدك في الموقع."
-    await _notify_buyer_best_effort(bot, buyer_id, buyer_text)
+    notified = await _notify_buyer_best_effort(bot, buyer_id, buyer_text)
 
     # Update admin
+    if notified:
+        _notify_line = f"تم ارسال الاشعار للعميل وارجاع رصيده: <b>{_fmt(refunded)}</b>"
+    else:
+        _notify_line = (
+            "العميل بلا محادثة تليجرام — سيرى الرفض والسبب في صفحة طلباتي في الموقع. "
+            f"تم ارجاع رصيده: <b>{_fmt(refunded)}</b>"
+        )
     await message.answer(
         NL.join([
             f"{chr(0x2705)} <b>تم رفض الطلب #{order_id}</b>",
-            f"تم ارسال الاشعار للعميل وارجاع رصيده: <b>{_fmt(refunded)}</b>",
+            _notify_line,
         ]),
         parse_mode="HTML",
     )

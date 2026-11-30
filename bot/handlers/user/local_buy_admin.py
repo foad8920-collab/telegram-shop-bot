@@ -709,6 +709,29 @@ async def admin_order_instr_message_handler(
         return
 
     # إرسال للمشتري
+    # v15.1: عميل إيميل/Google (معرّف سالب) بلا محادثة تليجرام — لا رسالة
+    # له؛ التعليمات محفوظة وتظهر له في صفحة طلباتي في الموقع (تم التسليم).
+    try:
+        _buyer_int = int(buyer_id)
+    except (TypeError, ValueError):
+        _buyer_int = 0
+    if _buyer_int < 0:
+        await state.clear()
+        await message.answer(
+            NL.join([
+                " <b>تم حفظ التعليمات</b>",
+                "",
+                f" الطلب: <code>#{order_id}</code>",
+                f" المشتري: <code>{buyer_id}</code>",
+                f" المنتج: <b>{sub_name}</b>",
+                "",
+                " العميل حساب إيميل بلا محادثة تليجرام — سيرى التعليمات في صفحة طلباتي في الموقع.",
+                "",
+                " <b>اكتملت العملية.</b>",
+            ]),
+            parse_mode="HTML",
+        )
+        return
     bot: Bot = message.bot
     try:
         await bot.send_message(
@@ -737,7 +760,24 @@ async def admin_order_instr_message_handler(
         )
     except Exception as e:
         logger.warning("Failed to send instructions to buyer: %s", e)
-        await message.answer(f" تم الحفظ لكن فشل الإرسال: {e}")
+        if "chat not found" in str(e):
+            # v15.1: بلا محادثة مع البوت (عميل إيميل أو لم يبدأ محادثة) —
+            # التعليمات محفوظة وتظهر له في صفحة طلباتي في الموقع.
+            await message.answer(
+                NL.join([
+                    " <b>تم حفظ التعليمات</b>",
+                    "",
+                    f" الطلب: <code>#{order_id}</code>",
+                    f" المشتري: <code>{buyer_id}</code>",
+                    "",
+                    " تعذّر إرسال رسالة تليجرام للمشتري (لا توجد محادثة مع البوت) — سيرى التعليمات في صفحة طلباتي في الموقع.",
+                    "",
+                    " <b>اكتملت العملية.</b>",
+                ]),
+                parse_mode="HTML",
+            )
+        else:
+            await message.answer(f" تم الحفظ لكن فشل الإرسال: {e}")
         await state.clear()
         return
 
