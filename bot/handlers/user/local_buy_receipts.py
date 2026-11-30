@@ -440,6 +440,9 @@ async def customer_data_handler(message: Message, state: FSMContext) -> None:
                 return
 
             order.customer_data = raw_text
+            # v15: تصفير انتظار البيانات — وإلا بقي الموقع على
+            # «بانتظار بياناتك» للأبد بعد إرسال البيانات من البوت.
+            order.awaiting_data = False
             await session.commit()
 
             # اجلب اسم الاشتراك

@@ -245,7 +245,7 @@ async def local_order_approve_handler(call: CallbackQuery, dispatcher=None) -> N
     if delivery_type_final in ("invite", "manual") and buyer_id:
         # لا نرسل أكواد  نطلب البيانات أو نُعلم بالتواصل
         try:
-            if delivery_type_final == "invite" and invite_field_final != "none":
+            if delivery_type_final == "invite" and invite_field_final not in ("none", "text"):
                 title, icon, hint = _field_prompt(invite_field_final)
                 prompt_text = NL.join([
                     " <b>تم تأكيد طلبك بنجاح!</b>",
@@ -349,7 +349,14 @@ async def local_order_approve_handler(call: CallbackQuery, dispatcher=None) -> N
                 f"‍ المشرف: <code>{admin_id}</code>",
                 " <b>تواصل مع العميل يدوياً للتسليم</b>",
             ])
-            await _replace_caption_or_text(call, new_caption_manual, new_markup=None)
+            _instr_markup = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(
+                    text=" إرسال التعليمات للعميل",
+                    callback_data=f"admin_order_instr:{order_id}",
+                    style="success",
+                )],
+            ])
+            await _replace_caption_or_text(call, new_caption_manual, new_markup=_instr_markup)
             return
         except Exception as e:
             logger.warning("Failed to notify buyer %s: %s", buyer_id, e)
@@ -676,7 +683,11 @@ async def admin_order_instr_message_handler(
                 return
 
             # نخزّن التعليمات في admin_note (يوجد عمود جاهز)
+            # v15: والتعليمات نفسها هي المحتوى المسلَّم — لتظهر «تم التسليم»
+            # في الموقع وليراها العميل في طلباتي.
             order.admin_note = text
+            order.delivered_content = text
+            order.awaiting_data = False
             order.admin_id = message.from_user.id
             order.status = "completed"
             from datetime import datetime, timezone as _tz

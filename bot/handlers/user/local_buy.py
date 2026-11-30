@@ -454,7 +454,7 @@ async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> Non
         except Exception as e:
             logger.warning("Failed to reload sub in balance: %s", e)
 
-        if delivery_type_after == "invite" and invite_field != "none":
+        if delivery_type_after == "invite" and invite_field not in ("none", "text"):
             # نطلب من العميل إرسال البريد + نضع awaiting_data في DB (fallback)
             try:
                 async with Database().session() as _sess4:
@@ -858,7 +858,7 @@ async def binance_code_receive(message: Message, state: FSMContext) -> None:
                 invite_field = (_sub3.invite_field_type or "email").lower()
     except Exception as e:
         logger.warning("Failed to reload sub in txid: %s", e)
-    if delivery_type == "invite" and invite_field != "none":
+    if delivery_type == "invite" and invite_field not in ("none", "text"):
         try:
             async with Database().session() as _sess4:
                 _o4 = (await _sess4.execute(

@@ -1499,13 +1499,20 @@ def _local_order_display(order, delivery_type):
         return "مرفوض", False, None
     if status == "cancelled":
         return "ملغي", False, None
+    # v15: awaiting_data wins over "completed" — an approved invite/manual
+    # order is not complete until the customer data arrives and the admin
+    # activates it; the data form must stay visible (needs_data=True).
+    if getattr(order, "awaiting_data", False):
+        return ("بانتظار بياناتك", True,
+                _BUY_INVITE_LABELS.get(order.awaiting_field_type or "email", "البيانات المطلوبة"))
+    # v15: an approved invite/manual order with nothing delivered yet is
+    # "قيد التفعيل", not "مكتمل" — activation is still pending.
+    if status == "completed" and delivery_type in ("invite", "manual"):
+        return "قيد التفعيل", False, None
     if status == "completed":
         return "مكتمل", False, None
     if status == "pending" and (getattr(order, "payment_type", "") or "") == "wallet":
         return "قيد المراجعة", False, None
-    if getattr(order, "awaiting_data", False):
-        return ("بانتظار بياناتك", True,
-                _BUY_INVITE_LABELS.get(order.awaiting_field_type or "email", "البيانات المطلوبة"))
     if delivery_type == "invite":
         return "قيد التفعيل", False, None
     if delivery_type == "manual":
@@ -1517,6 +1524,22 @@ def _local_order_display(order, delivery_type):
         "completed": "مكتمل",
         "cancelled": "ملغي",
     }.get(status, status), False, None
+
+
+def _instr_keyboard(order_id):
+    """Inline button opening the bot admin-instructions flow for an order.
+
+    The site bot is the bot itself (set_shop_bot), so this callback is
+    handled by local_buy_admin.admin_order_instr_handler.
+    """
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text=" إرسال التعليمات للعميل",
+            callback_data=f"admin_order_instr:{order_id}",
+            style="success",
+        ),
+    ]])
 
 
 async def _notify_buy_admins(text, keyboard=None):
@@ -1627,7 +1650,7 @@ async def shop_buy_local(request: Request):
                 payment_type="balance",
                 status="completed",
                 decided_at=now,
-                awaiting_data=(delivery_type == "invite" and invite_field != "none"),
+                awaiting_data=(delivery_type == "invite" and invite_field not in ("none", "text")),
                 awaiting_field_type=(invite_field if delivery_type == "invite" else None),
             )
             session.add(order)
@@ -1648,7 +1671,7 @@ async def shop_buy_local(request: Request):
     if delivery_type in ("invite", "manual"):
         field_line = ""
         if delivery_type == "invite":
-            field_line = f"البيانات المطلوبة: {_BUY_INVITE_LABELS.get(invite_field, 'البيانات المطلوبة')} (سيُرسلها العميل من صفحة طلباتي)"
+            field_line = ("التسليم: نص عام (أرسل التعليمات للعميل)." if invite_field == "text" else f"البيانات المطلوبة: {_BUY_INVITE_LABELS.get(invite_field, 'البيانات المطلوبة')} (سيُرسلها العميل من صفحة طلباتي)")
         await _notify_buy_admins("\n".join([
             "🛒 <b>طلب شراء جديد من الموقع (محلي)</b>",
             "====================",
@@ -1662,7 +1685,7 @@ async def shop_buy_local(request: Request):
             field_line,
             "====================",
             "فعّل الاشتراك للعميل كما تفعل في البوت.",
-        ]))
+        ]), keyboard=_instr_keyboard(order_id) if (delivery_type == "manual" or invite_field == "text") else None)
     return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 
 async def shop_buy_supplier(request: Request):
@@ -1979,7 +2002,7 @@ async def shop_buy_local_txid(request: Request):
                 status="completed",
                 decided_at=now,
                 payment_reference=txid,
-                awaiting_data=(delivery_type == "invite" and invite_field != "none"),
+                awaiting_data=(delivery_type == "invite" and invite_field not in ("none", "text")),
                 awaiting_field_type=(invite_field if delivery_type == "invite" else None),
             )
             session.add(order)
@@ -2003,7 +2026,7 @@ async def shop_buy_local_txid(request: Request):
     if delivery_type in ("invite", "manual"):
         field_line = ""
         if delivery_type == "invite":
-            field_line = f"البيانات المطلوبة: {_BUY_INVITE_LABELS.get(invite_field, 'البيانات المطلوبة')} (سيُرسلها العميل من صفحة طلباتي)"
+            field_line = ("التسليم: نص عام (أرسل التعليمات للعميل)." if invite_field == "text" else f"البيانات المطلوبة: {_BUY_INVITE_LABELS.get(invite_field, 'البيانات المطلوبة')} (سيُرسلها العميل من صفحة طلباتي)")
         await _notify_buy_admins("\n".join([
             "🛒 <b>طلب شراء جديد من الموقع (محلي)</b>",
             "====================",
@@ -2017,7 +2040,7 @@ async def shop_buy_local_txid(request: Request):
             field_line,
             "====================",
             "فعّل الاشتراك للعميل كما تفعل في البوت.",
-        ]))
+        ]), keyboard=_instr_keyboard(order_id) if (delivery_type == "manual" or invite_field == "text") else None)
     return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 
 
@@ -2576,7 +2599,7 @@ async def shop_order_local_data(request: Request):
         f"{_BUY_INVITE_LABELS.get(field_type, 'البيانات المطلوبة')}: <code>{value}</code>",
         "====================",
         "فعّل الاشتراك للعميل كما تفعل في البوت.",
-    ]))
+    ]), keyboard=_instr_keyboard(order_id))
     return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 async def _soon(request, title, text):
     """Placeholder page for sidebar sections not built yet."""
