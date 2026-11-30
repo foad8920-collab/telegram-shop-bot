@@ -35,7 +35,41 @@
   <p class="actions">
     <button type="button" class="btn ghost" data-copy="{{ item.share_url }}">نسخ رابط المنتج</button>
   </p>
-  <p class="soon">الشراء من الموقع قادم قريباً.</p>
+  {% if item.buy %}
+  <section class="card buy-card">
+    <h2>شراء بالرصيد</h2>
+    {% if auth %}
+    <form method="post" action="{{ item.buy.url }}" class="wallet-form" id="buy-form">
+      <label>الكمية
+        <input type="number" name="qty" id="buy-qty" value="1" min="1" max="{{ item.buy.max_qty }}" required>
+      </label>
+      <p class="buy-total">الإجمالي: <b id="buy-total"></b></p>
+      <p class="buy-balance">رصيدك: {{ auth.balance.usd if auth.balance else "—" }} — <a href="/shop/wallet">اشحن رصيدك</a></p>
+      <button type="submit" class="btn">🛒 شراء بالرصيد</button>
+    </form>
+    <script>
+      (function () {
+        var q = document.getElementById("buy-qty");
+        var t = document.getElementById("buy-total");
+        var usd = parseFloat("{{ item.buy.unit_usd }}");
+        var sar = parseFloat("{{ item.buy.unit_sar }}");
+        var yer = parseFloat("{{ item.buy.unit_yer }}");
+        function fmt(n) { return (Math.round(n * 100) / 100).toLocaleString("en-US"); }
+        function upd() {
+          var n = parseInt(q.value, 10);
+          if (!n || n < 1) n = 1;
+          t.textContent = "$" + fmt(usd * n) + " — " + fmt(sar * n) + " ريال سعودي — " + fmt(yer * n) + " ريال يمني";
+        }
+        q.addEventListener("input", upd);
+        upd();
+      })();
+    </script>
+    {% else %}
+    <p>للشراء من الموقع سجّل الدخول أولاً.</p>
+    <p><a class="btn" href="/shop/login">تسجيل الدخول</a></p>
+    {% endif %}
+  </section>
+  {% endif %}
   <p><a class="btn" href="https://t.me/YemenSubscriptionsBot">شراء عبر بوت التليجرام</a></p>
 </article>
 {% endif %}

@@ -1,0 +1,54 @@
+{% extends "shop/base.html" %}
+{% block content %}
+<style>
+.order-card{margin:0 0 14px}
+.order-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.order-status{font-weight:700}
+.order-status.delivered{color:var(--green)}
+.order-status.waiting{color:var(--gold)}
+.order-status.failed{color:var(--red)}
+.delivered-box{white-space:pre-line;background:var(--card);border:1px solid var(--card-border);border-radius:10px;padding:10px 12px;direction:ltr;text-align:left}
+.order-data-form input{width:100%;padding:10px;border:1px solid var(--card-border);border-radius:10px;background:var(--card);color:var(--text)}
+.buy-ok{background:#12351f;border:1px solid #2c6b3f;border-radius:12px;padding:12px 14px;margin:0 0 14px}
+.wait-note{background:var(--card);border:1px solid var(--accent);border-radius:10px;padding:10px 12px}
+</style>
+<h1>طلباتي</h1>
+{% if bought_id %}
+<p class="buy-ok">تم استلام طلبك بنجاح — رقم الطلب #{{ bought_id }}.</p>
+{% if bought_waiting %}
+<p class="wait-note">⏳ بيانات اشتراكك في الطريق إليك — قد يستغرق الإرسال من 5 إلى 15 دقيقة أحياناً، لا تقلق، طلبك مؤكد وستظهر البيانات هنا في صفحة طلباتي فور وصولها.</p>
+{% endif %}
+{% endif %}
+{% if error %}
+<p class="error">{{ error }}</p>
+{% endif %}
+{% if orders %}
+{% for o in orders %}
+<article class="card order-card">
+  <div class="order-head">
+    <b>{{ o.name }}</b>
+    <span class="order-status {% if o.status == 'completed' and o.delivered %}delivered{% elif o.needs_data %}waiting{% elif o.status == 'failed' %}failed{% endif %}">{{ o.status_ar }}</span>
+  </div>
+  <p class="supplier">{{ o.supplier_name or "اشتراك محلي" }} — طلب #{{ o.id }} — {{ o.time or "" }}</p>
+  <p>الكمية: {{ o.quantity }} — الإجمالي: {{ o.total }}</p>
+  {% if o.delivered %}
+  <p>بيانات التسليم:</p>
+  <div class="delivered-box">{{ o.delivered }}</div>
+  <p><button type="button" class="btn ghost" data-copy="{{ o.delivered }}">نسخ بيانات التسليم</button></p>
+  {% elif o.needs_data %}
+  <p>نحتاج منك: <b>{{ o.field_label }}</b> — أرسلها ليتم التفعيل.</p>
+  <form method="post" action="/shop/orders/local/{{ o.id }}/data" class="order-data-form">
+    <input type="text" name="value" maxlength="500" required placeholder="{{ o.field_label }}">
+    <p><button type="submit" class="btn">إرسال البيانات</button></p>
+  </form>
+  {% elif o.error %}
+  <p class="error">{{ o.error }}</p>
+  {% elif o.waiting %}
+  <p class="wait-note">⏳ بيانات اشتراكك في الطريق إليك — قد يستغرق الإرسال من 5 إلى 15 دقيقة أحياناً، لا تقلق، طلبك مؤكد وستظهر البيانات هنا فور وصولها.</p>
+  {% endif %}
+</article>
+{% endfor %}
+{% else %}
+<p class="card">لا توجد طلبات بعد — تصفح <a href="/shop">المتجر</a> واشترِ أول اشتراك.</p>
+{% endif %}
+{% endblock %}

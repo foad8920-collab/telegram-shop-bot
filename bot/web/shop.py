@@ -63,9 +63,12 @@ from bot.database.methods.transactions import (
 from bot.misc import EnvKeys
 from bot.database.models.main import (
     LocalSubscription,
+    LocalSubscriptionCode,
+    LocalSubscriptionOrder,
     Operations,
     PaymentMethod,
     Supplier,
+    SupplierOrder,
     SupplierProduct,
     TopUpRequest,
     User,
@@ -566,6 +569,7 @@ async def shop_local_detail(request: Request):
                 "fav_key": f"local:{sub.id}",
                 "share_url": str(request.url),
             }
+            item["buy"] = _local_buy_info(sub, rates, qty)
             auth = await _auth_with_balance(session, auth, rates)
     except Exception:
         logger.exception("shop local detail failed")
@@ -573,7 +577,7 @@ async def shop_local_detail(request: Request):
     if not is_active:
         return _not_found(request, "هذا الاشتراك لم يعد متوفراً.")
     return templates.TemplateResponse(
-        request, "shop/detail.html", {"title": title, "item": item, "error": None, "auth": auth},
+        request, "shop/detail.html", {"title": title, "item": item, "error": _buy_error_text(request), "auth": auth},
     )
 
 
@@ -600,6 +604,7 @@ async def shop_supplier_detail(request: Request):
             item = _supplier_card(prod, rates, supplier_name)
             item["description"] = description or "لا يوجد وصف."
             item["share_url"] = str(request.url)
+            item["buy"] = _supplier_buy_info(prod, rates)
             auth = await _auth_with_balance(session, auth, rates)
     except Exception:
         logger.exception("shop supplier detail failed")
@@ -610,7 +615,7 @@ async def shop_supplier_detail(request: Request):
         return _not_found(request, "المنتج غير موجود.")
     return templates.TemplateResponse(
         request, "shop/detail.html",
-        {"title": item["name"], "item": item, "error": None, "auth": auth},
+        {"title": item["name"], "item": item, "error": _buy_error_text(request), "auth": auth},
     )
 
 
@@ -1371,6 +1376,435 @@ async def shop_wallet_topup_photo(request: Request):
                          "message": f"تم إرسال طلبك #{req_id} بنجاح — سيتم مراجعة السند والتأكيد خلال دقائق."})
 
 
+# --- Shop purchase by balance (v13) ---------------------------------------
+# Buy endpoints + real orders page + invite-data collection.
+# Mirrors the bot handlers (local_buy.payment_balance_handler and
+# supplier_buy.supplier_buy_balance): same tables, same row locks, same
+# single-commit shape. Deliberate differences: the deduction is exact
+# (10dp, no 2dp quantize) and writes an Operations row (so the purchase
+# shows in wallet history); invite orders set awaiting_data from the DB
+# delivery_type (the bot's dir() check makes that branch dead code there).
+# Supplier fulfillment stays manual like the bot: there is no supplier
+# order API (auto_purchase is a future-feature flag nothing reads), so the
+# admin gets the same message + buttons as the bot (sb_send_content /
+# sb_reject) and delivers through the existing flow.
+
+_BUY_ERROR_AR = {
+    "invalid_qty": "الكمية غير صالحة.",
+    "not_found": "المنتج غير موجود.",
+    "out_of_stock": "الكمية المطلوبة لم تعد متوفرة.",
+    "insufficient": "رصيدك غير كافٍ لإتمام الشراء — اشحن رصيدك من المحفظة.",
+    "no_codes": "الأكواد المتاحة لا تكفي حالياً — حاول بكمية أقل.",
+    "failed": "حدث خطأ غير متوقع. لم يتم الخصم. حاول لاحقاً.",
+    "data": "أرسل البيانات المطلوبة (نص غير فارغ حتى 500 حرف).",
+}
+
+_BUY_INVITE_LABELS = {
+    "email": "البريد الإلكتروني",
+    "phone": "رقم الجوال",
+    "username": "اسم المستخدم",
+    "telegram_id": "معرّف تيليجرام",
+    "text": "النص المطلوب",
+}
+
+_SUPPLIER_STATUS_AR = {
+    "pending": "قيد الانتظار",
+    "processing": "قيد المعالجة",
+    "completed": "تم التسليم",
+    "failed": "فشل الطلب",
+}
+
+# Same hardcoded map as the bot (supplier_buy.py): the admin buys from the
+# supplier Telegram bot as a normal user, then pastes the content.
+_SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot"}
+
+
+def _buy_error_text(request):
+    err = (request.query_params.get("err") or "").strip()
+    return _BUY_ERROR_AR.get(err)
+
+
+def _local_unit_usd(sub, rates):
+    """Exact USD charge for one local unit: the displayed YER sticker price
+
+    (price_yer) converted exactly to USD, else the stored USD price.
+    """
+    if getattr(sub, "price_yer", None) is not None:
+        return convert_to_usd(int(sub.price_yer), "YER", rates)
+    return Decimal(str(sub.price))
+
+
+def _local_buy_info(sub, rates, qty):
+    """Buy-card data for a local product, or None when not purchasable."""
+    if sub.price is None or qty <= 0:
+        return None
+    unit_usd = _local_unit_usd(sub, rates)
+    if getattr(sub, "price_yer", None) is not None:
+        unit_yer = int(sub.price_yer)
+        unit_sar = (
+            Decimal(unit_yer) / Decimal(str(rates["sar_to_yer"]))
+        ).quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+    else:
+        prices = convert_price(sub.price, rates)
+        unit_yer = int(prices["yer"])
+        unit_sar = prices["sar"]
+    return {
+        "url": f"/shop/buy/local/{sub.id}",
+        "max_qty": qty,
+        "unit_usd": str(unit_usd),
+        "unit_sar": str(unit_sar),
+        "unit_yer": str(unit_yer),
+        "delivery_type": (sub.delivery_type or "codes").lower(),
+    }
+
+
+def _supplier_buy_info(prod, rates):
+    """Buy-card data for a supplier product, or None when not purchasable."""
+    if prod.selling_price is None:
+        return None
+    stock = int(prod.stock or 0)
+    if not prod.is_available or (not prod.is_unlimited and stock <= 0):
+        return None
+    prices = convert_price(prod.selling_price, rates)
+    return {
+        "url": f"/shop/buy/supplier/{prod.supplier_id}/{prod.id}",
+        "max_qty": 999 if prod.is_unlimited else stock,
+        "unit_usd": str(Decimal(str(prod.selling_price))),
+        "unit_sar": str(prices["sar"]),
+        "unit_yer": str(int(prices["yer"])),
+        "delivery_type": None,
+    }
+
+
+def _local_order_display(order, delivery_type):
+    """(status_ar, needs_data, field_label) for a local order row."""
+    if order.delivered_content:
+        return "تم التسليم", False, None
+    if getattr(order, "awaiting_data", False):
+        return ("بانتظار بياناتك", True,
+                _BUY_INVITE_LABELS.get(order.awaiting_field_type or "email", "البيانات المطلوبة"))
+    if delivery_type == "invite":
+        return "قيد التفعيل", False, None
+    if delivery_type == "manual":
+        return "قيد التفعيل", False, None
+    status = order.status or ""
+    return {
+        "pending": "قيد الانتظار",
+        "approved": "تمت الموافقة",
+        "rejected": "مرفوض",
+        "completed": "مكتمل",
+        "cancelled": "ملغي",
+    }.get(status, status), False, None
+
+
+async def _notify_buy_admins(text, keyboard=None):
+    """Send a Telegram message to all admins via the site bot handle.
+
+    Never fails a purchase: a missing bot or a failed send is only logged.
+    """
+    if _shop_bot is None:
+        logger.warning("shop buy: no shop bot configured, admin notification skipped")
+        return
+    for admin_id in _topup_admin_ids():
+        try:
+            await _shop_bot.send_message(admin_id, text, parse_mode="HTML", reply_markup=keyboard)
+        except Exception:
+            logger.warning("shop buy: failed to notify admin %s", admin_id, exc_info=True)
+
+async def shop_buy_local(request: Request):
+    """Buy a local subscription from balance. Mirrors bot payment_balance_handler."""
+    auth = _shop_auth(request)
+    if auth is None:
+        return RedirectResponse("/shop/login")
+    tid = auth["telegram_id"]
+    try:
+        sub_id = int(request.path_params["sub_id"])
+    except (KeyError, TypeError, ValueError):
+        return RedirectResponse("/shop")
+    try:
+        body = await request.body()
+        data = parse_qs(body.decode("utf-8", "replace"))
+        qty = int((data.get("qty") or ["1"])[0])
+    except (TypeError, ValueError):
+        qty = 0
+    rates = await get_currency_rates()
+    detail_url = f"/shop/product/local/{sub_id}"
+
+    def _fail(code):
+        return RedirectResponse(f"{detail_url}?err={code}")
+
+    if qty < 1:
+        return _fail("invalid_qty")
+    try:
+        async with Database().session() as session:
+            user = (await session.execute(
+                select(User).where(User.telegram_id == tid).with_for_update()
+            )).scalar_one_or_none()
+            if user is None:
+                return _fail("failed")
+            sub = (await session.execute(
+                select(LocalSubscription).where(LocalSubscription.id == sub_id).with_for_update()
+            )).scalar_one_or_none()
+            if sub is None or not sub.is_active:
+                return _fail("not_found")
+            delivery_type = (sub.delivery_type or "codes").lower()
+            cpp = max(1, int(sub.codes_per_purchase or 1))
+            unit_usd = _local_unit_usd(sub, rates)
+            total = unit_usd * qty
+            balance = Decimal(str(user.balance or 0))
+            if balance < total:
+                return _fail("insufficient")
+            if delivery_type == "codes":
+                required_codes = qty * cpp
+                free_count = (await session.execute(
+                    select(sa_func.count()).select_from(LocalSubscriptionCode).where(
+                        LocalSubscriptionCode.subscription_id == sub_id,
+                        LocalSubscriptionCode.is_used == False,  # noqa: E712
+                    )
+                )).scalar() or 0
+                if int(free_count) < required_codes:
+                    return _fail("no_codes")
+            else:
+                if int(sub.quantity or 0) < qty:
+                    return _fail("out_of_stock")
+                required_codes = 0
+            codes = []
+            if required_codes > 0:
+                result = await session.execute(
+                    select(LocalSubscriptionCode).where(
+                        LocalSubscriptionCode.subscription_id == sub_id,
+                        LocalSubscriptionCode.is_used == False,  # noqa: E712
+                    ).order_by(LocalSubscriptionCode.id).limit(required_codes).with_for_update()
+                )
+                codes = list(result.scalars().all())
+                if len(codes) < required_codes:
+                    return _fail("no_codes")
+            # Exact deduction (10dp) + Operations row, inside the same transaction.
+            user.balance = balance - total
+            session.add(Operations(user_id=tid, operation_value=-total))
+            if delivery_type != "codes":
+                sub.quantity = int(sub.quantity or 0) - qty
+            invite_field = (sub.invite_field_type or "email").lower()
+            now = datetime.now(timezone.utc)
+            order = LocalSubscriptionOrder(
+                user_id=tid,
+                subscription_id=sub_id,
+                quantity=qty,
+                unit_price=unit_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                total_price=total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                payment_method_id=None,
+                payment_type="balance",
+                status="completed",
+                decided_at=now,
+                awaiting_data=(delivery_type == "invite" and invite_field != "none"),
+                awaiting_field_type=(invite_field if delivery_type == "invite" else None),
+            )
+            session.add(order)
+            await session.flush()
+            for code in codes:
+                code.is_used = True
+                code.used_by = tid
+                code.order_id = order.id
+                code.used_at = now
+            if codes:
+                order.delivered_content = "\n".join(" " + c.content for c in codes)
+            await session.commit()
+            order_id = order.id
+            sub_name = str(sub.name)
+    except Exception:
+        logger.exception("shop buy local failed")
+        return _fail("failed")
+    if delivery_type in ("invite", "manual"):
+        field_line = ""
+        if delivery_type == "invite":
+            field_line = f"البيانات المطلوبة: {_BUY_INVITE_LABELS.get(invite_field, 'البيانات المطلوبة')} (سيُرسلها العميل من صفحة طلباتي)"
+        await _notify_buy_admins("\n".join([
+            "🛒 <b>طلب شراء جديد من الموقع (محلي)</b>",
+            "====================",
+            f"رقم الطلب: <code>#{order_id}</code>",
+            f"العميل: <code>{tid}</code>",
+            f"المنتج: <b>{sub_name}</b>",
+            f"الكمية: <b>{qty}</b>",
+            f"الإجمالي: <b>${total:.2f}</b>",
+            "طريقة الدفع: <b>رصيد الموقع</b>",
+            f"نوع التسليم: <b>{_DELIVERY_LABELS.get(delivery_type, delivery_type)}</b>",
+            field_line,
+            "====================",
+            "فعّل الاشتراك للعميل كما تفعل في البوت.",
+        ]))
+    return RedirectResponse(f"/shop/orders?bought=local:{order_id}")
+
+async def shop_buy_supplier(request: Request):
+    """Buy a supplier product from balance. Mirrors bot supplier_buy_balance:
+
+    same tables, same locks, same manual fulfillment (no supplier order API).
+    The admin gets the same message + buttons as the bot, so the admin
+    workflow (sb_send_content / sb_reject) is unchanged.
+    """
+    auth = _shop_auth(request)
+    if auth is None:
+        return RedirectResponse("/shop/login")
+    tid = auth["telegram_id"]
+    try:
+        supplier_id = int(request.path_params["supplier_id"])
+        product_id = int(request.path_params["product_id"])
+    except (KeyError, TypeError, ValueError):
+        return RedirectResponse("/shop")
+    try:
+        body = await request.body()
+        data = parse_qs(body.decode("utf-8", "replace"))
+        qty = int((data.get("qty") or ["1"])[0])
+    except (TypeError, ValueError):
+        qty = 0
+    rates = await get_currency_rates()
+    detail_url = f"/shop/product/supplier/{supplier_id}/{product_id}"
+
+    def _fail(code):
+        return RedirectResponse(f"{detail_url}?err={code}")
+
+    if qty < 1:
+        return _fail("invalid_qty")
+    try:
+        async with Database().session() as session:
+            user = (await session.execute(
+                select(User).where(User.telegram_id == tid).with_for_update()
+            )).scalar_one_or_none()
+            if user is None:
+                return _fail("failed")
+            product = (await session.execute(
+                select(SupplierProduct).where(SupplierProduct.id == product_id).with_for_update()
+            )).scalar_one_or_none()
+            if product is None or product.supplier_id != supplier_id or not product.is_visible:
+                return _fail("not_found")
+            if product.selling_price is None:
+                return _fail("not_found")
+            unit = Decimal(str(product.selling_price))
+            total = (unit * qty).quantize(Decimal("0.01"))
+            balance = Decimal(str(user.balance or 0))
+            if balance < total:
+                return _fail("insufficient")
+            if not product.is_unlimited and int(product.stock or 0) < qty:
+                return _fail("out_of_stock")
+            user.balance = balance - total
+            session.add(Operations(user_id=tid, operation_value=-total))
+            if not product.is_unlimited:
+                product.stock = max(0, int(product.stock or 0) - qty)
+            order = SupplierOrder(
+                supplier_id=product.supplier_id,
+                user_id=tid,
+                product_id=product_id,
+                quantity=qty,
+                cost_price=product.cost_price,
+                selling_price=unit,
+                profit=(unit - Decimal(str(product.cost_price or 0))) * qty,
+                status="pending",
+            )
+            session.add(order)
+            await session.commit()
+            await session.refresh(order)
+            order_id = order.id
+            product_name = str(product.name)
+            product_external_id = str(getattr(product, "external_id", "") or "")
+            product_in_local = bool(getattr(product, "show_in_local", False))
+    except Exception:
+        logger.exception("shop buy supplier failed")
+        return _fail("failed")
+    supplier_name = "-"
+    supplier_internal_name = "-"
+    supplier_icon = ""
+    try:
+        async with Database().session() as session:
+            supplier = await session.get(Supplier, supplier_id)
+            if supplier is not None:
+                supplier_name = supplier.display_name or supplier.name or "-"
+                supplier_internal_name = supplier.name or "-"
+                supplier_icon = supplier.icon_emoji or ""
+    except Exception:
+        logger.warning("shop buy supplier: supplier lookup failed", exc_info=True)
+    if product_in_local:
+        supplier_note = "<b>ملاحظة: هذا المنتج منقول إلى الاشتراكات المميزة، لذلك لن يظهر في قسم الموردين في البوت. اشترِه من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
+    else:
+        supplier_note = "<b>اشترِ المنتج من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
+    admin_text = "\n".join([
+        f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
+        "====================",
+        f"رقم الطلب: <code>#{order_id}</code>",
+        f"العميل: <code>{tid}</code>",
+        f"المنتج: <b>{product_name}</b>",
+        f"المورد: <b>{supplier_name}</b>",
+        f"اسم المورد الداخلي: <b>{supplier_internal_name}</b> (ID: {supplier_id})",
+        f"المعرّف الخارجي: <code>{product_external_id or '-'}</code>",
+        f"الكمية: <b>{qty}</b>",
+        f"الاجمالي: <b>${total:.2f}</b>",
+        "طريقة الدفع: <b>رصيد الموقع</b>",
+        "====================",
+        supplier_note,
+    ])
+    keyboard = None
+    try:
+        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+        rows = []
+        bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
+        if bot_handle:
+            rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=f"https://t.me/{bot_handle}")])
+        rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
+        rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
+        keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
+    except Exception:
+        logger.warning("shop buy supplier: keyboard build failed", exc_info=True)
+    await _notify_buy_admins(admin_text, keyboard)
+    return RedirectResponse(f"/shop/orders?bought=supplier:{order_id}")
+
+
+async def shop_order_local_data(request: Request):
+    """Customer submits the invite data for a local order (from /shop/orders).
+
+    Stores customer_data, clears awaiting_data, and notifies the admins with
+    the data so they can activate the subscription.
+    """
+    auth = _shop_auth(request)
+    if auth is None:
+        return RedirectResponse("/shop/login")
+    tid = auth["telegram_id"]
+    try:
+        order_id = int(request.path_params["order_id"])
+    except (KeyError, TypeError, ValueError):
+        return RedirectResponse("/shop/orders")
+    try:
+        body = await request.body()
+        data = parse_qs(body.decode("utf-8", "replace"))
+        value = (data.get("value") or [""])[0].strip()
+    except Exception:
+        value = ""
+    if not value or len(value) > 500:
+        return RedirectResponse("/shop/orders?err=data")
+    try:
+        async with Database().session() as session:
+            order = (await session.execute(
+                select(LocalSubscriptionOrder).where(LocalSubscriptionOrder.id == order_id).with_for_update()
+            )).scalar_one_or_none()
+            if order is None or order.user_id != tid or not order.awaiting_data:
+                return RedirectResponse("/shop/orders")
+            sub = await session.get(LocalSubscription, order.subscription_id)
+            sub_name = sub.name if sub is not None else "اشتراك محلي"
+            field_type = order.awaiting_field_type or "email"
+            order.customer_data = value[:500]
+            order.awaiting_data = False
+            await session.commit()
+    except Exception:
+        logger.exception("shop order data failed")
+        return RedirectResponse("/shop/orders?err=data")
+    await _notify_buy_admins("\n".join([
+        "📩 <b>وصلت بيانات عميل من الموقع (دعوة)</b>",
+        "====================",
+        f"رقم الطلب: <code>#{order_id}</code>",
+        f"العميل: <code>{tid}</code>",
+        f"المنتج: <b>{sub_name}</b>",
+        f"{_BUY_INVITE_LABELS.get(field_type, 'البيانات المطلوبة')}: <code>{value}</code>",
+        "====================",
+        "فعّل الاشتراك للعميل كما تفعل في البوت.",
+    ]))
+    return RedirectResponse(f"/shop/orders?bought=local:{order_id}")
 async def _soon(request, title, text):
     """Placeholder page for sidebar sections not built yet."""
     auth = _shop_auth(request)
@@ -1382,7 +1816,97 @@ async def _soon(request, title, text):
 
 
 async def shop_orders(request: Request):
-    return await _soon(request, "طلباتي", "ستظهر طلباتك هنا بعد تفعيل الشراء من الموقع. للشراء الآن استخدم بوت التليجرام.")
+    """Real orders page: local + supplier orders, newest first."""
+    auth = _shop_auth(request)
+    if auth is None:
+        return RedirectResponse("/shop")
+    tid = auth["telegram_id"]
+    rates = await get_currency_rates()
+    bought = (request.query_params.get("bought") or "").strip()
+    bought_id = bought.split(":", 1)[1] if ":" in bought else None
+    error = _BUY_ERROR_AR.get("data") if request.query_params.get("err") == "data" else None
+    async with Database().session() as session:
+        auth = await _auth_with_balance(session, auth, rates)
+        local_rows = (await session.execute(
+            select(LocalSubscriptionOrder).where(LocalSubscriptionOrder.user_id == tid)
+            .order_by(desc(LocalSubscriptionOrder.created_at)).limit(20)
+        )).scalars().all()
+        sup_rows = (await session.execute(
+            select(SupplierOrder).where(SupplierOrder.user_id == tid)
+            .order_by(desc(SupplierOrder.created_at)).limit(20)
+        )).scalars().all()
+        orders = []
+        for o in local_rows:
+            sub = o.subscription
+            delivery_type = (sub.delivery_type or "codes").lower() if sub is not None else "codes"
+            status_ar, needs_data, field_label = _local_order_display(o, delivery_type)
+            orders.append({
+                "kind": "local", "id": o.id,
+                "name": sub.name if sub is not None else "اشتراك محلي",
+                "supplier_name": None,
+                "quantity": o.quantity,
+                "total": f"${o.total_price:.2f}",
+                "status": o.status, "status_ar": status_ar,
+                "needs_data": needs_data, "field_label": field_label,
+                "field_type": o.awaiting_field_type,
+                "waiting": status_ar == "قيد التفعيل",
+                "delivered": o.delivered_content,
+                "customer_data": o.customer_data,
+                "error": None,
+                "time": _fmt_dt(o.created_at),
+                "ts": o.created_at,
+            })
+        prod_ids = [o.product_id for o in sup_rows]
+        prods = {}
+        if prod_ids:
+            for p in (await session.execute(
+                select(SupplierProduct).where(SupplierProduct.id.in_(prod_ids))
+            )).scalars().all():
+                prods[p.id] = p
+        sup_ids = [o.supplier_id for o in sup_rows]
+        sups = {}
+        if sup_ids:
+            for s in (await session.execute(
+                select(Supplier).where(Supplier.id.in_(sup_ids))
+            )).scalars().all():
+                sups[s.id] = s
+        for o in sup_rows:
+            p = prods.get(o.product_id)
+            s = sups.get(o.supplier_id)
+            content = None
+            if isinstance(o.response_data, dict):
+                content = o.response_data.get("content")
+            total = (Decimal(str(o.selling_price or 0)) * int(o.quantity or 0)).quantize(Decimal("0.01"))
+            orders.append({
+                "kind": "supplier", "id": o.id,
+                "name": p.name if p is not None else "منتج مورد",
+                "supplier_name": (s.display_name or s.name) if s is not None else "",
+                "quantity": o.quantity,
+                "total": f"${total:.2f}",
+                "status": o.status or "pending",
+                "status_ar": _SUPPLIER_STATUS_AR.get(o.status or "pending", o.status or "pending"),
+                "needs_data": False, "field_label": None, "field_type": None,
+                "waiting": (o.status or "pending") == "pending",
+                "delivered": content,
+                "customer_data": None,
+                "error": o.error_message,
+                "time": _fmt_dt(o.created_at),
+                "ts": o.created_at,
+            })
+        orders.sort(key=lambda r: r["ts"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        orders = orders[:40]
+        bought_waiting = False
+        if bought_id:
+            try:
+                _bid = int(bought_id)
+            except (TypeError, ValueError):
+                _bid = None
+            if _bid is not None:
+                bought_waiting = any(o["id"] == _bid and o.get("waiting") for o in orders)
+    return templates.TemplateResponse(request, "shop/orders.html", {
+        "auth": auth, "title": "طلباتي", "orders": orders,
+        "bought_id": bought_id, "bought_waiting": bought_waiting, "error": error,
+    })
 
 
 async def shop_account(request: Request):
@@ -1407,5 +1931,8 @@ shop_routes = [
     Route("/shop/wallet/topup-txid", shop_wallet_topup_txid, methods=["POST"]),
     Route("/shop/wallet/topup-photo", shop_wallet_topup_photo, methods=["POST"]),
     Route("/shop/orders", shop_orders, methods=["GET", "HEAD"]),
+    Route("/shop/buy/local/{sub_id:int}", shop_buy_local, methods=["POST"]),
+    Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}", shop_buy_supplier, methods=["POST"]),
+    Route("/shop/orders/local/{order_id:int}/data", shop_order_local_data, methods=["POST"]),
     Route("/shop/account", shop_account, methods=["GET", "HEAD"]),
 ]
