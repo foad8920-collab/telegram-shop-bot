@@ -103,13 +103,14 @@ body.favs-only .card:not(.fav-on){display:none}
 .back{margin:6px 0 14px}
 .more{display:inline-block;margin:10px 0 4px;font-size:14px}
 .pager{display:flex;gap:12px;align-items:center;justify-content:center;margin:22px 0}
-.detail{position:relative;background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:20px;max-width:760px;transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}
+.detail{position:relative;background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:20px;max-width:100%;transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}
 .detail::before{content:"";position:absolute;top:0;right:0;left:0;height:2px;background:linear-gradient(90deg,transparent,rgba(45,212,191,.6),rgba(47,140,255,.6),transparent);opacity:.5}
 .detail.out{background:var(--out-bg);border-color:var(--out-border)}
 .detail h1{margin-top:0}
 .desc-section{margin:16px 0}
 .desc-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .desc-head h2{margin:0;border-bottom:0;padding-bottom:0}
+.desc-actions{display:flex;gap:8px;flex-wrap:wrap}
 .desc-body{white-space:pre-line;font-size:15px;line-height:1.9;color:var(--text);margin:0}
 .price-box{background:#0e1828;border:1px solid var(--card-border);border-radius:10px;padding:14px;margin:14px 0;line-height:2}
 .price-box .usd{font-size:22px;font-weight:700;color:#fff}

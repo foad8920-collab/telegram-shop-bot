@@ -42,7 +42,7 @@ import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, quote, urlencode
 
 from sqlalchemy import func as sa_func
 from sqlalchemy import desc, select
@@ -593,8 +593,6 @@ async def shop_local_detail(request: Request):
             title = sub.name
             is_active = bool(sub.is_active)
             description = (sub.description or "لا يوجد وصف.").strip()
-            if len(description) > 500:
-                description = description[:500] + "..."
             item = {
                 "kind": "local", "id": sub.id, "name": sub.name,
                 "category": sub.category or "عام", "description": description,
@@ -641,8 +639,6 @@ async def shop_supplier_detail(request: Request):
             sup = await session.get(Supplier, supplier_id)
             supplier_name = (sup.display_name or sup.name) if sup is not None else ""
             description = (prod.description or "").strip()
-            if len(description) > 500:
-                description = description[:500] + "..."
             is_visible = bool(prod.is_visible)
             item = _supplier_card(prod, rates, supplier_name)
             item["description"] = description or "لا يوجد وصف."
@@ -1377,6 +1373,7 @@ _MON_BEACON_ACTIONS = frozenset([
     "نسخ حساب الدفع", "نسخ حساب الشحن", "نسخ بيانات التسليم",
     "اختيار طريقة دفع", "تغيير المظهر", "فتح الدعم في تليجرام",
     "شراء عبر بوت التليجرام",
+    "ترجمة الوصف",
 ])
 _MON_BEACON_LAST = {}
 
@@ -1416,6 +1413,92 @@ async def shop_monitor_beacon(request: Request):
     if new_guest:
         resp.set_cookie(_GUEST_COOKIE, who, max_age=_GUEST_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
     return resp
+
+
+# --- Description translation (v22) -------------------------------------------
+# POST /shop/translate: translate a product description with Google
+# Translate (free gtx endpoint, no key) and fall back to MyMemory.
+# The description is public text, so no login is needed. Results are
+# cached in memory by (text hash, target) so a product is translated
+# once per process.
+_AR_RE = re.compile(r"[\u0600-\u06FF]")
+_TRANSLATE_CACHE = {}
+
+
+def _translate_google(text, source, target):
+    """Google Translate via its free gtx endpoint (POST avoids long URLs)."""
+    try:
+        body = urlencode({"q": text}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://translate.googleapis.com/translate_a/single"
+            "?client=gtx&sl=%s&tl=%s&dt=t" % (source, target),
+            data=body, method="POST",
+            headers={"Content-Type": "application/x-www-form-urlencoded",
+                     "User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        parts = [seg[0] for seg in (data[0] if data else []) if seg and seg[0]]
+        out = "".join(parts).strip()
+        return out or None
+    except Exception:
+        return None
+
+
+def _translate_mymemory(text, source, target):
+    """MyMemory fallback, in <=450-char chunks (anonymous limit)."""
+    try:
+        chunks, rest = [], text
+        while len(rest) > 450:
+            cut = rest.rfind("\n", 0, 450)
+            if cut < 100:
+                cut = rest.rfind(". ", 0, 450)
+            if cut < 100:
+                cut = 449
+            chunks.append(rest[:cut + 1])
+            rest = rest[cut + 1:].lstrip()
+        if rest:
+            chunks.append(rest)
+        outs = []
+        for chunk in chunks:
+            url = ("https://api.mymemory.translated.net/get?q=%s&langpair=%s|%s"
+                   % (quote(chunk), source, target))
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            out = ((data.get("responseData") or {}).get("translatedText") or "").strip()
+            if not out or "QUERY LENGTH LIMIT" in out.upper():
+                return None
+            outs.append(out)
+        return "".join(outs).strip() or None
+    except Exception:
+        return None
+
+
+async def shop_translate(request: Request):
+    """POST /shop/translate — translate one description. Never raises."""
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "طلب غير صحيح."})
+    text = str(data.get("text") or "").strip()
+    if not text:
+        return JSONResponse({"ok": False, "error": "لا يوجد نص للترجمة."})
+    if len(text) > 5000:
+        text = text[:5000]
+    has_ar = bool(_AR_RE.search(text))
+    source, target = ("ar", "en") if has_ar else ("en", "ar")
+    key = (hashlib.sha256(text.encode("utf-8")).hexdigest()[:16], target)
+    if key in _TRANSLATE_CACHE:
+        return JSONResponse({"ok": True, "text": _TRANSLATE_CACHE[key], "target": target})
+    translated = await asyncio.to_thread(_translate_google, text, source, target)
+    if not translated:
+        translated = await asyncio.to_thread(_translate_mymemory, text, source, target)
+    if not translated:
+        return JSONResponse({"ok": False, "error": "تعذّرت الترجمة الآن — أعد المحاولة."})
+    if len(_TRANSLATE_CACHE) > 200:
+        _TRANSLATE_CACHE.clear()
+    _TRANSLATE_CACHE[key] = translated
+    return JSONResponse({"ok": True, "text": translated, "target": target})
 
 
 def _topup_admin_ids():
@@ -2965,6 +3048,7 @@ async def shop_rules(request: Request):
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/_mon", shop_monitor_beacon, methods=["POST"]),
+    Route("/shop/translate", shop_translate, methods=["POST"]),
     Route("/shop/", _shop_slash_redirect, methods=["GET", "HEAD"]),
     Route("/shop/product/local/{sub_id:int}", shop_local_detail,
           methods=["GET", "HEAD"]),

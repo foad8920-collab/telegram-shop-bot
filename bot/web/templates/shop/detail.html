@@ -25,10 +25,38 @@
   <section class="desc-section">
     <div class="desc-head">
       <h2>عرض المنتج</h2>
+      <div class="desc-actions">
       <button type="button" class="btn ghost" data-copy="{{ item.description }}" data-mon="نسخ الوصف">نسخ الوصف</button>
+      <button type="button" class="btn ghost" id="translateDesc" data-mon="ترجمة الوصف">🌐 ترجمة الوصف</button>
+      </div>
     </div>
     <p class="desc-body">{{ item.description }}</p>
   </section>
+  <script>
+  (function () {
+    var btn = document.getElementById("translateDesc");
+    var body = document.querySelector(".desc-body");
+    if (!btn || !body) return;
+    var original = body.textContent;
+    var translated = null, showing = false, busy = false;
+    var label = "🌐 ترجمة الوصف";
+    btn.addEventListener("click", function () {
+      if (busy) return;
+      if (showing) { body.textContent = original; btn.textContent = label; showing = false; return; }
+      if (translated) { body.textContent = translated; btn.textContent = "عرض الوصف الأصلي"; showing = true; return; }
+      busy = true;
+      btn.textContent = "جارٍ الترجمة...";
+      fetch("/shop/translate", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text: original})})
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          busy = false;
+          if (d.ok && d.text) { translated = d.text; body.textContent = translated; btn.textContent = "عرض الوصف الأصلي"; showing = true; }
+          else { btn.textContent = "تعذّرت الترجمة — أعد المحاولة"; setTimeout(function () { btn.textContent = label; }, 2500); }
+        })
+        .catch(function () { busy = false; btn.textContent = "تعذّرت الترجمة — أعد المحاولة"; setTimeout(function () { btn.textContent = label; }, 2500); });
+    });
+  })();
+  </script>
   {% if item.stock.state == 'out' %}
   <p class="out-note">نفدت الكمية من هذا المنتج حالياً. سيعود للتوفر بعد المزامنة التالية مع المورد أو بعد إضافة أكواد جديدة.</p>
   {% endif %}
