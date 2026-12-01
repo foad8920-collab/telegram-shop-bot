@@ -826,14 +826,24 @@ async def buy_approve_start(call: CallbackQuery, state: FSMContext) -> None:
     try:
         _old_caption = (
             getattr(call.message, "html_caption", None)
+            or getattr(call.message, "html_text", None)
             or call.message.caption
+            or call.message.text
             or ""
         )
-        await call.message.edit_caption(
-            caption=_old_caption + NL + "================" + NL + _status_line + _site_note,
-            parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-        )
+        _new_text = _old_caption + NL + "================" + NL + _status_line + _site_note
+        if call.message.text:
+            await call.message.edit_text(
+                text=_new_text,
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+            )
+        else:
+            await call.message.edit_caption(
+                caption=_new_text,
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+            )
     except Exception as e:
         logger.warning("Failed to update admin caption after approve: %s", e)
         try:
