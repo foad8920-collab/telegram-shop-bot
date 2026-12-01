@@ -570,6 +570,20 @@ async def _approve_buy_local(session, order, admin_id):
 
     # invite / manual: the purchase is confirmed; the customer data (if any)
     # is collected on the SITE orders page, not in this bot.
+    # v15.3: decrement the subscription stock here, at approval — the site
+    # photo flow checks stock at creation but never decremented it until now
+    # (balance/TxID orders decrement at creation; codes allocate code rows).
+    # The pending-review check above makes approval the single decrement
+    # point: a second press returns not_pending_review and changes nothing.
+    if int(sub.quantity or 0) < qty:
+        return {
+            "ok": False,
+            "reason": "insufficient_stock",
+            "status": order.status,
+            "required": qty,
+            "available": int(sub.quantity or 0),
+        }
+    sub.quantity = int(sub.quantity or 0) - qty
     field_type = (sub.invite_field_type or "email").lower()
     needs_data = delivery_type == "invite" and field_type != "none"
     order.awaiting_data = bool(needs_data)
@@ -594,8 +608,9 @@ async def _reject_buy_order(session, order, kind, reason, admin_id):
     """Reject a pending-review LOCAL order and refund the paid amount to
     the customer's site balance. Mutates order (+user balance); caller
     commits. v14.4: supplier orders no longer use this helper (they are
-    rejected via the standard sb_reject flow); local orders never touch
-    stock. The refund is the order total (the customer paid externally
+    rejected via the standard sb_reject flow); local orders decrement
+    stock only at approval, so a pending rejection restores nothing.
+    The refund is the order total (the customer paid externally
     and the order is not delivered).
     """
     reason = (reason or "").strip()[:500]
@@ -709,6 +724,11 @@ async def buy_approve_start(call: CallbackQuery, state: FSMContext) -> None:
                 if reason == "insufficient_codes":
                     await call.answer(
                         f"الأكواد المتاحة لا تكفي (المطلوب {result.get('required')}، المتاح {result.get('available')}). بقي الطلب قيد الانتظار.",
+                        show_alert=True,
+                    )
+                elif reason == "insufficient_stock":
+                    await call.answer(
+                        f"المخزون لا يكفي (المطلوب {result.get('required')}، المتاح {result.get('available')}). بقي الطلب قيد الانتظار.",
                         show_alert=True,
                     )
                 elif reason == "sub_missing":
