@@ -317,8 +317,27 @@ async def shop_catalog(request: Request):
             _monitor_site(auth, "دخل الموقع")
         else:
             _monitor_guest(_guest_id, "دخل الموقع")
-    if auth and q:
-        _monitor_site(auth, "بحث في الموقع", target=q)
+    _mon_ctx_parts = []
+    if q:
+        _mon_ctx_parts.append(f"بحث: {q}")
+    if category_filter:
+        _mon_ctx_parts.append(f"الفئة: {category_filter}")
+    if supplier_filter:
+        _mon_ctx_parts.append(f"المورد: {supplier_filter}")
+    if section:
+        _mon_ctx_parts.append(f"القسم: {section}")
+    if sort:
+        _mon_ctx_parts.append(f"ترتيب: {sort}")
+    if available_only:
+        _mon_ctx_parts.append("المتوفر فقط")
+    _mon_pg = request.query_params.get("page")
+    if _mon_pg and _mon_pg != "1":
+        _mon_ctx_parts.append(f"صفحة {_mon_pg}")
+    _mon_ctx = " | ".join(_mon_ctx_parts) or None
+    if auth:
+        _monitor_site(auth, "تصفح المتجر", target=_mon_ctx)
+    else:
+        _monitor_guest(_guest_id, "تصفح المتجر", target=_mon_ctx)
     try:
         supplier_id = int(supplier_filter) if supplier_filter else None
     except ValueError:
@@ -971,7 +990,15 @@ def _login_page(request, error=None, sent=False):
 async def shop_login(request: Request):
     if _shop_auth(request) is not None:
         return RedirectResponse(url="/shop", status_code=302)
-    return _login_page(request)
+    _guest_id = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
+    _guest_new = _guest_id is None
+    if _guest_new:
+        _guest_id = "g-" + os.urandom(4).hex()
+    _monitor_guest(_guest_id, "فتح صفحة الدخول")
+    resp = _login_page(request)
+    if _guest_new:
+        resp.set_cookie(_GUEST_COOKIE, _guest_id, max_age=_GUEST_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
+    return resp
 
 
 async def shop_auth_email(request: Request):
@@ -983,6 +1010,9 @@ async def shop_auth_email(request: Request):
     email = (data.get("email", [""])[0] or "").strip().lower()
     if not _EMAIL_RE.match(email):
         return _login_page(request, error="اكتب بريداً إلكترونياً صحيحاً.")
+    _email_gid = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
+    if _email_gid:
+        _monitor_guest(_email_gid, "طلب رابط دخول بالإيميل", target=email)
     token = _magic_signer().dumps({"email": email})
     link = f"{request.base_url}shop/auth/email/callback?token={token}"
     ok = await asyncio.to_thread(_send_magic_link, email, link)
@@ -1025,6 +1055,13 @@ async def shop_auth_google(request: Request):
         "state": state,
         "prompt": "select_account",
     })
+    _google_auth = _shop_auth(request)
+    if _google_auth:
+        _monitor_site(_google_auth, "ضغط الدخول عبر جوجل")
+    else:
+        _google_gid = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
+        if _google_gid:
+            _monitor_guest(_google_gid, "ضغط الدخول عبر جوجل")
     return RedirectResponse(url=f"{_GOOGLE_AUTH_URL}?{params}", status_code=302)
 
 
@@ -1150,6 +1187,7 @@ async def shop_wallet(request: Request):
     ctx = await _wallet_context(request)
     if ctx is None:
         return RedirectResponse("/shop")
+    _monitor_site(ctx["auth"], "فتح المحفظة")
     return templates.TemplateResponse(request, "shop/wallet.html", ctx)
 
 
@@ -1326,6 +1364,58 @@ def _monitor_site(auth, action_ar, target=None, username=None):
 def _monitor_guest(guest_id, action_ar, target=None):
     """Log a guest-browser action under its guest id."""
     _monitor_send(guest_id, "زائر", action_ar, target)
+
+
+# --- Client-side beacon (v21) ------------------------------------------------
+# Buttons that never reach the server (favorites, copy, theme,
+# pay-method tabs, support link) report themselves with one POST to
+# /shop/_mon. Only allowlisted actions are logged; the same action
+# from the same browser is logged at most once per 30 seconds.
+_MON_BEACON_ACTIONS = frozenset([
+    "أضاف للمفضلة", "أزال من المفضلة", "عرض المفضلة فقط",
+    "عرض كل المنتجات", "نسخ الوصف", "نسخ رابط المنتج",
+    "نسخ حساب الدفع", "نسخ حساب الشحن", "نسخ بيانات التسليم",
+    "اختيار طريقة دفع", "تغيير المظهر", "فتح الدعم في تليجرام",
+    "شراء عبر بوت التليجرام",
+])
+_MON_BEACON_LAST = {}
+
+
+async def shop_monitor_beacon(request: Request):
+    """POST /shop/_mon — log one client-side-only click. Never raises."""
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False})
+    action = str(data.get("a") or "").strip()
+    target = str(data.get("t") or "").strip() or None
+    if action not in _MON_BEACON_ACTIONS:
+        return JSONResponse({"ok": False})
+    if target and len(target) > 120:
+        target = target[:120]
+    auth = _shop_auth(request)
+    new_guest = False
+    if auth:
+        who = auth["telegram_id"]
+    else:
+        who = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
+        if who is None:
+            who = "g-" + os.urandom(4).hex()
+            new_guest = True
+    now = time.time()
+    if _MON_BEACON_LAST.get((who, action), 0) > now - 30:
+        return JSONResponse({"ok": True, "dup": True})
+    if len(_MON_BEACON_LAST) > 5000:
+        _MON_BEACON_LAST.clear()
+    _MON_BEACON_LAST[(who, action)] = now
+    if auth:
+        _monitor_site(auth, action, target=target)
+    else:
+        _monitor_guest(who, action, target=target)
+    resp = JSONResponse({"ok": True})
+    if new_guest:
+        resp.set_cookie(_GUEST_COOKIE, who, max_age=_GUEST_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
+    return resp
 
 
 def _topup_admin_ids():
@@ -2819,6 +2909,8 @@ async def shop_orders(request: Request):
                 _bid = None
             if _bid is not None:
                 bought_waiting = any(o["id"] == _bid and o.get("waiting") for o in orders)
+    if request.query_params.get("auto") != "1":
+        _monitor_site(auth, "فتح طلباتي")
     return templates.TemplateResponse(request, "shop/orders.html", {
         "auth": auth, "title": "طلباتي", "orders": orders,
         "bought_id": bought_id, "bought_waiting": bought_waiting, "error": error,
@@ -2826,6 +2918,13 @@ async def shop_orders(request: Request):
 
 
 async def shop_account(request: Request):
+    _acc_auth = _shop_auth(request)
+    if _acc_auth:
+        _monitor_site(_acc_auth, "فتح حسابي")
+    else:
+        _acc_gid = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
+        if _acc_gid:
+            _monitor_guest(_acc_gid, "فتح حسابي")
     return await _soon(request, "حسابي", "صفحة حسابك قيد الإنشاء — ستجد هنا بياناتك وإعداداتك قريباً.")
 
 
@@ -2846,13 +2945,26 @@ async def shop_rules(request: Request):
         }
         for i, r in enumerate(rows)
     ]
-    return templates.TemplateResponse(request, "shop/rules.html", {
-        "title": "القوانين", "rules": rules, "auth": _shop_auth(request),
+    _rules_auth = _shop_auth(request)
+    _rules_gid = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
+    _rules_new = _rules_gid is None
+    if _rules_new:
+        _rules_gid = "g-" + os.urandom(4).hex()
+    if _rules_auth:
+        _monitor_site(_rules_auth, "فتح القوانين")
+    else:
+        _monitor_guest(_rules_gid, "فتح القوانين")
+    resp = templates.TemplateResponse(request, "shop/rules.html", {
+        "title": "القوانين", "rules": rules, "auth": _rules_auth,
     })
+    if _rules_new:
+        resp.set_cookie(_GUEST_COOKIE, _rules_gid, max_age=_GUEST_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
+    return resp
 
 
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
+    Route("/shop/_mon", shop_monitor_beacon, methods=["POST"]),
     Route("/shop/", _shop_slash_redirect, methods=["GET", "HEAD"]),
     Route("/shop/product/local/{sub_id:int}", shop_local_detail,
           methods=["GET", "HEAD"]),

@@ -27,7 +27,7 @@
     <option value="name"{% if sort == 'name' %} selected{% endif %}>الاسم</option>
   </select>
   <label><input type="checkbox" name="available" value="1" onchange="this.form.submit()" {% if available_only %}checked{% endif %}> المتوفر فقط</label>
-  <button type="button" class="chip" id="favFilter">المفضلة</button>
+  <button type="button" class="chip" id="favFilter" data-mon="favfilter">المفضلة</button>
   {% if supplier_filter %}<input type="hidden" name="supplier" value="{{ supplier_filter }}">{% endif %}
   {% if section %}<input type="hidden" name="section" value="{{ section }}">{% endif %}
 </form>

@@ -29,7 +29,7 @@
 <article class="card">
   <h3>{{ m.name }}</h3>
   {% if m.copyable %}
-  <p>الحساب:<br><code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}">نسخ</button></p>
+  <p>الحساب:<br><code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الشحن">نسخ</button></p>
   {% endif %}
   {% for line in m.rest_lines %}<p class="sub">{{ line }}</p>{% endfor %}
   {% if m.kind != 'photo' %}

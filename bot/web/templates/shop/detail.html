@@ -5,7 +5,7 @@
 <p class="error">{{ error }}</p>
 {% elif item %}
 <article class="detail{% if item.stock.state == 'out' %} out{% endif %}">
-  <button type="button" class="fav" data-fav="{{ item.fav_key }}" aria-label="إضافة إلى المفضلة" title="مفضلة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.7-9.8-9.2C.3 7.9 2.9 4 7 4c2.4 0 4 1.4 5 3 1-1.6 2.6-3 5-3 4.1 0 6.7 3.9 4.8 7.8C19.5 16.3 12 21 12 21z" fill="currentColor"/></svg></button>
+  <button type="button" class="fav" data-fav="{{ item.fav_key }}" data-mon="fav" data-mon-target="{{ item.name }}" aria-label="إضافة إلى المفضلة" title="مفضلة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.7-9.8-9.2C.3 7.9 2.9 4 7 4c2.4 0 4 1.4 5 3 1-1.6 2.6-3 5-3 4.1 0 6.7 3.9 4.8 7.8C19.5 16.3 12 21 12 21z" fill="currentColor"/></svg></button>
   <h1>{{ item.name }}</h1>
   {% if item.supplier_name %}<p class="supplier">{{ item.supplier_name }}</p>{% endif %}
   {% if item.category %}<p class="category">{{ item.category }}</p>{% endif %}
@@ -25,7 +25,7 @@
   <section class="desc-section">
     <div class="desc-head">
       <h2>عرض المنتج</h2>
-      <button type="button" class="btn ghost" data-copy="{{ item.description }}">نسخ الوصف</button>
+      <button type="button" class="btn ghost" data-copy="{{ item.description }}" data-mon="نسخ الوصف">نسخ الوصف</button>
     </div>
     <p class="desc-body">{{ item.description }}</p>
   </section>
@@ -33,16 +33,16 @@
   <p class="out-note">نفدت الكمية من هذا المنتج حالياً. سيعود للتوفر بعد المزامنة التالية مع المورد أو بعد إضافة أكواد جديدة.</p>
   {% endif %}
   <p class="actions">
-    <button type="button" class="btn ghost" data-copy="{{ item.share_url }}">نسخ رابط المنتج</button>
+    <button type="button" class="btn ghost" data-copy="{{ item.share_url }}" data-mon="نسخ رابط المنتج">نسخ رابط المنتج</button>
   </p>
   {% if item.buy %}
   <section class="card buy-card">
     <h2>الشراء من الموقع</h2>
     {% if auth %}
     <div class="pay-methods">
-      <button type="button" class="btn pay-method active" data-panel="panel-balance">💰 رصيد الموقع</button>
+      <button type="button" class="btn pay-method active" data-panel="panel-balance" data-mon="اختيار طريقة دفع" data-mon-target="رصيد الموقع">💰 رصيد الموقع</button>
       {% for m in item.methods %}
-      <button type="button" class="btn ghost pay-method" data-panel="panel-m{{ m.id }}" data-kind="{{ m.kind }}">{{ m.name }}</button>
+      <button type="button" class="btn ghost pay-method" data-panel="panel-m{{ m.id }}" data-kind="{{ m.kind }}" data-mon="اختيار طريقة دفع" data-mon-target="{{ m.name }}">{{ m.name }}</button>
       {% endfor %}
     </div>
     <div class="pay-panel" id="panel-balance">
@@ -77,7 +77,7 @@
     <div class="pay-panel" id="panel-m{{ m.id }}" hidden>
       <h3>{{ m.name }}</h3>
       {% if m.copyable %}
-      <p>حوّل إلى: <code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}">نسخ</button></p>
+      <p>حوّل إلى: <code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الدفع">نسخ</button></p>
       {% endif %}
       {% for line in m.rest_lines %}
       <p>{{ line }}</p>
@@ -98,7 +98,7 @@
     <div class="pay-panel" id="panel-m{{ m.id }}" hidden>
       <h3>{{ m.name }}</h3>
       {% if m.copyable %}
-      <p>حوّل إلى: <code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}">نسخ</button></p>
+      <p>حوّل إلى: <code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الدفع">نسخ</button></p>
       {% endif %}
       {% for line in m.rest_lines %}
       <p>{{ line }}</p>
@@ -169,7 +169,7 @@
     <p><a class="btn" href="/shop/login">تسجيل الدخول</a></p>
     {% endif %}
   </section>
-  {% endif %}  <p><a class="btn" href="https://t.me/YemenSubscriptionsBot">شراء عبر بوت التليجرام</a></p>
+  {% endif %}  <p><a class="btn" href="https://t.me/YemenSubscriptionsBot" data-mon="شراء عبر بوت التليجرام">شراء عبر بوت التليجرام</a></p>
 </article>
 {% endif %}
 {% endblock %}

@@ -38,7 +38,7 @@
   {% if o.delivered %}
   <p>بيانات التسليم:</p>
   <div class="delivered-box">{{ o.delivered }}</div>
-  <p><button type="button" class="btn ghost" data-copy="{{ o.delivered }}">نسخ بيانات التسليم</button></p>
+  <p><button type="button" class="btn ghost" data-copy="{{ o.delivered }}" data-mon="نسخ بيانات التسليم">نسخ بيانات التسليم</button></p>
   {% elif o.needs_data %}
   <p>نحتاج منك: <b>{{ o.field_label }}</b> — أرسلها ليتم التفعيل.</p>
   <form method="post" action="/shop/orders/local/{{ o.id }}/data" class="order-data-form">
@@ -63,7 +63,7 @@
     if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
     var typed = false;
     document.querySelectorAll('input, textarea').forEach(function (el) { if (el.value) typed = true; });
-    if (!typed) location.reload();
+    if (!typed) { var u = new URL(location.href); u.searchParams.set("auto", "1"); location.href = u.toString(); }
   }, 30000);
 })();
 </script>

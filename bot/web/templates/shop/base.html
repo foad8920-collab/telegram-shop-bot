@@ -138,7 +138,7 @@ body.favs-only .card:not(.fav-on){display:none}
   {% endif %}
   </div>
   {% if auth and auth.balance %}<a class="mobile-balance" href="/shop/wallet">👛 {{ auth.balance.usd }}</a>{% endif %}
-  <button type="button" class="theme-btn" id="themeToggle">الوضع: داكن</button>
+  <button type="button" class="theme-btn" id="themeToggle" data-mon="theme">الوضع: داكن</button>
 </header>
 <div class="layout">
 <aside class="sidebar">
@@ -162,7 +162,7 @@ body.favs-only .card:not(.fav-on){display:none}
 <a class="side-link{% if request.url.path == '/shop/wallet' %} active{% endif %}" href="/shop/wallet">👛 المحفظة</a>
 <a class="side-link{% if request.url.path == '/shop/account' %} active{% endif %}" href="/shop/account">👤 حسابي</a>
 <a class="side-link{% if request.url.path == '/shop/rules' %} active{% endif %}" href="/shop/rules">📜 القوانين</a>
-<a class="side-link" href="https://t.me/YemenSubscriptionsBot" target="_blank" rel="noopener">💬 اتصل بالدعم</a>
+<a class="side-link" href="https://t.me/YemenSubscriptionsBot" target="_blank" rel="noopener" data-mon="فتح الدعم في تليجرام">💬 اتصل بالدعم</a>
 </div>
 </aside>
 <main class="content">{% block content %}{% endblock %}</main>
@@ -280,6 +280,39 @@ body.favs-only .card:not(.fav-on){display:none}
   }else{
     animated.forEach(function(el){el.classList.add('visible');});
   }
+})();
+</script>
+<script>
+(function () {
+  var sent = {};
+  function beacon(a, t) {
+    if (!a || sent[a + "|" + (t || "")]) return;
+    sent[a + "|" + (t || "")] = true;
+    var body = JSON.stringify({a: a, t: t || ""});
+    try {
+      if (navigator.sendBeacon) { navigator.sendBeacon("/shop/_mon", body); return; }
+      fetch("/shop/_mon", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: body}).catch(function () {});
+    } catch (e) {}
+  }
+  document.addEventListener("click", function (e) {
+    var el = e.target.closest ? e.target.closest("[data-mon]") : null;
+    if (!el) return;
+    var kind = el.getAttribute("data-mon");
+    if (kind === "fav") {
+      beacon(el.classList.contains("on") ? "أضاف للمفضلة" : "أزال من المفضلة", el.getAttribute("data-mon-target") || "");
+    } else if (kind === "favfilter") {
+      beacon(document.body.classList.contains("favs-only") ? "عرض المفضلة فقط" : "عرض كل المنتجات", "");
+    } else if (kind === "theme") {
+      beacon("تغيير المظهر", document.documentElement.getAttribute("data-theme") || "");
+    } else {
+      beacon(kind, el.getAttribute("data-mon-target") || "");
+    }
+  });
+  document.addEventListener("change", function (e) {
+    var el = e.target.closest ? e.target.closest("[data-mon]") : null;
+    if (!el) return;
+    beacon(el.getAttribute("data-mon"), el.getAttribute("data-mon-target") || el.value || "");
+  });
 })();
 </script>
 </body>
