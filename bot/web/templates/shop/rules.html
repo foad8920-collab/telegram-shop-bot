@@ -1,0 +1,31 @@
+{% extends "shop/base.html" %}
+{% block content %}
+<style>
+.rules-grid{width:100%;display:grid;gap:14px;grid-template-columns:1fr}
+@media(min-width:768px){.rules-grid{grid-template-columns:repeat(2,1fr)}}
+.rule-card{position:relative;background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:18px;overflow:hidden;transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}
+.rule-card::before{content:"";position:absolute;top:0;right:0;left:0;height:2px;background:linear-gradient(90deg,transparent,rgba(212,160,23,.7),rgba(47,140,255,.6),transparent);opacity:.5}
+.rule-card:hover::before{opacity:1}
+.rule-card:hover{border-color:var(--gold);transform:translateY(-3px);box-shadow:0 8px 24px rgba(0,0,0,.35),0 0 0 1px rgba(212,160,23,.35),0 0 28px rgba(212,160,23,.18)}
+.rule-num{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;background:var(--gold);color:#241a00;font-weight:700;font-size:16px;margin-bottom:10px}
+.rule-text{margin:0;font-size:15px;line-height:1.9;white-space:pre-line}
+.rule-sep{height:1px;background:var(--card-border);margin:12px 0}
+.rule-text-en{margin:0;font-size:14px;line-height:1.9;color:var(--muted);white-space:pre-line}
+.rules-intro{color:var(--muted);font-size:15px;line-height:1.9;margin:0 0 16px}
+</style>
+<h1>📜 القوانين</h1>
+<p class="rules-intro">قوانين منصة اليمن الإلكترونية — تسري على جميع المشتركين، وهي نفس القوانين المعروضة في البوت.</p>
+{% if rules %}
+<div class="rules-grid">
+{% for r in rules %}
+  <article class="rule-card">
+    <div class="rule-num">{{ r.n }}</div>
+    <p class="rule-text">{{ r.text }}</p>
+    {% if r.text_en %}<div class="rule-sep"></div><p class="rule-text-en">{{ r.text_en }}</p>{% endif %}
+  </article>
+{% endfor %}
+</div>
+{% else %}
+<p class="empty">لا توجد قوانين منشورة حالياً.</p>
+{% endif %}
+{% endblock %}

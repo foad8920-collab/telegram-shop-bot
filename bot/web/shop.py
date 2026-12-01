@@ -62,6 +62,7 @@ from bot.database.methods.transactions import (
 )
 from bot.misc import EnvKeys
 from bot.database.models.main import (
+    BotRule,
     LocalSubscription,
     LocalSubscriptionCode,
     LocalSubscriptionOrder,
@@ -2739,6 +2740,29 @@ async def shop_orders(request: Request):
 async def shop_account(request: Request):
     return await _soon(request, "حسابي", "صفحة حسابك قيد الإنشاء — ستجد هنا بياناتك وإعداداتك قريباً.")
 
+
+async def shop_rules(request: Request):
+    """Public rules page: the same bilingual rules as the bot, each in its
+    own card. No login required — rules apply to everyone."""
+    async with Database().session() as session:
+        rows = (await session.execute(
+            select(BotRule)
+            .where(BotRule.is_active == True)  # noqa: E712
+            .order_by(BotRule.sort_order, BotRule.id)
+        )).scalars().all()
+    rules = [
+        {
+            "n": i + 1,
+            "text": (r.text or "").strip(),
+            "text_en": (r.text_en or "").strip(),
+        }
+        for i, r in enumerate(rows)
+    ]
+    return templates.TemplateResponse(request, "shop/rules.html", {
+        "title": "القوانين", "rules": rules, "auth": _shop_auth(request),
+    })
+
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/", _shop_slash_redirect, methods=["GET", "HEAD"]),
@@ -2766,4 +2790,5 @@ shop_routes = [
     Route("/shop/buy/local/{sub_id:int}/photo", shop_buy_local_photo, methods=["POST"]),
     Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}/photo", shop_buy_supplier_photo, methods=["POST"]),
     Route("/shop/account", shop_account, methods=["GET", "HEAD"]),
+    Route("/shop/rules", shop_rules, methods=["GET", "HEAD"]),
 ]
