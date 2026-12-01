@@ -1,27 +1,35 @@
 {% extends "shop/base.html" %}
 {% block content %}
+<style>
+.search-box{position:relative;flex:1 1 100%;min-width:0}
+.search-box input[type=search]{width:100%;padding-inline-start:42px}
+.search button.search-icon{position:absolute;inset-inline-start:2px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;padding:0}
+.search button.search-icon:hover{color:var(--text)}
+</style>
 <h1>المتجر</h1>
 <form class="search" method="get" action="/shop">
-  <input type="search" name="q" value="{{ q or '' }}" placeholder="ابحث عن منتج" maxlength="50">
+  <div class="search-box">
+    <input type="search" name="q" value="{{ q or '' }}" placeholder="ابحث عن منتج" maxlength="50">
+    <button type="submit" class="search-icon" aria-label="بحث">🔍</button>
+  </div>
   {% if categories %}
-  <select name="category" aria-label="الفئة">
+  <select name="category" aria-label="الفئة" onchange="this.form.submit()">
     <option value="">كل الفئات</option>
     {% for c in categories %}
     <option value="{{ c }}"{% if category_filter == c %} selected{% endif %}>{{ c }}</option>
     {% endfor %}
   </select>
   {% endif %}
-  <select name="sort" aria-label="الترتيب">
+  <select name="sort" aria-label="الترتيب" onchange="this.form.submit()">
     <option value=""{% if not sort %} selected{% endif %}>الترتيب الافتراضي</option>
     <option value="price_asc"{% if sort == 'price_asc' %} selected{% endif %}>السعر: من الأقل</option>
     <option value="price_desc"{% if sort == 'price_desc' %} selected{% endif %}>السعر: من الأعلى</option>
     <option value="name"{% if sort == 'name' %} selected{% endif %}>الاسم</option>
   </select>
-  <label><input type="checkbox" name="available" value="1" {% if available_only %}checked{% endif %}> المتوفر فقط</label>
+  <label><input type="checkbox" name="available" value="1" onchange="this.form.submit()" {% if available_only %}checked{% endif %}> المتوفر فقط</label>
   <button type="button" class="chip" id="favFilter">المفضلة</button>
   {% if supplier_filter %}<input type="hidden" name="supplier" value="{{ supplier_filter }}">{% endif %}
   {% if section %}<input type="hidden" name="section" value="{{ section }}">{% endif %}
-  <button type="submit">بحث</button>
 </form>
 {% if suppliers %}
 <div class="chips">
