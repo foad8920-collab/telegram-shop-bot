@@ -85,6 +85,10 @@ from bot.misc.services.txid_verify import (
     verify_binance_pay_txid,
     verify_tron_usdt_txid,
 )
+from bot.misc.services.monitoring_channel import (
+    format_monitoring_post,
+    send_monitoring_bg,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -303,6 +307,18 @@ async def shop_catalog(request: Request):
         q = ""
     tokens = _normalize_ar(q).split() if q else []
     auth = _shop_auth(request)
+    _guest_id = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
+    _guest_new = _guest_id is None
+    if _guest_new:
+        _guest_id = "g-" + os.urandom(4).hex()
+    _mon_visit = not request.cookies.get(_MON_COOKIE)
+    if _mon_visit:
+        if auth:
+            _monitor_site(auth, "دخل الموقع")
+        else:
+            _monitor_guest(_guest_id, "دخل الموقع")
+    if auth and q:
+        _monitor_site(auth, "بحث في الموقع", target=q)
     try:
         supplier_id = int(supplier_filter) if supplier_filter else None
     except ValueError:
@@ -519,7 +535,7 @@ async def shop_catalog(request: Request):
              "pagination": None, "has_more_local": False, "auth": _shop_auth(request)},
         )
 
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request, "shop/catalog.html",
         {"title": "منصة اليمن الإلكترونية", "error": None,
          "local_items": local_items, "moved_items": moved_items,
@@ -530,6 +546,11 @@ async def shop_catalog(request: Request):
          "flat": flat, "flat_items": flat_items, "pagination": pagination,
          "has_more_local": has_more_local, "auth": auth},
     )
+    if _mon_visit:
+        resp.set_cookie(_MON_COOKIE, str(int(time.time())), max_age=_MON_VISIT_TTL, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
+    if _guest_new:
+        resp.set_cookie(_GUEST_COOKIE, _guest_id, max_age=_GUEST_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
+    return resp
 
 
 async def shop_local_detail(request: Request):
@@ -578,6 +599,7 @@ async def shop_local_detail(request: Request):
         return _not_found(request, "تعذّر تحميل المنتج. حاول لاحقاً.")
     if not is_active:
         return _not_found(request, "هذا الاشتراك لم يعد متوفراً.")
+    _monitor_site(auth, "عرض منتج في الموقع", target=title)
     return templates.TemplateResponse(
         request, "shop/detail.html", {"title": title, "item": item, "error": _buy_error_text(request), "auth": auth},
     )
@@ -616,6 +638,7 @@ async def shop_supplier_detail(request: Request):
         # Hidden products are never linked from the catalog; a direct URL
         # must not open them either (unlike out-of-stock, which stays visible).
         return _not_found(request, "المنتج غير موجود.")
+    _monitor_site(auth, "عرض منتج في الموقع", target=item["name"])
     return templates.TemplateResponse(
         request, "shop/detail.html",
         {"title": item["name"], "item": item, "error": _buy_error_text(request), "auth": auth},
@@ -757,10 +780,13 @@ async def shop_auth_telegram(request: Request):
         _AUTH_COOKIE, token, max_age=_AUTH_MAX_AGE, path="/",
         httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax",
     )
+    _monitor_site({"telegram_id": tid, "name": verified["name"]}, "سجّل دخول للموقع عبر تليجرام" + _guest_suffix(request), username=request.query_params.get("username"))
     return resp
 
 
 async def shop_auth_logout(request: Request):
+    auth = _shop_auth(request)
+    _monitor_site(auth, "سجّل خروج من الموقع")
     resp = RedirectResponse(url="/shop", status_code=302)
     resp.delete_cookie(_AUTH_COOKIE, path="/")
     return resp
@@ -981,6 +1007,7 @@ async def shop_auth_email_callback(request: Request):
     except Exception:
         logger.exception("shop magic-link login failed")
         return _login_page(request, error="تعذّر تسجيل الدخول. حاول لاحقاً.")
+    _monitor_site({"telegram_id": user.telegram_id, "name": email.split("@")[0]}, "سجّل دخول للموقع عبر الإيميل" + _guest_suffix(request))
     return _login_redirect(user.telegram_id, email.split("@")[0])
 
 
@@ -1027,6 +1054,7 @@ async def shop_auth_google_callback(request: Request):
     except Exception:
         logger.exception("shop google login failed")
         return _login_page(request, error="تعذّر تسجيل الدخول. حاول لاحقاً.")
+    _monitor_site({"telegram_id": user.telegram_id, "name": name}, "سجّل دخول للموقع عبر جوجل" + _guest_suffix(request))
     return _login_redirect(user.telegram_id, name)
 
 
@@ -1226,6 +1254,7 @@ async def shop_wallet_topup_txid(request: Request):
         return _render(err="تم التحقق من العملية وسُجلت، لكن تعذر شحن الرصيد — تواصل مع الدعم وسيتم الشحن يدوياً.")
     # Fresh balance for the confirmation (same pattern as the bot).
     ctx = await _wallet_context(request)
+    _monitor_site(ctx["auth"], "شحن رصيد في الموقع عبر TxID", target=f"${received} عبر {pm.name}")
     return _render(msg=f"تم التحقق من العملية! شُحن رصيدك بـ ${received}.")
 
 # --- Website receipt upload (v10) ---
@@ -1246,6 +1275,57 @@ def set_shop_bot(bot):
     """Called once by create_admin_app (same pattern as set_notifier_bot)."""
     global _shop_bot
     _shop_bot = bot
+
+
+# --- Site monitoring (v20) ---------------------------------------------------
+# Same post format as the bot (format_monitoring_post + send_monitoring_bg):
+# the action text says "الموقع" so website activity is told apart from bot
+# activity. Guests get a browser id (shop_guest cookie, g-xxxxxxxx) so their
+# pre-login browsing links to their account when they log in. Nothing here
+# ever raises or blocks a request.
+
+_MON_COOKIE = "shop_mon_visit"
+_MON_VISIT_TTL = 1800  # 30 minutes between "entered the site" posts
+_GUEST_COOKIE = "shop_guest"
+_GUEST_MAX_AGE = 31536000  # 1 year: a browser id, not a person
+_GUEST_RE = re.compile(r"^g-[0-9a-f]{8}$")
+
+
+def _valid_guest_id(raw):
+    raw = (raw or "").strip()
+    return raw if _GUEST_RE.match(raw) else None
+
+
+def _guest_suffix(request):
+    """Return the guest suffix for a login post, or empty."""
+    gid = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
+    return f" (زائر {gid})" if gid else ""
+
+
+def _monitor_send(user_id, first_name, action_ar, target=None, username=None):
+    if _shop_bot is None:
+        return
+    try:
+        text = format_monitoring_post(
+            user_id=user_id, username=username, first_name=first_name,
+            action_ar=action_ar, target=target,
+        )
+    except Exception:
+        logger.exception("site monitoring format failed")
+        return
+    send_monitoring_bg(_shop_bot, text)
+
+
+def _monitor_site(auth, action_ar, target=None, username=None):
+    """Log a logged-in site user action. No-op for guests / no bot."""
+    if not auth:
+        return
+    _monitor_send(auth["telegram_id"], auth.get("name"), action_ar, target, username)
+
+
+def _monitor_guest(guest_id, action_ar, target=None):
+    """Log a guest-browser action under its guest id."""
+    _monitor_send(guest_id, "زائر", action_ar, target)
 
 
 def _topup_admin_ids():
@@ -1375,6 +1455,7 @@ async def shop_wallet_topup_photo(request: Request):
             )
         except Exception:
             continue
+    _monitor_site(auth, "طلب شحن رصيد في الموقع", target=f"طلب #{req_id} — ${usd} عبر {pm.name}")
     return JSONResponse({"ok": True, "req_id": req_id,
                          "message": f"تم إرسال طلبك #{req_id} بنجاح — سيتم مراجعة السند والتأكيد خلال دقائق."})
 
@@ -1687,6 +1768,7 @@ async def shop_buy_local(request: Request):
             "====================",
             "فعّل الاشتراك للعميل كما تفعل في البوت.",
         ]), keyboard=_instr_keyboard(order_id) if (delivery_type == "manual" or invite_field == "text") else None)
+    _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {sub_name} ×{qty} — ${total:.2f} (رصيد)")
     return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 
 async def shop_buy_supplier(request: Request):
@@ -1808,6 +1890,7 @@ async def shop_buy_supplier(request: Request):
     except Exception:
         logger.warning("shop buy supplier: keyboard build failed", exc_info=True)
     await _notify_buy_admins(admin_text, keyboard)
+    _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {product_name} ×{qty} — ${total:.2f} (رصيد)")
     return _buy_redirect(f"/shop/orders?bought=supplier:{order_id}")
 
 
@@ -2042,6 +2125,7 @@ async def shop_buy_local_txid(request: Request):
             "====================",
             "فعّل الاشتراك للعميل كما تفعل في البوت.",
         ]), keyboard=_instr_keyboard(order_id) if (delivery_type == "manual" or invite_field == "text") else None)
+    _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {sub_name} ×{qty} — ${total:.2f} ({pm_name})")
     return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 
 
@@ -2222,6 +2306,7 @@ async def shop_buy_supplier_txid(request: Request):
     except Exception:
         logger.warning("shop buy supplier txid: keyboard build failed", exc_info=True)
     await _notify_buy_admins(admin_text, keyboard)
+    _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {product_name} ×{qty} — ${total:.2f} ({pm_name})")
     return _buy_redirect(f"/shop/orders?bought=supplier:{order_id}")
 
 
@@ -2358,6 +2443,7 @@ async def shop_buy_local_photo(request: Request):
         f"الدفع: <b>{pm_name}</b>",
     ])
     await _notify_buy_admins(summary, _buy_photo_keyboard("local", order_id))
+    _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {sub_name} ×{qty} — ${total:.2f} ({pm_name})")
     return JSONResponse({"ok": True, "order_id": order_id, "kind": "local"})
 
 
@@ -2547,6 +2633,7 @@ async def shop_buy_supplier_photo(request: Request):
             )
         except Exception:
             logger.warning("shop buy supplier photo: buyer confirmation failed", exc_info=True)
+    _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {product_name} ×{qty} — ${total:.2f} ({pm_name})")
     return JSONResponse({"ok": True, "order_id": order_id, "kind": "supplier"})
 
 
@@ -2601,6 +2688,7 @@ async def shop_order_local_data(request: Request):
         "====================",
         "فعّل الاشتراك للعميل كما تفعل في البوت.",
     ]), keyboard=_instr_keyboard(order_id))
+    _monitor_site(auth, "أرسل بيانات التفعيل في الموقع", target=f"طلب #{order_id} — {sub_name}")
     return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 async def _soon(request, title, text):
     """Placeholder page for sidebar sections not built yet."""
