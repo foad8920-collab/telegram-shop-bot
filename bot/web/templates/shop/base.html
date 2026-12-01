@@ -15,13 +15,14 @@ a{color:var(--accent);text-decoration:none}
 .header{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid var(--card-border);flex-wrap:wrap}
 .brand{font-size:20px;font-weight:700;color:var(--text)}
 .sub{color:var(--muted);font-size:13px}
-.theme-btn{margin-inline-start:auto;padding:8px 14px;border-radius:20px;border:1px solid var(--card-border);background:var(--card);color:var(--text);cursor:pointer;font-size:14px}.auth{display:flex;align-items:center;gap:10px;margin-inline-start:auto}.auth-name{font-weight:700}.auth-balance{color:var(--muted);font-size:14px}.auth-logout{color:var(--muted);font-size:14px}.mobile-balance{display:none}.wallet-form input[type=number],.wallet-form input[type=text]{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}.wallet-form select{padding:10px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}.wallet-form input[type=file]{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}[data-theme="light"] .wallet-form input[type=number],[data-theme="light"] .wallet-form input[type=text],[data-theme="light"] .wallet-form select{background:#fff;color:var(--text)}
-.wrap{max-width:1100px;margin:0 auto;padding:16px 20px 40px}.layout{display:flex;gap:20px;max-width:1400px;margin:0 auto;padding:16px 20px 40px;align-items:flex-start}.sidebar{width:230px;flex:none;position:sticky;top:16px;display:flex;flex-direction:column}.side-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;margin-bottom:12px}.side-brand img{width:38px;height:38px;border-radius:50%}.side-link{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;color:var(--text);text-decoration:none;font-size:15px}.side-link:hover{background:rgba(47,140,255,.12)}.side-link.active{background:var(--accent-dark);color:#fff}.content{flex:1;min-width:0}.side-card{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:14px}.side-account{margin-bottom:12px}.side-name{font-weight:700;font-size:17px;margin-bottom:8px}.side-balance{font-size:14px;color:var(--muted);line-height:1.8}.side-logout{display:inline-block;margin-top:8px;color:var(--muted);font-size:14px}.bottomnav{display:none}
+.theme-btn{margin-inline-start:auto;padding:8px 14px;border-radius:20px;border:1px solid var(--card-border);background:var(--card);color:var(--text);cursor:pointer;font-size:14px}.auth{display:none;align-items:center;gap:10px;margin-inline-start:auto}.auth-name{font-weight:700}.auth-balance{color:var(--muted);font-size:14px}.auth-logout{color:var(--muted);font-size:14px}.mobile-balance{display:none}.wallet-form input[type=number],.wallet-form input[type=text]{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}.wallet-form select{padding:10px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}.wallet-form input[type=file]{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}[data-theme="light"] .wallet-form input[type=number],[data-theme="light"] .wallet-form input[type=text],[data-theme="light"] .wallet-form select{background:#fff;color:var(--text)}
+.wrap{max-width:1100px;margin:0 auto;padding:16px 20px 40px}.layout{display:flex;gap:20px;max-width:1400px;margin:0 auto;padding:16px 20px 40px;align-items:flex-start}.sidebar{width:230px;flex:none;position:sticky;top:16px;display:flex;flex-direction:column}.side-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;margin-bottom:12px}.side-brand img{width:38px;height:38px;border-radius:50%}.side-link{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;color:var(--text);text-decoration:none;font-size:15px}.side-link:hover{background:rgba(47,140,255,.12)}.side-link.active{background:var(--accent-dark);color:#fff}.content{flex:1;min-width:0}.side-card{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:14px}.side-account{margin-bottom:12px}.side-name{font-weight:700;font-size:17px;margin-bottom:8px}.side-balance{font-size:14px;color:var(--muted);line-height:1.8}.side-logout{display:inline-block;margin-top:8px;color:var(--muted);font-size:14px}.side-login-title{font-weight:700;font-size:15px;margin-bottom:10px}.side-login-widget{text-align:center;margin-bottom:10px}.side-login-btn{display:block;text-align:center}.bottomnav{display:none}
 @media (max-width:900px){
 body{padding-bottom:calc(64px + env(safe-area-inset-bottom, 0px))}
 .layout{flex-direction:column;padding:12px 14px 30px}
 .sidebar{display:none}
 .header{padding:10px 14px;gap:8px}
+.auth{display:flex}
 .sub{display:none}
 .brand{font-size:17px}
 .theme-btn{padding:7px 10px;font-size:13px}
@@ -133,7 +134,6 @@ body.favs-only .card:not(.fav-on){display:none}
   <span class="sub">متجر الاشتراكات الرقمية</span>
   <div class="auth">
   {% if not auth %}
-    <script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="YemenSubscriptionsBot" data-size="medium" data-auth-url="https://yemen-subscriptions-bot.onrender.com/shop/auth/telegram" data-request-access="write"></script>
     <a class="btn" href="/shop/login">دخول</a>
   {% endif %}
   </div>
@@ -142,13 +142,19 @@ body.favs-only .card:not(.fav-on){display:none}
 </header>
 <div class="layout">
 <aside class="sidebar">
-{% if auth %}
 <div class="side-card side-account">
+{% if auth %}
 <div class="side-name">{{ auth.name }}</div>
 {% if auth.balance %}<div class="side-balance">{{ auth.balance.usd }}</div><div class="side-balance">{{ auth.balance.sar }}</div><div class="side-balance">{{ auth.balance.yer }}</div>{% endif %}
 <a class="side-logout" href="/shop/auth/logout">خروج</a>
+{% else %}
+<div class="side-login-title">👤 تسجيل الدخول</div>
+<div class="side-login-widget">
+<script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="YemenSubscriptionsBot" data-size="medium" data-auth-url="https://yemen-subscriptions-bot.onrender.com/shop/auth/telegram" data-request-access="write"></script>
 </div>
+<a class="btn side-login-btn" href="/shop/login">دخول</a>
 {% endif %}
+</div>
 <div class="side-card side-nav">
 <div class="side-brand"><img src="/favicon.ico" alt="">منصة اليمن الإلكترونية</div>
 <a class="side-link{% if request.url.path == '/shop' %} active{% endif %}" href="/shop">🛒 المتجر</a>
