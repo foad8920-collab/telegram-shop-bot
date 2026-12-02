@@ -10,11 +10,14 @@
 {% if ticker_items %}
 <div class="ticker" id="ticker" dir="rtl">
   <div class="ticker-view" id="tickerView">
-    {% if ticker_items[0].url %}<a class="ticker-item" href="{{ ticker_items[0].url }}"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-label">{{ ticker_items[0].label }}</span></a>{% else %}<span class="ticker-item"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-label">{{ ticker_items[0].label }}</span></span>{% endif %}
+    {% if ticker_items[0].url %}<a class="ticker-item" href="{{ ticker_items[0].url }}"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-text">{% if ticker_items[0].sub %}<span class="ticker-sub">{{ ticker_items[0].sub }}</span>{% endif %}<span class="ticker-title">{{ ticker_items[0].title }}</span></span>{% if ticker_items[0].added is not none or ticker_items[0].stock is not none or ticker_items[0].low %}<span class="ticker-badges">{% if ticker_items[0].added is not none %}<span class="ticker-badge">تمت إضافة {{ ticker_items[0].added }}</span>{% endif %}{% if ticker_items[0].stock is not none %}<span class="ticker-badge">المتوفر {{ ticker_items[0].stock }}</span>{% endif %}{% if ticker_items[0].low %}<span class="ticker-badge ticker-badge-low">كمية قليلة</span>{% endif %}</span>{% endif %}</a>{% else %}<span class="ticker-item"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-text">{% if ticker_items[0].sub %}<span class="ticker-sub">{{ ticker_items[0].sub }}</span>{% endif %}<span class="ticker-title">{{ ticker_items[0].title }}</span></span></span>{% endif %}
   </div>
-  <span class="ticker-count" id="tickerCount">1/{{ ticker_items|length }}</span>
-  <button type="button" class="ticker-btn" id="tickerPause" aria-label="إيقاف مؤقت">⏸</button>
-  <button type="button" class="ticker-btn" id="tickerNext" aria-label="التالي">‹</button>
+  <div class="ticker-controls">
+    <button type="button" class="ticker-btn" id="tickerNext" aria-label="التالي">‹</button>
+    <span class="ticker-count" id="tickerCount">1/{{ ticker_items|length }}</span>
+    <button type="button" class="ticker-btn" id="tickerPause" aria-label="إيقاف مؤقت">⏸</button>
+    <button type="button" class="ticker-btn" id="tickerPrev" aria-label="السابق">›</button>
+  </div>
 </div>
 <script id="tickerData" type="application/json">{{ ticker_items|tojson }}</script>
 <script>
@@ -25,6 +28,7 @@
   var count=document.getElementById('tickerCount');
   var pauseBtn=document.getElementById('tickerPause');
   var nextBtn=document.getElementById('tickerNext');
+  var prevBtn=document.getElementById('tickerPrev');
   if(!data||!view||!bar)return;
   var items=[];
   try{items=JSON.parse(data.textContent||'[]')||[];}catch(e){items=[];}
@@ -32,12 +36,19 @@
   var reduced=false;
   try{reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
   function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+  function badgeHtml(it){
+    var b='';
+    if(it.added!==null&&it.added!==undefined)b+='<span class="ticker-badge">تمت إضافة '+esc(it.added)+'</span>';
+    if(it.stock!==null&&it.stock!==undefined)b+='<span class="ticker-badge">المتوفر '+esc(it.stock)+'</span>';
+    if(it.low)b+='<span class="ticker-badge ticker-badge-low">كمية قليلة</span>';
+    return b?'<span class="ticker-badges">'+b+'</span>':'';
+  }
   function show(i){
     if(!items.length){bar.style.display='none';return;}
     bar.style.display='';
     idx=((i%items.length)+items.length)%items.length;
     var it=items[idx];
-    var inner='<span class="tick-ico '+esc(it.ico_class||'')+'">'+(it.svg||'')+'</span><span class="ticker-label">'+esc(it.label||'')+'</span>';
+    var inner='<span class="tick-ico '+esc(it.ico_class||'')+'">'+(it.svg||'')+'</span><span class="ticker-text">'+(it.sub?'<span class="ticker-sub">'+esc(it.sub)+'</span>':'')+'<span class="ticker-title">'+esc(it.title||'')+'</span></span>'+badgeHtml(it);
     view.innerHTML=it.url?'<a class="ticker-item" href="'+esc(it.url)+'">'+inner+'</a>':'<span class="ticker-item">'+inner+'</span>';
     if(count)count.textContent=(idx+1)+'/'+items.length;
   }
@@ -50,6 +61,7 @@
     if(paused)stop();else start();
   });
   if(nextBtn)nextBtn.addEventListener('click',function(){step();start();});
+  if(prevBtn)prevBtn.addEventListener('click',function(){show(idx-1);start();});
   function refresh(){
     fetch('/shop/_ticker',{headers:{'Accept':'application/json'}}).then(function(r){return r.json();}).then(function(d){
       var ni=(d&&d.items)||[];

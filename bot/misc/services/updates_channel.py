@@ -325,7 +325,9 @@ async def send_purchase_post(bot, product_name, qty, total_str, payment_name, bu
 # ---------------------------------------------------------------------------
 
 _SITE_NOTIF_DDL = [
-    "CREATE TABLE IF NOT EXISTS site_notifications (id BIGSERIAL PRIMARY KEY, kind VARCHAR(20) NOT NULL, supplier_id BIGINT, product_id BIGINT, is_local BOOLEAN NOT NULL DEFAULT FALSE, title VARCHAR(300) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+    "CREATE TABLE IF NOT EXISTS site_notifications (id BIGSERIAL PRIMARY KEY, kind VARCHAR(20) NOT NULL, supplier_id BIGINT, product_id BIGINT, is_local BOOLEAN NOT NULL DEFAULT FALSE, title VARCHAR(300) NOT NULL, stock_old BIGINT, stock_new BIGINT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+    "ALTER TABLE site_notifications ADD COLUMN IF NOT EXISTS stock_old BIGINT",
+    "ALTER TABLE site_notifications ADD COLUMN IF NOT EXISTS stock_new BIGINT",
     "CREATE INDEX IF NOT EXISTS ix_site_notifications_kind ON site_notifications (kind)",
     "CREATE INDEX IF NOT EXISTS ix_site_notifications_created_at ON site_notifications (created_at)",
 ]
@@ -333,6 +335,13 @@ _SITE_NOTIF_DDL = [
 _SITE_NOTIF_TABLE_ENSURED = False
 
 _SITE_NOTIF_SKIP_KINDS = ("out", "purchase")
+
+
+def _int_or_none(v):
+    try:
+        return int(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _normalize_site_notify(notify):
@@ -357,12 +366,14 @@ def _normalize_site_notify(notify):
                 kind = "price_up" if _new > _old else "price_down"
         except Exception:
             pass
+    _so = _int_or_none(notify.get("stock_old"))
+    _sn = _int_or_none(notify.get("stock_new"))
     if kind == "text":
-        return {"kind": "text", "supplier_id": None, "product_id": None, "is_local": False, "title": name}
+        return {"kind": "text", "supplier_id": None, "product_id": None, "is_local": False, "title": name, "stock_old": None, "stock_new": None}
     _local_id = notify.get("local_id")
     if _local_id is not None:
         try:
-            return {"kind": kind, "supplier_id": None, "product_id": int(_local_id), "is_local": True, "title": name}
+            return {"kind": kind, "supplier_id": None, "product_id": int(_local_id), "is_local": True, "title": name, "stock_old": _so, "stock_new": _sn}
         except (TypeError, ValueError):
             return None
     _sup_id = notify.get("supplier_id")
@@ -370,7 +381,7 @@ def _normalize_site_notify(notify):
     if _sup_id is None or _prod_id is None:
         return None
     try:
-        return {"kind": kind, "supplier_id": int(_sup_id), "product_id": int(_prod_id), "is_local": False, "title": name}
+        return {"kind": kind, "supplier_id": int(_sup_id), "product_id": int(_prod_id), "is_local": False, "title": name, "stock_old": _so, "stock_new": _sn}
     except (TypeError, ValueError):
         return None
 

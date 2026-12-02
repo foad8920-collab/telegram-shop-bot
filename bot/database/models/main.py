@@ -861,6 +861,8 @@ class SiteNotification(Database.BASE):
     product_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     is_local: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default='false')
     title: Mapped[str] = mapped_column(String(300), nullable=False)
+    stock_old: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    stock_new: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)
 

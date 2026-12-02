@@ -45,7 +45,7 @@ from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from urllib.parse import parse_qs, quote, urlencode
 
 from sqlalchemy import func as sa_func
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import noload, selectinload
 from starlette.requests import Request
@@ -305,11 +305,45 @@ _TICKER_KINDS = {
     "price": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>', "تغير السعر", "tick-ico-price"),
     "low_stock": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>', "كمية قليلة", "tick-ico-low"),
     "purchase": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>', "عملية شراء", "tick-ico-purchase"),
-    "text": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>', "", "tick-ico-text"),
+    "text": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>', "إعلان من الإدارة", "tick-ico-text"),
 }
 
 
-def _ticker_item_from_row(kind, title, supplier_id, product_id, is_local):
+def _ago_ar(dt):
+    """Arabic relative time, e.g. 'قبل 9 ساعات'. Pure helper."""
+    try:
+        if dt is None:
+            return ""
+        now = datetime.now(timezone.utc)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        secs = max(0, int((now - dt).total_seconds()))
+        if secs < 60:
+            return "الآن"
+        mins = secs // 60
+        if mins < 60:
+            n = mins
+            return "قبل دقيقة" if n == 1 else "قبل دقيقتين" if n == 2 else f"قبل {n} دقائق" if n <= 10 else f"قبل {n} دقيقة"
+        hours = mins // 60
+        if hours < 24:
+            n = hours
+            return "قبل ساعة" if n == 1 else "قبل ساعتين" if n == 2 else f"قبل {n} ساعات" if n <= 10 else f"قبل {n} ساعة"
+        days = hours // 24
+        if days < 30:
+            n = days
+            return "قبل يوم" if n == 1 else "قبل يومين" if n == 2 else f"قبل {n} أيام" if n <= 10 else f"قبل {n} يوماً"
+        months = days // 30
+        if months < 12:
+            n = months
+            return "قبل شهر" if n == 1 else "قبل شهرين" if n == 2 else f"قبل {n} أشهر" if n <= 10 else f"قبل {n} شهراً"
+        years = months // 12
+        n = years
+        return "قبل سنة" if n == 1 else "قبل سنتين" if n == 2 else f"قبل {n} سنوات" if n <= 10 else f"قبل {n} سنة"
+    except Exception:
+        return ""
+
+
+def _ticker_item_from_row(kind, title, supplier_id, product_id, is_local, created_at=None, stock_old=None, stock_new=None):
     """One ticker item from a SiteNotification row. Pure helper."""
     kind = str(kind or "text")
     if kind == "out":
@@ -318,29 +352,63 @@ def _ticker_item_from_row(kind, title, supplier_id, product_id, is_local):
         kind = "text"
     svg, label, ico_class = _TICKER_KINDS[kind]
     title = str(title or "منتج").strip()
+    ago = _ago_ar(created_at)
     if kind == "text":
-        return {"svg": svg, "ico_class": ico_class, "label": title, "url": None}
+        sub = f"إعلان من الإدارة • {ago}" if ago else "إعلان من الإدارة"
+        return {"svg": svg, "ico_class": ico_class, "title": title, "sub": sub, "added": None, "stock": None, "low": False, "url": None}
     if is_local and product_id:
         url = f"/shop/product/local/{product_id}"
     elif supplier_id and product_id:
         url = f"/shop/product/supplier/{supplier_id}/{product_id}"
     else:
         url = None
-    return {"svg": svg, "ico_class": ico_class, "label": f"{label}: {title}", "url": url}
+    stock = None
+    try:
+        if stock_new is not None:
+            stock = int(stock_new)
+    except (TypeError, ValueError):
+        stock = None
+    added = None
+    try:
+        if kind == "new":
+            if stock is not None:
+                added = stock
+        elif kind in ("qty_up", "back"):
+            if stock is not None and stock_old is not None:
+                _d = stock - int(stock_old)
+                if _d > 0:
+                    added = _d
+    except (TypeError, ValueError):
+        added = None
+    low = kind == "low_stock" or (stock is not None and 0 < stock <= 5)
+    sub = f"{label} • {ago}" if ago else label
+    return {"svg": svg, "ico_class": ico_class, "title": title, "sub": sub, "added": added, "stock": stock, "low": low, "url": url}
+
+
+_TICKER_COLUMNS_ENSURED = False
 
 
 async def _site_ticker_items() -> list:
     """Latest channel-mirrored news for the catalog ticker. Never raises."""
+    global _TICKER_COLUMNS_ENSURED
     try:
         items = []
         async with Database().session() as session:
+            if not _TICKER_COLUMNS_ENSURED:
+                try:
+                    await session.execute(text("ALTER TABLE site_notifications ADD COLUMN IF NOT EXISTS stock_old BIGINT"))
+                    await session.execute(text("ALTER TABLE site_notifications ADD COLUMN IF NOT EXISTS stock_new BIGINT"))
+                    await session.commit()
+                    _TICKER_COLUMNS_ENSURED = True
+                except Exception:
+                    await session.rollback()
             rows = (await session.execute(
                 select(SiteNotification)
                 .order_by(SiteNotification.created_at.desc(), SiteNotification.id.desc())
                 .limit(_TICKER_LIMIT)
             )).scalars().all()
         for r in rows:
-            item = _ticker_item_from_row(r.kind, r.title, r.supplier_id, r.product_id, r.is_local)
+            item = _ticker_item_from_row(r.kind, r.title, r.supplier_id, r.product_id, r.is_local, r.created_at, r.stock_old, r.stock_new)
             if item is not None:
                 items.append(item)
         return items
