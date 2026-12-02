@@ -1102,6 +1102,83 @@ _TXID_ERROR_AR = {
 }
 
 
+def _dt_seconds(a, b):
+    """Seconds between two datetimes; naive values are read as UTC."""
+    if a is None or b is None:
+        return None
+    if a.tzinfo is None:
+        a = a.replace(tzinfo=timezone.utc)
+    if b.tzinfo is None:
+        b = b.replace(tzinfo=timezone.utc)
+    return abs((a - b).total_seconds())
+
+
+def _operation_note(op, local_orders, supplier_orders, prod_names, topups, verified, method_names):
+    """One-line reason for a balance movement, or None when unknown.
+
+    Operations rows carry no description, so a movement is matched to
+    the record created with it: a deduction to the balance purchase
+    made in the same transaction (same user, same total, seconds
+    apart), a credit to its approved top-up request or its verified
+    TxID. Anything unmatched (e.g. a manual admin adjustment) stays
+    plain — no guessing.
+    """
+    value = Decimal(str(op.operation_value))
+    op_time = op.operation_time
+    best = None
+    best_dt = None
+    if value < 0:
+        total = -value
+        for o in local_orders:
+            if o.payment_type != "balance":
+                continue
+            if Decimal(str(o.total_price)) != total:
+                continue
+            d = _dt_seconds(o.created_at, op_time)
+            if d is None or d > 300:
+                continue
+            if best_dt is None or d < best_dt:
+                best_dt = d
+                name = o.subscription.name if o.subscription is not None else "اشتراك"
+                best = "تم شراء " + str(name) + " \u00d7" + str(o.quantity)
+        for o in supplier_orders:
+            total_o = Decimal(str(o.selling_price or 0)) * int(o.quantity or 1)
+            if total_o != total:
+                continue
+            d = _dt_seconds(o.created_at, op_time)
+            if d is None or d > 300:
+                continue
+            if best_dt is None or d < best_dt:
+                best_dt = d
+                name = prod_names.get(o.product_id) or "منتج"
+                best = "تم شراء " + str(name) + " \u00d7" + str(o.quantity or 1)
+        return best
+    if value > 0:
+        for t in topups:
+            if t.status != "approved":
+                continue
+            amt = t.amount_received if t.amount_received is not None else t.amount_requested
+            if Decimal(str(amt)) != value:
+                continue
+            d = _dt_seconds(t.reviewed_at, op_time)
+            if d is None or d > 300:
+                continue
+            if best_dt is None or d < best_dt:
+                best_dt = d
+                best = "شحن رصيد: " + str(method_names.get(t.payment_method_id) or "غير محدد")
+        for v in verified:
+            if Decimal(str(v.amount_usd)) != value:
+                continue
+            d = _dt_seconds(v.verified_at, op_time)
+            if d is None or d > 300:
+                continue
+            if best_dt is None or d < best_dt:
+                best_dt = d
+                best = "شحن رصيد: " + ("بايننس" if v.method == "binance_pay" else "كريبتو USDT (TRC20)")
+        return best
+    return None
+
+# Reason for each balance movement (see _operation_note).
 async def _wallet_methods(session):
     """Active payment methods, bot order, with copyable account + kind."""
     rows = (await session.execute(
@@ -1155,10 +1232,36 @@ async def _wallet_context(request, message=None, error=None):
             .order_by(desc(TopUpRequest.created_at)).limit(10)
         )).scalars().all()
         names = {m["id"]: m["name"] for m in methods}
+        local_orders = (await session.execute(
+            select(LocalSubscriptionOrder).where(
+                LocalSubscriptionOrder.user_id == tid)
+            .order_by(desc(LocalSubscriptionOrder.created_at)).limit(20)
+        )).scalars().all()
+        supplier_orders = (await session.execute(
+            select(SupplierOrder).where(SupplierOrder.user_id == tid)
+            .order_by(desc(SupplierOrder.created_at)).limit(20)
+        )).scalars().all()
+        prod_names = {}
+        if supplier_orders:
+            prows = (await session.execute(
+                select(SupplierProduct).where(
+                    SupplierProduct.id.in_([o.product_id for o in supplier_orders]))
+            )).scalars().all()
+            prod_names = {p.id: p.name for p in prows}
+        verified = (await session.execute(
+            select(VerifiedTransaction).where(
+                VerifiedTransaction.user_id == tid,
+                VerifiedTransaction.used_for == "topup")
+            .order_by(desc(VerifiedTransaction.verified_at)).limit(20)
+        )).scalars().all()
+        op_notes = {o.id: _operation_note(
+            o, local_orders, supplier_orders, prod_names, topups, verified, names,
+        ) for o in ops}
         operations = [{
             "text": ("+$" if o.operation_value > 0 else "-$") + f"{abs(o.operation_value):.2f}",
             "is_credit": o.operation_value > 0,
             "time": _fmt_dt(o.operation_time),
+            "note": op_notes.get(o.id),
         } for o in ops]
         topup_rows = [{
             "id": t.id,
@@ -1371,7 +1474,7 @@ _MON_BEACON_ACTIONS = frozenset([
     "أضاف للمفضلة", "أزال من المفضلة", "عرض المفضلة فقط",
     "عرض كل المنتجات", "نسخ الوصف", "نسخ رابط المنتج",
     "نسخ حساب الدفع", "نسخ حساب الشحن", "نسخ بيانات التسليم",
-    "اختيار طريقة دفع", "تغيير المظهر", "فتح الدعم في تليجرام",
+    "اختيار طريقة دفع", "اختيار طريقة شحن", "تغيير المظهر", "فتح الدعم في تليجرام",
     "شراء عبر بوت التليجرام",
     "ترجمة الوصف",
 ])

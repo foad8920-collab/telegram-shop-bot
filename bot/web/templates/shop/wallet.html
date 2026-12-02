@@ -25,54 +25,73 @@
 </section>
 
 <h2>شحن الرصيد</h2>
-{% for m in methods %}
-<article class="card">
-  <h3>{{ m.name }}</h3>
-  {% if m.copyable %}
-  <p>الحساب:<br><code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الشحن">نسخ</button></p>
-  {% endif %}
-  {% for line in m.rest_lines %}<p class="sub">{{ line }}</p>{% endfor %}
-  {% if m.kind != 'photo' %}
-  <form method="post" action="/shop/wallet/topup-txid" class="wallet-form">
-    <input type="hidden" name="method_id" value="{{ m.id }}">
-    <div class="search">
-      <input type="number" name="amount" min="1" step="any" required placeholder="المبلغ">
-      <select name="currency">
-        <option value="YER" selected>ريال يمني</option>
-        <option value="SAR">ريال سعودي</option>
-        <option value="USD">دولار</option>
-      </select>
-      <input type="text" name="txid" required placeholder="{{ m.txid_hint }}">
-    </div>
-    <p class="actions"><button class="btn" type="submit">تحقق واشحن</button></p>
-    <p class="sub">حوّل المبلغ أولاً، ثم الصق رقم العملية (TxID). بلا حد أدنى، وبحد أقصى 10000$ للعملية الواحدة.</p>
-  </form>
-  {% else %}
-  <p class="sub">حوّل المبلغ إلى الحساب أعلاه، ثم ارفع صورة السند هنا ليُراجَع طلبك — بلا حاجة للتليجرام.</p>
-  <form class="wallet-form photo-form" data-method="{{ m.id }}">
-    <div class="search">
-      <input type="number" name="amount" min="1" step="any" required placeholder="المبلغ">
-      <select name="currency">
-        <option value="YER" selected>ريال يمني</option>
-        <option value="SAR">ريال سعودي</option>
-        <option value="USD">دولار</option>
-      </select>
-      <input type="file" name="receipt" accept="image/*" required>
-    </div>
-    <p class="actions"><button class="btn" type="submit">إرسال السند</button></p>
-    <p class="sub photo-status"></p>
-    <p class="sub">صورة واحدة (JPG أو PNG) حتى 5 ميجا. بلا حد أدنى، وبحد أقصى 10000$ للعملية الواحدة.</p>
-  </form>
-  {% endif %}
-</article>
+{% if methods %}
+<section class="card">
+  <div class="pay-methods">
+    {% for m in methods %}
+    <button type="button" class="btn ghost pay-method{% if loop.first %} active{% endif %}" data-panel="panel-topup-m{{ m.id }}" data-mon="اختيار طريقة شحن" data-mon-target="{{ m.name }}">{{ m.name }}</button>
+    {% endfor %}
+  </div>
+  {% for m in methods %}
+  <div class="pay-panel" id="panel-topup-m{{ m.id }}"{% if not loop.first %} hidden{% endif %}>
+    <h3>{{ m.name }}</h3>
+    {% if m.copyable %}
+    <p>الحساب:<br><code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الشحن">نسخ</button></p>
+    {% endif %}
+    {% for line in m.rest_lines %}<p class="sub">{{ line }}</p>{% endfor %}
+    {% if m.kind != 'photo' %}
+    <form method="post" action="/shop/wallet/topup-txid" class="wallet-form">
+      <input type="hidden" name="method_id" value="{{ m.id }}">
+      <div class="search">
+        <input type="number" name="amount" min="1" step="any" required placeholder="المبلغ">
+        <select name="currency">
+          <option value="YER" selected>ريال يمني</option>
+          <option value="SAR">ريال سعودي</option>
+          <option value="USD">دولار</option>
+        </select>
+        <input type="text" name="txid" required placeholder="{{ m.txid_hint }}">
+      </div>
+      <p class="actions"><button class="btn" type="submit">تحقق واشحن</button></p>
+      <p class="sub">حوّل المبلغ أولاً، ثم الصق رقم العملية (TxID). بلا حد أدنى، وبحد أقصى 10000$ للعملية الواحدة.</p>
+    </form>
+    {% else %}
+    <p class="sub">حوّل المبلغ إلى الحساب أعلاه، ثم ارفع صورة السند هنا ليُراجَع طلبك — بلا حاجة للتليجرام.</p>
+    <form class="wallet-form photo-form" data-method="{{ m.id }}">
+      <div class="search">
+        <input type="number" name="amount" min="1" step="any" required placeholder="المبلغ">
+        <select name="currency">
+          <option value="YER" selected>ريال يمني</option>
+          <option value="SAR">ريال سعودي</option>
+          <option value="USD">دولار</option>
+        </select>
+        <input type="file" name="receipt" accept="image/*" required>
+      </div>
+      <p class="actions"><button class="btn" type="submit">إرسال السند</button></p>
+      <p class="sub photo-status"></p>
+      <p class="sub">صورة واحدة (JPG أو PNG) حتى 5 ميجا. بلا حد أدنى، وبحد أقصى 10000$ للعملية الواحدة.</p>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
 {% else %}
 <p class="empty">لا توجد طرق شحن مفعّلة حالياً.</p>
-{% endfor %}
+{% endif %}
+<script>
+  (function () {
+    var btns = document.querySelectorAll(".pay-method");
+    function show(id) {
+      document.querySelectorAll(".pay-panel").forEach(function (p) { p.hidden = (p.id !== id); });
+      btns.forEach(function (b) { b.classList.toggle("active", b.getAttribute("data-panel") === id); });
+    }
+    btns.forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-panel")); }); });
+  })();
+</script>
 
 <h2>آخر حركات الرصيد</h2>
 {% if operations %}
 {% for op in operations %}
-<p><span class="badge {% if op.is_credit %}badge-ok{% else %}badge-out{% endif %}">{{ op.text }}</span> <span class="synced">{{ op.time }}</span></p>
+<p><span class="badge {% if op.is_credit %}badge-ok{% else %}badge-out{% endif %}">{{ op.text }}</span>{% if op.note %} {{ op.note }} —{% endif %} <span class="synced">{{ op.time }}</span></p>
 {% endfor %}
 {% else %}
 <p class="empty">لا حركات بعد.</p>
