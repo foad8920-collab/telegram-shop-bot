@@ -143,6 +143,8 @@ async def _startup(dp: Dispatcher, bot: Bot, ctx: AppContext, storage) -> None:
     """Wire the application together, mutating `ctx` with started components."""
     # Registration of handlers and models
     register_all_handlers(dp)
+    from bot.misc.services.updates_channel import handle_updates_channel_post as _handle_channel_post
+    dp.channel_post.register(_handle_channel_post)
     await register_models()
 
     # Seed the 23 bilingual rules once (REPLACE mode, sentinel-guarded).
@@ -321,6 +323,7 @@ _ALLOWED_UPDATES = [
     "successful_payment",
     "chat_member",
     "my_chat_member",
+    "channel_post",
 ]
 
 

@@ -851,6 +851,23 @@ class BotRule(Database.BASE):
         return (self.text or "")[:50]
 
 
+class SiteNotification(Database.BASE):
+    """One item mirrored from the updates channel into the site ticker."""
+    __tablename__ = 'site_notifications'
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    supplier_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    product_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    is_local: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default='false')
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)
+
+    def __str__(self):
+        return f"{self.kind}: {(self.title or '')[:50]}"
+
+
 class SupplierCategoryMarkup(Database.BASE):
     """Category-specific markup override for a supplier."""
     __tablename__ = 'supplier_category_markups'

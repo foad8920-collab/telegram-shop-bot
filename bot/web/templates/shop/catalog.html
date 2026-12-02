@@ -7,6 +7,21 @@
 .search button.search-icon:hover{color:var(--text)}
 </style>
 <h1>المتجر</h1>
+{% if ticker_items %}
+<div class="ticker" id="ticker" dir="ltr">
+  <div class="ticker-track" id="tickerTrack">
+    {% for it in ticker_items %}
+    {% if it.url %}<a class="ticker-item" href="{{ it.url }}"><span class="tick-ico {{ it.ico_class }}">{{ it.icon }}</span><span>{{ it.label }}</span></a>{% else %}<span class="ticker-item"><span class="tick-ico {{ it.ico_class }}">{{ it.icon }}</span><span>{{ it.label }}</span></span>{% endif %}<span class="ticker-sep">•</span>
+    {% endfor %}
+    {% for it in ticker_items %}
+    {% if it.url %}<a class="ticker-item" href="{{ it.url }}"><span class="tick-ico {{ it.ico_class }}">{{ it.icon }}</span><span>{{ it.label }}</span></a>{% else %}<span class="ticker-item"><span class="tick-ico {{ it.ico_class }}">{{ it.icon }}</span><span>{{ it.label }}</span></span>{% endif %}<span class="ticker-sep">•</span>
+    {% endfor %}
+  </div>
+</div>
+<script>
+(function(){var t=document.getElementById('tickerTrack');if(!t)return;var w=t.scrollWidth/2;if(w>0)t.style.animationDuration=Math.max(20,Math.round(w/60))+'s';var b=document.getElementById('ticker');if(b){b.addEventListener('mouseenter',function(){t.style.animationPlayState='paused'});b.addEventListener('mouseleave',function(){t.style.animationPlayState=''});b.addEventListener('touchstart',function(){t.style.animationPlayState='paused'},{passive:true});b.addEventListener('touchend',function(){t.style.animationPlayState=''},{passive:true});}})();
+</script>
+{% endif %}
 <form class="search" method="get" action="/shop">
   <div class="search-box">
     <input type="search" name="q" value="{{ q or '' }}" placeholder="ابحث عن منتج" maxlength="50">

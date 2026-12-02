@@ -123,6 +123,22 @@ body.favs-only .card:not(.fav-on){display:none}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
 .avatar-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .avatar-circle{width:64px;height:64px;flex:none;border-radius:50%;background:var(--accent-dark);color:#fff;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700}
+.ticker{overflow:hidden;background:linear-gradient(90deg,var(--gold),#8a6d1f);color:#241a00;border-radius:10px;margin:0 0 14px;min-height:44px;display:flex;align-items:center}
+.ticker-track{display:inline-flex;flex:none;align-items:center;white-space:nowrap;will-change:transform;animation:ticker-scroll 60s linear infinite}
+.ticker-item{display:inline-flex;align-items:center;gap:6px;padding:0 10px;color:#241a00;text-decoration:none;font-weight:700;font-size:14px;min-height:44px}
+a.ticker-item:hover{text-decoration:underline}
+.ticker-sep{color:#241a00;opacity:.55;padding:0 4px}
+.tick-ico{display:inline-block}
+.tick-ico-new{animation:tick-spin 3s linear infinite}
+.tick-ico-qtyup{animation:tick-glow 2s ease-in-out infinite}
+.tick-ico-qtydown,.tick-ico-low{animation:tick-alert 1.2s ease-in-out infinite}
+.tick-ico-price,.tick-ico-purchase{animation:tick-flash 2.5s ease-in-out infinite}
+@keyframes ticker-scroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@keyframes tick-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes tick-glow{0%,100%{text-shadow:0 0 0 rgba(255,215,0,0)}50%{text-shadow:0 0 10px rgba(255,215,0,.9)}}
+@keyframes tick-alert{0%,100%{transform:scale(1)}50%{transform:scale(1.25)}}
+@keyframes tick-flash{0%,100%{opacity:1}50%{opacity:.45}}
+@media (prefers-reduced-motion: reduce){.ticker{overflow-x:auto}.ticker-track{animation:none!important}}
 .soon{color:var(--muted);font-size:14px;line-height:1.8}
 [data-theme="light"] .price .usd{color:#16233a}
 [data-theme="light"] .search input[type=search],[data-theme="light"] .search select{background:#fff;color:var(--text)}

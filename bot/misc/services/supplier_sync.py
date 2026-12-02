@@ -416,8 +416,9 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     _stock_back = _old_stock is not None and _old_stock <= 0 and stock is not None and stock > 0
                     _stock_crossed_low = _old_stock is not None and _old_stock > 5 and stock is not None and 0 < stock <= 5
                     _stock_up = _old_stock is not None and stock is not None and stock > _old_stock
-                    if _price_changed or _stock_out or _stock_back or _stock_crossed_low or _stock_up:
-                        _kind = "out" if _stock_out else "back" if _stock_back else "price" if _price_changed else "low_stock" if _stock_crossed_low else "qty_up"
+                    _stock_down = _old_stock is not None and stock is not None and stock < _old_stock
+                    if _price_changed or _stock_out or _stock_back or _stock_crossed_low or _stock_up or _stock_down:
+                        _kind = "out" if _stock_out else "back" if _stock_back else "price" if _price_changed else "low_stock" if _stock_crossed_low else "qty_up" if _stock_up else "qty_down"
                         events.append({"kind": _kind, "name": name, "price_old": _old_price, "price_new": selling_price, "stock_old": _old_stock, "stock_new": stock, "available_old": _old_available, "available_new": is_available, "supplier_id": supplier_id, "product_id": existing.id})
                 report["updated"] += 1
             else:
@@ -476,7 +477,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
             if bot is not None:
                 for _ev in events:
                     try:
-                        await _send_update(bot, await _format_update(_ev), reply_markup=_buy_keyboard(_ev.get("supplier_id"), _ev.get("product_id")))
+                        await _send_update(bot, await _format_update(_ev), reply_markup=_buy_keyboard(_ev.get("supplier_id"), _ev.get("product_id")), notify=_ev)
                         await asyncio.sleep(5)
                     except Exception as _pe:
                         logger.warning("Updates post failed: %s", _pe)
@@ -486,7 +487,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                 async with _Bot(token=_EnvKeys.TOKEN) as _tmp_bot:
                     for _ev in events:
                         try:
-                            await _send_update(_tmp_bot, await _format_update(_ev), reply_markup=_buy_keyboard(_ev.get("supplier_id"), _ev.get("product_id")))
+                            await _send_update(_tmp_bot, await _format_update(_ev), reply_markup=_buy_keyboard(_ev.get("supplier_id"), _ev.get("product_id")), notify=_ev)
                             await asyncio.sleep(5)
                         except Exception as _pe:
                             logger.warning("Updates post failed: %s", _pe)

@@ -10,6 +10,7 @@ import logging
 from urllib.parse import urlparse
 
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
+from sqlalchemy import text as _sa_text
 
 from bot.misc import EnvKeys
 
@@ -43,14 +44,18 @@ def updates_chat_id() -> int | str | None:
     return f"@{username}" if username else None
 
 
-async def send_update(bot, text: str, reply_markup=None) -> bool:
-    """Send one update post to the updates channel. Returns False on any failure."""
+async def send_update(bot, text: str, reply_markup=None, notify=None) -> bool:
+    """Send one update post to the updates channel. Returns False on any failure.
+
+    When ``notify`` is given, the post is also recorded for the site ticker.
+    """
     chat_id = updates_chat_id()
     if chat_id is None:
         logger.warning("Updates channel is not configured; skipping post")
         return False
     try:
         await bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=reply_markup)
+        await _record_site_notification(notify)
         return True
     except TelegramRetryAfter as e:
         # Flood control: wait the seconds Telegram asks for, then retry once only.
@@ -61,6 +66,7 @@ async def send_update(bot, text: str, reply_markup=None) -> bool:
         try:
             await bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=reply_markup)
             logger.info("Updates channel post succeeded on retry")
+            await _record_site_notification(notify)
             return True
         except Exception as e2:
             logger.warning("Failed to post to updates channel on retry: %s", e2)
@@ -313,3 +319,121 @@ async def send_purchase_post(bot, product_name, qty, total_str, payment_name, bu
     except Exception as e:
         logger.warning("Failed to post purchase: %s", e)
         return False
+
+# ---------------------------------------------------------------------------
+# Site ticker: mirror channel posts into the shop news bar (v26)
+# ---------------------------------------------------------------------------
+
+_SITE_NOTIF_DDL = [
+    "CREATE TABLE IF NOT EXISTS site_notifications (id BIGSERIAL PRIMARY KEY, kind VARCHAR(20) NOT NULL, supplier_id BIGINT, product_id BIGINT, is_local BOOLEAN NOT NULL DEFAULT FALSE, title VARCHAR(300) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+    "CREATE INDEX IF NOT EXISTS ix_site_notifications_kind ON site_notifications (kind)",
+    "CREATE INDEX IF NOT EXISTS ix_site_notifications_created_at ON site_notifications (created_at)",
+]
+
+_SITE_NOTIF_TABLE_ENSURED = False
+
+_SITE_NOTIF_SKIP_KINDS = ("out", "purchase")
+
+
+def _normalize_site_notify(notify):
+    """Turn a channel-post description into a site_notifications row dict.
+
+    Pure helper (no I/O) so it can be unit-tested on its own. Returns None
+    for kinds the bar never shows.
+    """
+    if not isinstance(notify, dict):
+        return None
+    kind = str(notify.get("kind") or "").strip()
+    if kind in _SITE_NOTIF_SKIP_KINDS:
+        return None
+    if kind == "update":
+        kind = "new"
+    name = str(notify.get("name") or "منتج").strip()[:200]
+    if kind == "price":
+        try:
+            _old = notify.get("price_old")
+            _new = notify.get("price_new")
+            if _old is not None and _new is not None and _old != _new:
+                kind = "price_up" if _new > _old else "price_down"
+        except Exception:
+            pass
+    if kind == "text":
+        return {"kind": "text", "supplier_id": None, "product_id": None, "is_local": False, "title": name}
+    _local_id = notify.get("local_id")
+    if _local_id is not None:
+        try:
+            return {"kind": kind, "supplier_id": None, "product_id": int(_local_id), "is_local": True, "title": name}
+        except (TypeError, ValueError):
+            return None
+    _sup_id = notify.get("supplier_id")
+    _prod_id = notify.get("product_id")
+    if _sup_id is None or _prod_id is None:
+        return None
+    try:
+        return {"kind": kind, "supplier_id": int(_sup_id), "product_id": int(_prod_id), "is_local": False, "title": name}
+    except (TypeError, ValueError):
+        return None
+
+
+async def _record_site_notification(notify) -> None:
+    """Persist one ticker row for a channel post. Never raises."""
+    global _SITE_NOTIF_TABLE_ENSURED
+    try:
+        row = _normalize_site_notify(notify)
+        if row is None:
+            return
+        from bot.database.main import Database as _DB
+        from bot.database.models.main import SiteNotification as _SN
+        async with _DB().session() as session:
+            if not _SITE_NOTIF_TABLE_ENSURED:
+                for _stmt in _SITE_NOTIF_DDL:
+                    await session.execute(_sa_text(_stmt))
+                _SITE_NOTIF_TABLE_ENSURED = True
+            session.add(_SN(**row))
+            await session.commit()
+    except Exception as e:
+        logger.warning("Failed to record site notification: %s", e)
+
+
+_BOT_CHANNEL_POST_PREFIXES = (
+    "\U0001F195 منتج جديد",
+    "\U0000274C نفد من المخزون",
+    "\U0001F504 عاد للمخزون",
+    "\U000026A0\U0000FE0F على وشك النفاذ",
+    "\U00002795 تمت إضافة كمية",
+    "\U00002796 نقصت الكمية",
+    "\U0001F4C8 ارتفع السعر",
+    "\U0001F4C9 انخفض السعر",
+    "\U0001F504 تعديل في المنتج",
+    "\U0001F6D2 عملية شراء جديدة!",
+    "تم ربط قناة التحديثات بنجاح",
+)
+
+
+def _is_bot_channel_post(text: str) -> bool:
+    """True when a channel post was sent by this bot (skip it: already recorded)."""
+    if not text:
+        return False
+    return any(text.startswith(_p) for _p in _BOT_CHANNEL_POST_PREFIXES)
+
+
+async def handle_updates_channel_post(post) -> None:
+    """Record a manual updates-channel post into the site ticker. Never raises."""
+    try:
+        target = updates_chat_id()
+        if target is None:
+            return
+        if isinstance(target, int):
+            if post.chat.id != target:
+                return
+        elif str(getattr(post.chat, "username", "") or "") != str(target).lstrip("@"):
+            return
+        text = (getattr(post, "text", None) or getattr(post, "caption", None) or "").strip()
+        if not text:
+            return
+        if _is_bot_channel_post(text):
+            return
+        await _record_site_notification({"kind": "text", "name": text[:200]})
+    except Exception as e:
+        logger.warning("Channel post handler failed: %s", e)
+

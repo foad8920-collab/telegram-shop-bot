@@ -2004,6 +2004,8 @@ class LocalSubscriptionView(ModelView, model=LocalSubscription):
                         _kind = "low_stock"
                     elif _fstock > _old_stock:
                         _kind = "qty_up"
+                    elif _fstock < _old_stock:
+                        _kind = "qty_down"
                     else:
                         return
             from bot.misc.services.updates_channel import format_local_update as _lfmt, local_updates_keyboard as _lkb, send_update as _lsend
@@ -2011,7 +2013,7 @@ class LocalSubscriptionView(ModelView, model=LocalSubscription):
             _text = await _lfmt(_ev)
             _markup = _lkb(_lid)
             if _notifier_bot is not None:
-                safe_create_task(_lsend(_notifier_bot, _text, reply_markup=_markup))
+                safe_create_task(_lsend(_notifier_bot, _text, reply_markup=_markup, notify={**_ev, "local_id": _lid}))
             else:
                 async def _send_with_temp_bot():
                     try:
@@ -2019,7 +2021,7 @@ class LocalSubscriptionView(ModelView, model=LocalSubscription):
                         from bot.misc.env import EnvKeys as _LEnv
                         _tmp = _LBot(token=_LEnv.TOKEN)
                         try:
-                            await _lsend(_tmp, _text, reply_markup=_markup)
+                            await _lsend(_tmp, _text, reply_markup=_markup, notify={**_ev, "local_id": _lid})
                         finally:
                             await _tmp.session.close()
                     except Exception:

@@ -68,6 +68,7 @@ from bot.database.models.main import (
     LocalSubscriptionOrder,
     Operations,
     PaymentMethod,
+    SiteNotification,
     Supplier,
     SupplierOrder,
     SupplierProduct,
@@ -291,6 +292,61 @@ def _not_found(request, message):
         {"title": "غير موجود", "item": None, "error": message, "auth": _shop_auth(request)},
         status_code=404,
     )
+
+
+_TICKER_LIMIT = 200
+_TICKER_KINDS = {
+    "new": ("\U0001F195", "منتج جديد", "tick-ico-new"),
+    "qty_up": ("\U00002795", "تمت إضافة كمية", "tick-ico-qtyup"),
+    "qty_down": ("\U00002796", "نقصت الكمية", "tick-ico-qtydown"),
+    "back": ("\U0001F504", "عاد للمخزون", "tick-ico-new"),
+    "price_up": ("\U0001F4C8", "ارتفع السعر", "tick-ico-price"),
+    "price_down": ("\U0001F4C9", "انخفض السعر", "tick-ico-price"),
+    "price": ("\U0001F504", "تغير السعر", "tick-ico-price"),
+    "low_stock": ("\U000026A0\U0000FE0F", "كمية قليلة", "tick-ico-low"),
+    "purchase": ("\U0001F6D2", "عملية شراء", "tick-ico-purchase"),
+    "text": ("\U0001F4E2", "", "tick-ico-text"),
+}
+
+
+def _ticker_item_from_row(kind, title, supplier_id, product_id, is_local):
+    """One ticker item from a SiteNotification row. Pure helper."""
+    kind = str(kind or "text")
+    if kind == "out":
+        return None
+    if kind not in _TICKER_KINDS:
+        kind = "text"
+    icon, label, ico_class = _TICKER_KINDS[kind]
+    title = str(title or "منتج").strip()
+    if kind == "text":
+        return {"icon": icon, "ico_class": ico_class, "label": title, "url": None}
+    if is_local and product_id:
+        url = f"/shop/product/local/{product_id}"
+    elif supplier_id and product_id:
+        url = f"/shop/product/supplier/{supplier_id}/{product_id}"
+    else:
+        url = None
+    return {"icon": icon, "ico_class": ico_class, "label": f"{label}: {title}", "url": url}
+
+
+async def _site_ticker_items() -> list:
+    """Latest channel-mirrored news for the catalog ticker. Never raises."""
+    try:
+        items = []
+        async with Database().session() as session:
+            rows = (await session.execute(
+                select(SiteNotification)
+                .order_by(SiteNotification.created_at.desc(), SiteNotification.id.desc())
+                .limit(_TICKER_LIMIT)
+            )).scalars().all()
+        for r in rows:
+            item = _ticker_item_from_row(r.kind, r.title, r.supplier_id, r.product_id, r.is_local)
+            if item is not None:
+                items.append(item)
+        return items
+    except Exception as e:
+        logger.debug("ticker items failed: %s", e)
+        return []
 
 
 async def shop_catalog(request: Request):
@@ -554,6 +610,8 @@ async def shop_catalog(request: Request):
              "pagination": None, "has_more_local": False, "auth": _shop_auth(request)},
         )
 
+    ticker_items = await _site_ticker_items()
+
     resp = templates.TemplateResponse(
         request, "shop/catalog.html",
         {"title": "منصة اليمن الإلكترونية", "error": None,
@@ -563,7 +621,7 @@ async def shop_catalog(request: Request):
          "category_filter": category_filter, "sort": sort, "section": section,
          "available_only": available_only, "search_error": search_error,
          "flat": flat, "flat_items": flat_items, "pagination": pagination,
-         "has_more_local": has_more_local, "auth": auth},
+         "has_more_local": has_more_local, "auth": auth, "ticker_items": ticker_items},
     )
     if _mon_visit:
         resp.set_cookie(_MON_COOKIE, str(int(time.time())), max_age=_MON_VISIT_TTL, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
