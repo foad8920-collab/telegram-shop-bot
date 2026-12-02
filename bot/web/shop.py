@@ -294,7 +294,7 @@ def _not_found(request, message):
     )
 
 
-_TICKER_LIMIT = 200
+_TICKER_LIMIT = 100
 _TICKER_KINDS = {
     "new": ('<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>', "منتج جديد", "tick-ico-new"),
     "qty_up": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>', "تمت إضافة كمية", "tick-ico-qtyup"),
@@ -343,8 +343,18 @@ def _ago_ar(dt):
         return ""
 
 
-def _ticker_item_from_row(kind, title, supplier_id, product_id, is_local, created_at=None, stock_old=None, stock_new=None):
-    """One ticker item from a SiteNotification row. Pure helper."""
+def _ticker_item_from_row(kind, title, supplier_id, product_id, is_local, created_at=None, stock_old=None, stock_new=None, current_stock=None, nid=None):
+    """One ticker item from a SiteNotification row. Pure helper.
+
+    stock_new is the stock recorded when the event happened (v26.4 rows).
+    current_stock is the product's stock right now, looked up for older rows
+    that were recorded before stock was stored; it feeds the 'المتوفر N'
+    badge only, never the 'تمت إضافة N' badge (the added amount is only
+    known from stock_new). A stock of 0 or less shows no badge.
+    nid is the SiteNotification id and kind the event kind; the rotator
+    uses them for the VIP fast lane (new products and admin announcements
+    jump the queue).
+    """
     kind = str(kind or "text")
     if kind == "out":
         return None
@@ -355,7 +365,7 @@ def _ticker_item_from_row(kind, title, supplier_id, product_id, is_local, create
     ago = _ago_ar(created_at)
     if kind == "text":
         sub = f"إعلان من الإدارة • {ago}" if ago else "إعلان من الإدارة"
-        return {"svg": svg, "ico_class": ico_class, "title": title, "sub": sub, "added": None, "stock": None, "low": False, "url": None}
+        return {"id": nid, "kind": kind, "svg": svg, "ico_class": ico_class, "title": title, "sub": sub, "added": None, "stock": None, "low": False, "url": None}
     if is_local and product_id:
         url = f"/shop/product/local/{product_id}"
     elif supplier_id and product_id:
@@ -366,26 +376,70 @@ def _ticker_item_from_row(kind, title, supplier_id, product_id, is_local, create
     try:
         if stock_new is not None:
             stock = int(stock_new)
+        elif current_stock is not None:
+            stock = int(current_stock)
     except (TypeError, ValueError):
+        stock = None
+    if stock is not None and stock <= 0:
         stock = None
     added = None
     try:
         if kind == "new":
-            if stock is not None:
-                added = stock
+            if stock_new is not None and int(stock_new) > 0:
+                added = int(stock_new)
         elif kind in ("qty_up", "back"):
-            if stock is not None and stock_old is not None:
-                _d = stock - int(stock_old)
+            if stock_new is not None and stock_old is not None:
+                _d = int(stock_new) - int(stock_old)
                 if _d > 0:
                     added = _d
     except (TypeError, ValueError):
         added = None
-    low = kind == "low_stock" or (stock is not None and 0 < stock <= 5)
+    low = kind == "low_stock" or (stock is not None and 0 < stock <= LOW_STOCK_MAX)
     sub = f"{label} • {ago}" if ago else label
-    return {"svg": svg, "ico_class": ico_class, "title": title, "sub": sub, "added": added, "stock": stock, "low": low, "url": url}
+    return {"id": nid, "kind": kind, "svg": svg, "ico_class": ico_class, "title": title, "sub": sub, "added": added, "stock": stock, "low": low, "url": url}
 
 
 _TICKER_COLUMNS_ENSURED = False
+
+async def _ticker_current_stocks(session, local_ids, supplier_keys):
+    """Current stock for ticker rows recorded before v26.4 (stock_new NULL).
+
+    One batched query per table. Returns (local_map, supplier_map):
+    local_map: {local_id: sellable_quantity}; supplier_map:
+    {(supplier_id, product_id): stock}. Unlimited supplier products map
+    to None (no number to show). Never raises; on failure empty maps.
+    """
+    local_map = {}
+    supplier_map = {}
+    try:
+        local_ids = [int(i) for i in (local_ids or []) if i]
+        if local_ids:
+            try:
+                rows = (await session.execute(
+                    select(LocalSubscription)
+                    .options(selectinload(LocalSubscription.codes))
+                    .where(LocalSubscription.id.in_(local_ids))
+                )).scalars().all()
+                for sub in rows:
+                    local_map[int(sub.id)] = int(getattr(sub, "sellable_quantity", None) or 0)
+            except Exception as e:
+                logger.debug("ticker local stock lookup failed: %s", e)
+        keys = [(int(s), int(p)) for (s, p) in (supplier_keys or []) if s and p]
+        if keys:
+            try:
+                pids = sorted({p for (_s, p) in keys})
+                rows = (await session.execute(
+                    select(SupplierProduct).where(SupplierProduct.id.in_(pids))
+                )).scalars().all()
+                for prod in rows:
+                    key = (int(prod.supplier_id), int(prod.id))
+                    if key in keys:
+                        supplier_map[key] = None if prod.is_unlimited else int(prod.stock or 0)
+            except Exception as e:
+                logger.debug("ticker supplier stock lookup failed: %s", e)
+    except Exception as e:
+        logger.debug("ticker stock lookup failed: %s", e)
+    return local_map, supplier_map
 
 
 async def _site_ticker_items() -> list:
@@ -407,8 +461,17 @@ async def _site_ticker_items() -> list:
                 .order_by(SiteNotification.created_at.desc(), SiteNotification.id.desc())
                 .limit(_TICKER_LIMIT)
             )).scalars().all()
+            local_ids = [int(r.product_id) for r in rows if r.is_local and r.product_id and r.stock_new is None]
+            supplier_keys = [(int(r.supplier_id), int(r.product_id)) for r in rows if not r.is_local and r.supplier_id and r.product_id and r.stock_new is None]
+            local_map, supplier_map = await _ticker_current_stocks(session, local_ids, supplier_keys)
         for r in rows:
-            item = _ticker_item_from_row(r.kind, r.title, r.supplier_id, r.product_id, r.is_local, r.created_at, r.stock_old, r.stock_new)
+            if r.stock_new is not None:
+                current = None
+            elif r.is_local:
+                current = local_map.get(int(r.product_id)) if r.product_id else None
+            else:
+                current = supplier_map.get((int(r.supplier_id), int(r.product_id))) if r.supplier_id and r.product_id else None
+            item = _ticker_item_from_row(r.kind, r.title, r.supplier_id, r.product_id, r.is_local, r.created_at, r.stock_old, r.stock_new, current, r.id)
             if item is not None:
                 items.append(item)
         return items
