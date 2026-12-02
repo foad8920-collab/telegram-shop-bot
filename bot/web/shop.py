@@ -296,16 +296,16 @@ def _not_found(request, message):
 
 _TICKER_LIMIT = 200
 _TICKER_KINDS = {
-    "new": ("\U0001F195", "منتج جديد", "tick-ico-new"),
-    "qty_up": ("\U00002795", "تمت إضافة كمية", "tick-ico-qtyup"),
-    "qty_down": ("\U00002796", "نقصت الكمية", "tick-ico-qtydown"),
-    "back": ("\U0001F504", "عاد للمخزون", "tick-ico-new"),
-    "price_up": ("\U0001F4C8", "ارتفع السعر", "tick-ico-price"),
-    "price_down": ("\U0001F4C9", "انخفض السعر", "tick-ico-price"),
-    "price": ("\U0001F504", "تغير السعر", "tick-ico-price"),
-    "low_stock": ("\U000026A0\U0000FE0F", "كمية قليلة", "tick-ico-low"),
-    "purchase": ("\U0001F6D2", "عملية شراء", "tick-ico-purchase"),
-    "text": ("\U0001F4E2", "", "tick-ico-text"),
+    "new": ('<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>', "منتج جديد", "tick-ico-new"),
+    "qty_up": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>', "تمت إضافة كمية", "tick-ico-qtyup"),
+    "qty_down": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>', "نقصت الكمية", "tick-ico-qtydown"),
+    "back": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>', "عاد للمخزون", "tick-ico-back"),
+    "price_up": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>', "ارتفع السعر", "tick-ico-price"),
+    "price_down": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>', "انخفض السعر", "tick-ico-price"),
+    "price": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>', "تغير السعر", "tick-ico-price"),
+    "low_stock": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>', "كمية قليلة", "tick-ico-low"),
+    "purchase": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>', "عملية شراء", "tick-ico-purchase"),
+    "text": ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>', "", "tick-ico-text"),
 }
 
 
@@ -316,17 +316,17 @@ def _ticker_item_from_row(kind, title, supplier_id, product_id, is_local):
         return None
     if kind not in _TICKER_KINDS:
         kind = "text"
-    icon, label, ico_class = _TICKER_KINDS[kind]
+    svg, label, ico_class = _TICKER_KINDS[kind]
     title = str(title or "منتج").strip()
     if kind == "text":
-        return {"icon": icon, "ico_class": ico_class, "label": title, "url": None}
+        return {"svg": svg, "ico_class": ico_class, "label": title, "url": None}
     if is_local and product_id:
         url = f"/shop/product/local/{product_id}"
     elif supplier_id and product_id:
         url = f"/shop/product/supplier/{supplier_id}/{product_id}"
     else:
         url = None
-    return {"icon": icon, "ico_class": ico_class, "label": f"{label}: {title}", "url": url}
+    return {"svg": svg, "ico_class": ico_class, "label": f"{label}: {title}", "url": url}
 
 
 async def _site_ticker_items() -> list:
@@ -347,6 +347,11 @@ async def _site_ticker_items() -> list:
     except Exception as e:
         logger.debug("ticker items failed: %s", e)
         return []
+
+
+async def shop_ticker_feed(request: Request):
+    """Live ticker feed for the catalog bar: latest items as JSON."""
+    return JSONResponse({"items": await _site_ticker_items()})
 
 
 async def shop_catalog(request: Request):
@@ -3268,6 +3273,7 @@ async def shop_rules(request: Request):
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/_mon", shop_monitor_beacon, methods=["POST"]),
+    Route("/shop/_ticker", shop_ticker_feed, methods=["GET"]),
     Route("/shop/translate", shop_translate, methods=["POST"]),
     Route("/shop/", _shop_slash_redirect, methods=["GET", "HEAD"]),
     Route("/shop/product/local/{sub_id:int}", shop_local_detail,

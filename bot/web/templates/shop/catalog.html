@@ -8,18 +8,51 @@
 </style>
 <h1>المتجر</h1>
 {% if ticker_items %}
-<div class="ticker" id="ticker" dir="ltr">
+<div class="ticker" id="ticker" dir="rtl">
   <div class="ticker-track" id="tickerTrack">
     {% for it in ticker_items %}
-    {% if it.url %}<a class="ticker-item" href="{{ it.url }}"><span class="tick-ico {{ it.ico_class }}">{{ it.icon }}</span><span>{{ it.label }}</span></a>{% else %}<span class="ticker-item"><span class="tick-ico {{ it.ico_class }}">{{ it.icon }}</span><span>{{ it.label }}</span></span>{% endif %}<span class="ticker-sep">•</span>
+    {% if it.url %}<a class="ticker-item" href="{{ it.url }}"><span class="tick-ico {{ it.ico_class }}">{{ it.svg | safe }}</span><span>{{ it.label }}</span></a>{% else %}<span class="ticker-item"><span class="tick-ico {{ it.ico_class }}">{{ it.svg | safe }}</span><span>{{ it.label }}</span></span>{% endif %}<span class="ticker-sep">•</span>
     {% endfor %}
     {% for it in ticker_items %}
-    {% if it.url %}<a class="ticker-item" href="{{ it.url }}"><span class="tick-ico {{ it.ico_class }}">{{ it.icon }}</span><span>{{ it.label }}</span></a>{% else %}<span class="ticker-item"><span class="tick-ico {{ it.ico_class }}">{{ it.icon }}</span><span>{{ it.label }}</span></span>{% endif %}<span class="ticker-sep">•</span>
+    {% if it.url %}<a class="ticker-item" href="{{ it.url }}"><span class="tick-ico {{ it.ico_class }}">{{ it.svg | safe }}</span><span>{{ it.label }}</span></a>{% else %}<span class="ticker-item"><span class="tick-ico {{ it.ico_class }}">{{ it.svg | safe }}</span><span>{{ it.label }}</span></span>{% endif %}<span class="ticker-sep">•</span>
     {% endfor %}
   </div>
 </div>
 <script>
-(function(){var t=document.getElementById('tickerTrack');if(!t)return;var w=t.scrollWidth/2;if(w>0)t.style.animationDuration=Math.max(20,Math.round(w/60))+'s';var b=document.getElementById('ticker');if(b){b.addEventListener('mouseenter',function(){t.style.animationPlayState='paused'});b.addEventListener('mouseleave',function(){t.style.animationPlayState=''});b.addEventListener('touchstart',function(){t.style.animationPlayState='paused'},{passive:true});b.addEventListener('touchend',function(){t.style.animationPlayState=''},{passive:true});}})();
+(function(){
+  var t=document.getElementById('tickerTrack');
+  var bar=document.getElementById('ticker');
+  if(!t||!bar)return;
+  function dur(){var w=t.scrollWidth/2;if(w>0)t.style.animationDuration=Math.max(20,Math.round(w/60))+'s';}
+  dur();
+  bar.addEventListener('mouseenter',function(){t.style.animationPlayState='paused'});
+  bar.addEventListener('mouseleave',function(){t.style.animationPlayState=''});
+  bar.addEventListener('touchstart',function(){t.style.animationPlayState='paused'},{passive:true});
+  bar.addEventListener('touchend',function(){t.style.animationPlayState=''},{passive:true});
+  function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+  function itemHtml(it){
+    var inner='<span class="tick-ico '+esc(it.ico_class||'')+'">'+(it.svg||'')+'</span><span>'+esc(it.label||'')+'</span>';
+    var body=it.url?'<a class="ticker-item" href="'+esc(it.url)+'">'+inner+'</a>':'<span class="ticker-item">'+inner+'</span>';
+    return body+'<span class="ticker-sep">•</span>';
+  }
+  var last='';
+  function refresh(){
+    fetch('/shop/_ticker',{headers:{'Accept':'application/json'}}).then(function(r){return r.json();}).then(function(d){
+      var items=(d&&d.items)||[];
+      var key=JSON.stringify(items);
+      if(key===last)return;
+      last=key;
+      if(!items.length){bar.style.display='none';return;}
+      bar.style.display='';
+      var html='';
+      for(var i=0;i<items.length;i++)html+=itemHtml(items[i]);
+      t.innerHTML=html+html;
+      dur();
+    }).catch(function(){});
+  }
+  setInterval(refresh,30000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)refresh();});
+})();
 </script>
 {% endif %}
 <form class="search" method="get" action="/shop">

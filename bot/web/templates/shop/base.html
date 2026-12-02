@@ -11,6 +11,7 @@
 [data-theme="light"]{--bg:#eef2f8;--card:#ffffff;--card-border:#d8e0ee;--text:#16233a;--muted:#5a6b85;--accent:#1f7ae0;--accent-dark:#1f7ae0;--green:#1d7a3d;--red:#d92d20;--gold:#b98a0b;--out-bg:#fdecec;--out-border:#f0b6ba}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif}
+html,body{overflow-x:clip}
 a{color:var(--accent);text-decoration:none}
 .header{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid var(--card-border);flex-wrap:wrap}
 .brand{font-size:20px;font-weight:700;color:var(--text)}
@@ -19,7 +20,7 @@ a{color:var(--accent);text-decoration:none}
 .wrap{max-width:1100px;margin:0 auto;padding:16px 20px 40px}.layout{display:flex;gap:20px;max-width:1400px;margin:0 auto;padding:16px 20px 40px;align-items:flex-start}.sidebar{width:230px;flex:none;position:sticky;top:16px;display:flex;flex-direction:column}.side-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;margin-bottom:12px}.side-brand img{width:38px;height:38px;border-radius:50%}.side-link{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;color:var(--text);text-decoration:none;font-size:15px}.side-link:hover{background:rgba(47,140,255,.12)}.side-link.active{background:var(--accent-dark);color:#fff}.content{flex:1;min-width:0}.side-card{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:14px}.side-account{margin-bottom:12px}.side-name{font-weight:700;font-size:17px;margin-bottom:8px}.side-balance{font-size:14px;color:var(--muted);line-height:1.8}.side-logout{display:inline-block;margin-top:8px;color:var(--muted);font-size:14px}.side-login-title{font-weight:700;font-size:15px;margin-bottom:10px}.side-login-widget{text-align:center;margin-bottom:10px}.side-login-btn{display:block;text-align:center}.bottomnav{display:none}
 @media (max-width:900px){
 body{padding-bottom:calc(64px + env(safe-area-inset-bottom, 0px))}
-.layout{flex-direction:column;padding:12px 14px 30px}
+.layout{flex-direction:column;padding:12px 14px 30px;align-items:stretch}
 .sidebar{display:none}
 .header{padding:10px 14px;gap:8px}
 .auth{display:flex}
@@ -123,21 +124,31 @@ body.favs-only .card:not(.fav-on){display:none}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
 .avatar-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .avatar-circle{width:64px;height:64px;flex:none;border-radius:50%;background:var(--accent-dark);color:#fff;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700}
-.ticker{overflow:hidden;background:linear-gradient(90deg,var(--gold),#8a6d1f);color:#241a00;border-radius:10px;margin:0 0 14px;min-height:44px;display:flex;align-items:center}
+.ticker{overflow:hidden;width:100%;min-width:0;background:linear-gradient(90deg,var(--gold),#8a6d1f);color:#241a00;border-radius:10px;margin:0 0 14px;min-height:44px;display:flex;align-items:center}
 .ticker-track{display:inline-flex;flex:none;align-items:center;white-space:nowrap;will-change:transform;animation:ticker-scroll 60s linear infinite}
 .ticker-item{display:inline-flex;align-items:center;gap:6px;padding:0 10px;color:#241a00;text-decoration:none;font-weight:700;font-size:14px;min-height:44px}
 a.ticker-item:hover{text-decoration:underline}
 .ticker-sep{color:#241a00;opacity:.55;padding:0 4px}
-.tick-ico{display:inline-block}
-.tick-ico-new{animation:tick-spin 3s linear infinite}
-.tick-ico-qtyup{animation:tick-glow 2s ease-in-out infinite}
-.tick-ico-qtydown,.tick-ico-low{animation:tick-alert 1.2s ease-in-out infinite}
-.tick-ico-price,.tick-ico-purchase{animation:tick-flash 2.5s ease-in-out infinite}
-@keyframes ticker-scroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.tick-ico{flex:none;width:30px;height:30px;border-radius:50%;background:rgba(0,0,0,.28);display:inline-flex;align-items:center;justify-content:center;color:#ffd94d}
+.tick-ico svg{width:18px;height:18px;display:block}
+.tick-ico-new{animation:tick-bounce 1.6s ease-in-out infinite}
+.tick-ico-new svg{animation:tick-twinkle 1.6s ease-in-out infinite}
+.tick-ico-back{animation:tick-ring 2.4s ease-out infinite}
+.tick-ico-back svg{animation:tick-spin 2.5s linear infinite}
+.tick-ico-qtyup{animation:tick-ring 2s ease-out infinite}
+.tick-ico-qtyup svg{animation:tick-pop 2s ease-in-out infinite}
+.tick-ico-qtydown,.tick-ico-low{animation:tick-alarm 1.2s ease-in-out infinite}
+.tick-ico-price,.tick-ico-purchase{animation:tick-flash 2s ease-in-out infinite}
+.tick-ico-price svg,.tick-ico-purchase svg{animation:tick-bob 2s ease-in-out infinite}
+@keyframes ticker-scroll{from{transform:translateX(0)}to{transform:translateX(50%)}}
+@keyframes tick-bounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@keyframes tick-twinkle{0%,100%{transform:scale(1) rotate(0deg)}50%{transform:scale(1.25) rotate(20deg)}}
 @keyframes tick-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
-@keyframes tick-glow{0%,100%{text-shadow:0 0 0 rgba(255,215,0,0)}50%{text-shadow:0 0 10px rgba(255,215,0,.9)}}
-@keyframes tick-alert{0%,100%{transform:scale(1)}50%{transform:scale(1.25)}}
-@keyframes tick-flash{0%,100%{opacity:1}50%{opacity:.45}}
+@keyframes tick-ring{0%{box-shadow:0 0 0 0 rgba(255,215,0,.85)}100%{box-shadow:0 0 0 9px rgba(255,215,0,0)}}
+@keyframes tick-pop{0%,100%{transform:scale(1)}50%{transform:scale(1.2)}}
+@keyframes tick-alarm{0%,100%{transform:scale(1);background:rgba(120,0,0,.35)}50%{transform:scale(1.18);background:rgba(190,30,30,.55)}}
+@keyframes tick-flash{0%,100%{opacity:1;background:rgba(0,0,0,.28)}50%{opacity:.6;background:rgba(255,215,0,.45)}}
+@keyframes tick-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
 @media (prefers-reduced-motion: reduce){.ticker{overflow-x:auto}.ticker-track{animation:none!important}}
 .soon{color:var(--muted);font-size:14px;line-height:1.8}
 [data-theme="light"] .price .usd{color:#16233a}
