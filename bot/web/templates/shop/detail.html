@@ -70,7 +70,7 @@
     <h2>الشراء من الموقع</h2>
     {% if auth %}
     <div class="pay-methods">
-      <button type="button" class="btn pay-method active" data-panel="panel-balance" data-mon="اختيار طريقة دفع" data-mon-target="رصيد الموقع">💰 رصيد الموقع</button>
+      <button type="button" class="btn ghost pay-method active" data-panel="panel-balance" data-mon="اختيار طريقة دفع" data-mon-target="رصيد الموقع">💰 رصيد الموقع</button>
       {% for m in item.methods %}
       <button type="button" class="btn ghost pay-method" data-panel="panel-m{{ m.id }}" data-kind="{{ m.kind }}" data-mon="اختيار طريقة دفع" data-mon-target="{{ m.name }}">{{ m.name }}</button>
       {% endfor %}
