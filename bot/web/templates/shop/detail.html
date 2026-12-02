@@ -37,20 +37,22 @@
     var btn = document.getElementById("translateDesc");
     var body = document.querySelector(".desc-body");
     if (!btn || !body) return;
+    var copyBtn = document.querySelector('.desc-head [data-copy]');
+    function setCopy(t) { if (copyBtn) copyBtn.setAttribute("data-copy", t); }
     var original = body.textContent;
     var translated = null, showing = false, busy = false;
     var label = "🌐 ترجمة الوصف";
     btn.addEventListener("click", function () {
       if (busy) return;
-      if (showing) { body.textContent = original; btn.textContent = label; showing = false; return; }
-      if (translated) { body.textContent = translated; btn.textContent = "عرض الوصف الأصلي"; showing = true; return; }
+      if (showing) { body.textContent = original; setCopy(original); btn.textContent = label; showing = false; return; }
+      if (translated) { body.textContent = translated; setCopy(translated); btn.textContent = "عرض الوصف الأصلي"; showing = true; return; }
       busy = true;
       btn.textContent = "جارٍ الترجمة...";
       fetch("/shop/translate", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text: original})})
         .then(function (r) { return r.json(); })
         .then(function (d) {
           busy = false;
-          if (d.ok && d.text) { translated = d.text; body.textContent = translated; btn.textContent = "عرض الوصف الأصلي"; showing = true; }
+          if (d.ok && d.text) { translated = d.text; body.textContent = translated; setCopy(translated); btn.textContent = "عرض الوصف الأصلي"; showing = true; }
           else { btn.textContent = "تعذّرت الترجمة — أعد المحاولة"; setTimeout(function () { btn.textContent = label; }, 2500); }
         })
         .catch(function () { busy = false; btn.textContent = "تعذّرت الترجمة — أعد المحاولة"; setTimeout(function () { btn.textContent = label; }, 2500); });
