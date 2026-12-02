@@ -125,10 +125,13 @@ body.favs-only .card:not(.fav-on){display:none}
 .avatar-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .avatar-circle{width:64px;height:64px;flex:none;border-radius:50%;background:var(--accent-dark);color:#fff;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700}
 .ticker{overflow:hidden;width:100%;min-width:0;background:linear-gradient(90deg,var(--gold),#8a6d1f);color:#241a00;border-radius:10px;margin:0 0 14px;min-height:44px;display:flex;align-items:center}
-.ticker-track{display:inline-flex;flex:none;align-items:center;white-space:nowrap;will-change:transform;animation:ticker-scroll 60s linear infinite}
-.ticker-item{display:inline-flex;align-items:center;gap:6px;padding:0 10px;color:#241a00;text-decoration:none;font-weight:700;font-size:14px;min-height:44px}
+/* marquee track removed: the rotator shows one item at a time */
+.ticker-view{flex:1;min-width:0;display:flex;align-items:center}
+.ticker-item{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:0 6px;color:#241a00;text-decoration:none;font-weight:700;font-size:14px;min-height:44px}
 a.ticker-item:hover{text-decoration:underline}
-.ticker-sep{color:#241a00;opacity:.55;padding:0 4px}
+.ticker-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ticker-count{flex:none;font-size:12px;font-weight:700;color:rgba(36,26,0,.65);padding:0 2px}
+.ticker-btn{flex:none;width:40px;height:40px;border:0;background:transparent;color:#241a00;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:8px}
 .tick-ico{flex:none;width:30px;height:30px;border-radius:50%;background:rgba(0,0,0,.28);display:inline-flex;align-items:center;justify-content:center;color:#ffd94d}
 .tick-ico svg{width:18px;height:18px;display:block}
 .tick-ico-new{animation:tick-bounce 1.6s ease-in-out infinite}
@@ -140,7 +143,6 @@ a.ticker-item:hover{text-decoration:underline}
 .tick-ico-qtydown,.tick-ico-low{animation:tick-alarm 1.2s ease-in-out infinite}
 .tick-ico-price,.tick-ico-purchase{animation:tick-flash 2s ease-in-out infinite}
 .tick-ico-price svg,.tick-ico-purchase svg{animation:tick-bob 2s ease-in-out infinite}
-@keyframes ticker-scroll{from{transform:translateX(0)}to{transform:translateX(50%)}}
 @keyframes tick-bounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
 @keyframes tick-twinkle{0%,100%{transform:scale(1) rotate(0deg)}50%{transform:scale(1.25) rotate(20deg)}}
 @keyframes tick-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
@@ -149,7 +151,7 @@ a.ticker-item:hover{text-decoration:underline}
 @keyframes tick-alarm{0%,100%{transform:scale(1);background:rgba(120,0,0,.35)}50%{transform:scale(1.18);background:rgba(190,30,30,.55)}}
 @keyframes tick-flash{0%,100%{opacity:1;background:rgba(0,0,0,.28)}50%{opacity:.6;background:rgba(255,215,0,.45)}}
 @keyframes tick-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
-@media (prefers-reduced-motion: reduce){.ticker{overflow-x:auto}.ticker-track{animation:none!important}}
+/* marquee reduced-motion rule removed */
 .soon{color:var(--muted);font-size:14px;line-height:1.8}
 [data-theme="light"] .price .usd{color:#16233a}
 [data-theme="light"] .search input[type=search],[data-theme="light"] .search select{background:#fff;color:var(--text)}

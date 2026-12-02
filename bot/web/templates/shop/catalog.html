@@ -9,47 +9,55 @@
 <h1>المتجر</h1>
 {% if ticker_items %}
 <div class="ticker" id="ticker" dir="rtl">
-  <div class="ticker-track" id="tickerTrack">
-    {% for it in ticker_items %}
-    {% if it.url %}<a class="ticker-item" href="{{ it.url }}"><span class="tick-ico {{ it.ico_class }}">{{ it.svg | safe }}</span><span>{{ it.label }}</span></a>{% else %}<span class="ticker-item"><span class="tick-ico {{ it.ico_class }}">{{ it.svg | safe }}</span><span>{{ it.label }}</span></span>{% endif %}<span class="ticker-sep">•</span>
-    {% endfor %}
-    {% for it in ticker_items %}
-    {% if it.url %}<a class="ticker-item" href="{{ it.url }}"><span class="tick-ico {{ it.ico_class }}">{{ it.svg | safe }}</span><span>{{ it.label }}</span></a>{% else %}<span class="ticker-item"><span class="tick-ico {{ it.ico_class }}">{{ it.svg | safe }}</span><span>{{ it.label }}</span></span>{% endif %}<span class="ticker-sep">•</span>
-    {% endfor %}
+  <div class="ticker-view" id="tickerView">
+    {% if ticker_items[0].url %}<a class="ticker-item" href="{{ ticker_items[0].url }}"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-label">{{ ticker_items[0].label }}</span></a>{% else %}<span class="ticker-item"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-label">{{ ticker_items[0].label }}</span></span>{% endif %}
   </div>
+  <span class="ticker-count" id="tickerCount">1/{{ ticker_items|length }}</span>
+  <button type="button" class="ticker-btn" id="tickerPause" aria-label="إيقاف مؤقت">⏸</button>
+  <button type="button" class="ticker-btn" id="tickerNext" aria-label="التالي">‹</button>
 </div>
+<script id="tickerData" type="application/json">{{ ticker_items|tojson }}</script>
 <script>
 (function(){
-  var t=document.getElementById('tickerTrack');
+  var data=document.getElementById('tickerData');
+  var view=document.getElementById('tickerView');
   var bar=document.getElementById('ticker');
-  if(!t||!bar)return;
-  function dur(){var w=t.scrollWidth/2;if(w>0)t.style.animationDuration=Math.max(20,Math.round(w/60))+'s';}
-  dur();
-  bar.addEventListener('mouseenter',function(){t.style.animationPlayState='paused'});
-  bar.addEventListener('mouseleave',function(){t.style.animationPlayState=''});
-  bar.addEventListener('touchstart',function(){t.style.animationPlayState='paused'},{passive:true});
-  bar.addEventListener('touchend',function(){t.style.animationPlayState=''},{passive:true});
+  var count=document.getElementById('tickerCount');
+  var pauseBtn=document.getElementById('tickerPause');
+  var nextBtn=document.getElementById('tickerNext');
+  if(!data||!view||!bar)return;
+  var items=[];
+  try{items=JSON.parse(data.textContent||'[]')||[];}catch(e){items=[];}
+  var idx=0,timer=null,paused=false;
+  var reduced=false;
+  try{reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
   function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-  function itemHtml(it){
-    var inner='<span class="tick-ico '+esc(it.ico_class||'')+'">'+(it.svg||'')+'</span><span>'+esc(it.label||'')+'</span>';
-    var body=it.url?'<a class="ticker-item" href="'+esc(it.url)+'">'+inner+'</a>':'<span class="ticker-item">'+inner+'</span>';
-    return body+'<span class="ticker-sep">•</span>';
+  function show(i){
+    if(!items.length){bar.style.display='none';return;}
+    bar.style.display='';
+    idx=((i%items.length)+items.length)%items.length;
+    var it=items[idx];
+    var inner='<span class="tick-ico '+esc(it.ico_class||'')+'">'+(it.svg||'')+'</span><span class="ticker-label">'+esc(it.label||'')+'</span>';
+    view.innerHTML=it.url?'<a class="ticker-item" href="'+esc(it.url)+'">'+inner+'</a>':'<span class="ticker-item">'+inner+'</span>';
+    if(count)count.textContent=(idx+1)+'/'+items.length;
   }
-  var last='';
+  function step(){show(idx+1);}
+  function start(){stop();if(!paused&&!reduced&&items.length>1)timer=setInterval(step,5000);}
+  function stop(){if(timer){clearInterval(timer);timer=null;}}
+  if(pauseBtn)pauseBtn.addEventListener('click',function(){
+    paused=!paused;
+    pauseBtn.textContent=paused?'▶':'⏸';
+    if(paused)stop();else start();
+  });
+  if(nextBtn)nextBtn.addEventListener('click',function(){step();start();});
   function refresh(){
     fetch('/shop/_ticker',{headers:{'Accept':'application/json'}}).then(function(r){return r.json();}).then(function(d){
-      var items=(d&&d.items)||[];
-      var key=JSON.stringify(items);
-      if(key===last)return;
-      last=key;
-      if(!items.length){bar.style.display='none';return;}
-      bar.style.display='';
-      var html='';
-      for(var i=0;i<items.length;i++)html+=itemHtml(items[i]);
-      t.innerHTML=html+html;
-      dur();
+      var ni=(d&&d.items)||[];
+      if(JSON.stringify(ni)===JSON.stringify(items))return;
+      items=ni;if(idx>=items.length)idx=0;show(idx);start();
     }).catch(function(){});
   }
+  show(0);start();
   setInterval(refresh,30000);
   document.addEventListener('visibilitychange',function(){if(!document.hidden)refresh();});
 })();
