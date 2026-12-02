@@ -1,0 +1,35 @@
+{# حسابي — v25. السياق: auth / balance / account{name, initial, method, number, email, joined} / stats{orders, spent, topups} #}
+{% extends "shop/base.html" %}
+{% block content %}
+<p class="back"><a href="/shop">رجوع إلى المتجر</a></p>
+<h1>حسابي</h1>
+
+<section class="card">
+  <h2>الصورة الشخصية</h2>
+  <div class="avatar-row">
+    <div class="avatar-circle">{{ account.initial }}</div>
+    <p class="sub">رفع صورتك الشخصية — هذه المرحلة قيد الإنشاء، سنجهزها بشكل كامل قريباً.</p>
+  </div>
+</section>
+
+<section class="card">
+  <h2>بياناتي</h2>
+  <p>الاسم: <b>{{ account.name }}</b></p>
+  <p>طريقة الدخول: <b>{{ account.method }}</b></p>
+  {% if account.email %}<p>البريد الإلكتروني: <b>{{ account.email }}</b></p>{% endif %}
+  {% if account.number %}<p>رقم الحساب: <code>{{ account.number }}</code></p>{% endif %}
+  <p>تاريخ الانضمام: {{ account.joined }}</p>
+</section>
+
+<section class="card">
+  <h2>ملخص حسابي</h2>
+  <div class="price-box">
+    <div class="usd">{{ balance.usd }}</div>
+    <div>{{ balance.sar }}</div>
+    <div>{{ balance.yer }}</div>
+  </div>
+  <p>عدد الطلبات: <b>{{ stats.orders }}</b></p>
+  <p>إجمالي ما أنفقته: <b>{{ stats.spent }}</b></p>
+  <p>عدد مرات شحن الرصيد: <b>{{ stats.topups }}</b></p>
+</section>
+{% endblock %}

@@ -3111,7 +3111,66 @@ async def shop_account(request: Request):
         _acc_gid = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
         if _acc_gid:
             _monitor_guest(_acc_gid, "فتح حسابي")
-    return await _soon(request, "حسابي", "صفحة حسابك قيد الإنشاء — ستجد هنا بياناتك وإعداداتك قريباً.")
+    auth = _shop_auth(request)
+    if auth is None:
+        return RedirectResponse("/shop")
+    tid = auth["telegram_id"]
+    rates = await get_currency_rates()
+    async with Database().session() as session:
+        auth = await _auth_with_balance(session, auth, rates)
+        balance = auth.get("balance")
+        if not balance:
+            prices = convert_price(0, rates)
+            balance = {
+                "usd": "$" + str(prices["usd"]),
+                "sar": str(prices["sar"]) + " ريال سعودي",
+                "yer": str(prices["yer"]) + " ريال يمني",
+            }
+        user = (await session.execute(
+            select(User).where(User.telegram_id == tid)
+        )).scalar_one_or_none()
+        local_n, local_sum = (await session.execute(
+            select(sa_func.count(LocalSubscriptionOrder.id),
+                   sa_func.coalesce(sa_func.sum(LocalSubscriptionOrder.total_price), 0))
+            .where(LocalSubscriptionOrder.user_id == tid,
+                   LocalSubscriptionOrder.status.notin_(["rejected", "cancelled"]))
+        )).one()
+        sup_n, sup_sum = (await session.execute(
+            select(sa_func.count(SupplierOrder.id),
+                   sa_func.coalesce(sa_func.sum(SupplierOrder.selling_price * SupplierOrder.quantity), 0))
+            .where(SupplierOrder.user_id == tid,
+                   SupplierOrder.status.notin_(["failed", "rejected", "cancelled"]))
+        )).one()
+        topup_n = (await session.execute(
+            select(sa_func.count(TopUpRequest.id)).where(
+                TopUpRequest.user_id == tid, TopUpRequest.status == "approved")
+        )).scalar_one()
+        vtx_n = (await session.execute(
+            select(sa_func.count(VerifiedTransaction.id)).where(
+                VerifiedTransaction.user_id == tid,
+                VerifiedTransaction.used_for == "topup")
+        )).scalar_one()
+    name = auth.get("name") or "عميل"
+    joined = _fmt_dt(user.registration_date) if user is not None else None
+    email = user.email if user is not None else None
+    spent = Decimal(str(local_sum or 0)) + Decimal(str(sup_sum or 0))
+    return templates.TemplateResponse(request, "shop/account.html", {
+        "auth": auth,
+        "balance": balance,
+        "account": {
+            "name": name,
+            "initial": (name or "?")[:1],
+            "method": "تليجرام" if tid > 0 else "البريد الإلكتروني",
+            "number": tid if tid > 0 else None,
+            "email": email,
+            "joined": joined or "—",
+        },
+        "stats": {
+            "orders": int(local_n or 0) + int(sup_n or 0),
+            "spent": f"${spent:.2f}",
+            "topups": int(topup_n or 0) + int(vtx_n or 0),
+        },
+    })
 
 
 async def shop_rules(request: Request):
