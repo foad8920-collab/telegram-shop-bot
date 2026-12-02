@@ -10,7 +10,7 @@
 {% if ticker_items %}
 <div class="ticker" id="ticker" dir="rtl">
   <div class="ticker-view" id="tickerView">
-    {% if ticker_items[0].url %}<a class="ticker-item" href="{{ ticker_items[0].url }}"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-text">{% if ticker_items[0].sub %}<span class="ticker-sub">{{ ticker_items[0].sub }}</span>{% endif %}<span class="ticker-title">{{ ticker_items[0].title }}</span></span>{% if ticker_items[0].added is not none or ticker_items[0].stock is not none or ticker_items[0].low %}<span class="ticker-badges">{% if ticker_items[0].added is not none %}<span class="ticker-badge">تمت إضافة {{ ticker_items[0].added }}</span>{% endif %}{% if ticker_items[0].stock is not none %}<span class="ticker-badge">المتوفر {{ ticker_items[0].stock }}</span>{% endif %}{% if ticker_items[0].low %}<span class="ticker-badge ticker-badge-low">كمية قليلة</span>{% endif %}</span>{% endif %}</a>{% else %}<span class="ticker-item"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-text">{% if ticker_items[0].sub %}<span class="ticker-sub">{{ ticker_items[0].sub }}</span>{% endif %}<span class="ticker-title">{{ ticker_items[0].title }}</span></span></span>{% endif %}
+    {% if ticker_items[0].url %}<a class="ticker-item" href="{{ ticker_items[0].url }}"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-text">{% if ticker_items[0].sub %}<span class="ticker-sub">{{ ticker_items[0].sub }}</span>{% endif %}<span class="ticker-title">{{ ticker_items[0].title }}</span></span>{% if ticker_items[0].added is not none or ticker_items[0].stock is not none or ticker_items[0].low or ticker_items[0].kind == "new" or ticker_items[0].kind == "text" %}<span class="ticker-badges">{% if ticker_items[0].added is not none %}<span class="ticker-badge">تمت إضافة {{ ticker_items[0].added }}</span>{% endif %}{% if ticker_items[0].stock is not none %}{% if ticker_items[0].kind == "new" %}<span class="ticker-badge ticker-badge-new">المتوفر {{ ticker_items[0].stock }}</span>{% else %}<span class="ticker-badge">المتوفر {{ ticker_items[0].stock }}</span>{% endif %}{% endif %}{% if ticker_items[0].low %}<span class="ticker-badge ticker-badge-low">كمية قليلة</span>{% endif %}{% if ticker_items[0].kind == "new" %}<span class="ticker-badge ticker-badge-tag">جديد</span>{% endif %}{% if ticker_items[0].kind == "text" %}<span class="ticker-badge ticker-badge-tag">إعلان</span>{% endif %}</span>{% endif %}</a>{% else %}<span class="ticker-item"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-text">{% if ticker_items[0].sub %}<span class="ticker-sub">{{ ticker_items[0].sub }}</span>{% endif %}<span class="ticker-title">{{ ticker_items[0].title }}</span></span>{% if ticker_items[0].kind == "text" %}<span class="ticker-badges"><span class="ticker-badge ticker-badge-tag">إعلان</span></span>{% endif %}</span>{% endif %}
   </div>
   <div class="ticker-controls">
     <button type="button" class="ticker-btn" id="tickerNext" aria-label="التالي">‹</button>
@@ -32,6 +32,8 @@
   if(!data||!view||!bar)return;
   var items=[];
   try{items=JSON.parse(data.textContent||'[]')||[];}catch(e){items=[];}
+  var seen={};
+  items.forEach(function(it){if(it.id!==undefined&&it.id!==null)seen[it.id]=true;});
   var idx=0,timer=null,paused=false;
   var reduced=false;
   try{reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
@@ -39,8 +41,13 @@
   function badgeHtml(it){
     var b='';
     if(it.added!==null&&it.added!==undefined)b+='<span class="ticker-badge">تمت إضافة '+esc(it.added)+'</span>';
-    if(it.stock!==null&&it.stock!==undefined)b+='<span class="ticker-badge">المتوفر '+esc(it.stock)+'</span>';
+    if(it.stock!==null&&it.stock!==undefined){
+      if(it.kind==='new')b+='<span class="ticker-badge ticker-badge-new">المتوفر '+esc(it.stock)+'</span>';
+      else b+='<span class="ticker-badge">المتوفر '+esc(it.stock)+'</span>';
+    }
     if(it.low)b+='<span class="ticker-badge ticker-badge-low">كمية قليلة</span>';
+    if(it.kind==='new')b+='<span class="ticker-badge ticker-badge-tag">جديد</span>';
+    if(it.kind==='text')b+='<span class="ticker-badge ticker-badge-tag">إعلان</span>';
     return b?'<span class="ticker-badges">'+b+'</span>':'';
   }
   function show(i){
@@ -52,7 +59,20 @@
     view.innerHTML=it.url?'<a class="ticker-item" href="'+esc(it.url)+'">'+inner+'</a>':'<span class="ticker-item">'+inner+'</span>';
     if(count)count.textContent=(idx+1)+'/'+items.length;
   }
-  function step(){show(idx+1);}
+  function fetchSnapshot(){
+    fetch('/shop/_ticker',{headers:{'Accept':'application/json'}}).then(function(r){return r.json();}).then(function(d){
+      var ni=(d&&d.items)||[];
+      if(!ni.length){if(bar)bar.style.display='none';items=[];stop();return;}
+      if(bar)bar.style.display='';
+      items=ni;idx=0;seen={};
+      items.forEach(function(it){if(it.id!==undefined&&it.id!==null)seen[it.id]=true;});
+      show(0);start();
+    }).catch(function(){});
+  }
+  function step(){
+    if(idx>=items.length-1){fetchSnapshot();return;}
+    show(idx+1);
+  }
   function start(){stop();if(!paused&&!reduced&&items.length>1)timer=setInterval(step,5000);}
   function stop(){if(timer){clearInterval(timer);timer=null;}}
   if(pauseBtn)pauseBtn.addEventListener('click',function(){
@@ -62,16 +82,24 @@
   });
   if(nextBtn)nextBtn.addEventListener('click',function(){step();start();});
   if(prevBtn)prevBtn.addEventListener('click',function(){show(idx-1);start();});
-  function refresh(){
+  function peekVIP(){
     fetch('/shop/_ticker',{headers:{'Accept':'application/json'}}).then(function(r){return r.json();}).then(function(d){
       var ni=(d&&d.items)||[];
-      if(JSON.stringify(ni)===JSON.stringify(items))return;
-      items=ni;if(idx>=items.length)idx=0;show(idx);start();
+      var fresh=[];
+      ni.forEach(function(it){
+        if((it.kind==='new'||it.kind==='text')&&it.id!==undefined&&it.id!==null&&!seen[it.id]){
+          fresh.push(it);seen[it.id]=true;
+        }
+      });
+      if(!fresh.length)return;
+      var at=idx+1;
+      fresh.forEach(function(it){items.splice(at++,0,it);});
+      show(idx);start();
     }).catch(function(){});
   }
   show(0);start();
-  setInterval(refresh,30000);
-  document.addEventListener('visibilitychange',function(){if(!document.hidden)refresh();});
+  setInterval(peekVIP,30000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)fetchSnapshot();});
 })();
 </script>
 {% endif %}
