@@ -123,7 +123,7 @@
 </form>
 {% if suppliers %}
 <div class="chips">
-  <a class="chip{% if not supplier_filter and not section and not category_filter %} active{% endif %}" href="/shop">كل المنتجات</a>
+  <a class="chip{% if not supplier_filter and not section and not category_filter and not q %} active{% endif %}" href="/shop">كل المنتجات</a>
   {% for s in suppliers %}
   {% if s.is_local %}
   <a class="chip{% if section == 'local' %} active{% endif %}" href="/shop?section=local">{{ s.name }}</a>
@@ -138,7 +138,7 @@
   <div class="cat-row" id="catRow">
     {% set services = [("ChatGPT", "ChatGPT"), ("Gemini", "Google & Gemini"), ("Claude", "Claude"), ("CapCut", "CapCut PRO"), ("Canva", "Canva Pro"), ("Spotify", "Spotify"), ("YouTube Premium", "YouTube Premium"), ("Telegram", "Telegram"), ("TikTok", "TikTok"), ("Zoom", "Zoom"), ("Adobe", "Adobe"), ("Discord", "Discord"), ("Microsoft", "Microsoft & Windows")] %}
     {% for label, cat in services %}
-    <a class="chip{% if category_filter == cat %} active{% endif %}" href="/shop?category={{ cat | urlencode }}">{{ label }}</a>
+    <a class="chip{% if q and q|lower == label|lower %} active{% endif %}" href="/shop?q={{ label | urlencode }}">{{ label }}</a>
     {% endfor %}
   </div>
   <button type="button" class="cat-arrow" id="catNext" aria-label="التالي">›</button>
