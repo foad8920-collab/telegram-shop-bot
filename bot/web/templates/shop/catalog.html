@@ -7,7 +7,7 @@
 .search button.search-icon:hover{color:var(--text)}
 </style>
 <h1>المتجر</h1>
-{% if ticker_items %}
+{% if ticker_items and (ticker_enabled is not defined or ticker_enabled) %}
 <div class="ticker" id="ticker" dir="rtl">
   <div class="ticker-view" id="tickerView">
     {% if ticker_items[0].url %}<a class="ticker-item" href="{{ ticker_items[0].url }}"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-text">{% if ticker_items[0].sub %}<span class="ticker-sub">{{ ticker_items[0].sub }}</span>{% endif %}<span class="ticker-title">{{ ticker_items[0].title }}</span></span>{% if ticker_items[0].added is not none or ticker_items[0].stock is not none or ticker_items[0].low or ticker_items[0].kind == "new" or ticker_items[0].kind == "text" %}<span class="ticker-badges">{% if ticker_items[0].added is not none %}<span class="ticker-badge">تمت إضافة {{ ticker_items[0].added }}</span>{% endif %}{% if ticker_items[0].stock is not none %}{% if ticker_items[0].kind == "new" %}<span class="ticker-badge ticker-badge-new">المتوفر {{ ticker_items[0].stock }}</span>{% else %}<span class="ticker-badge">المتوفر {{ ticker_items[0].stock }}</span>{% endif %}{% endif %}{% if ticker_items[0].low %}<span class="ticker-badge ticker-badge-low">كمية قليلة</span>{% endif %}{% if ticker_items[0].kind == "new" %}<span class="ticker-badge ticker-badge-tag">جديد</span>{% endif %}{% if ticker_items[0].kind == "text" %}<span class="ticker-badge ticker-badge-tag">إعلان</span>{% endif %}</span>{% endif %}</a>{% else %}<span class="ticker-item"><span class="tick-ico {{ ticker_items[0].ico_class }}">{{ ticker_items[0].svg | safe }}</span><span class="ticker-text">{% if ticker_items[0].sub %}<span class="ticker-sub">{{ ticker_items[0].sub }}</span>{% endif %}<span class="ticker-title">{{ ticker_items[0].title }}</span></span>{% if ticker_items[0].kind == "text" %}<span class="ticker-badges"><span class="ticker-badge ticker-badge-tag">إعلان</span></span>{% endif %}</span>{% endif %}
@@ -133,16 +133,17 @@
   {% endfor %}
 </div>
 {% endif %}
+{% if service_buttons %}
 <div class="cat-wrap">
   <button type="button" class="cat-arrow" id="catPrev" aria-label="السابق">‹</button>
   <div class="cat-row" id="catRow">
-    {% set services = [("ChatGPT", "ChatGPT"), ("Gemini", "Google & Gemini"), ("Claude", "Claude"), ("CapCut", "CapCut PRO"), ("Canva", "Canva Pro"), ("Spotify", "Spotify"), ("YouTube Premium", "YouTube Premium"), ("Telegram", "Telegram"), ("TikTok", "TikTok"), ("Zoom", "Zoom"), ("Adobe", "Adobe"), ("Discord", "Discord"), ("Microsoft", "Microsoft & Windows")] %}
-    {% for label, cat in services %}
-    <a class="chip{% if q and q|lower == label|lower %} active{% endif %}" href="/shop?q={{ label | urlencode }}">{{ label }}</a>
+    {% for b in service_buttons %}
+    <a class="chip{% if q and q|lower == b.query|lower %} active{% endif %}" href="/shop?q={{ b.query | urlencode }}">{{ b.label }}</a>
     {% endfor %}
   </div>
   <button type="button" class="cat-arrow" id="catNext" aria-label="التالي">›</button>
 </div>
+{% endif %}
 <script>
 (function(){var r=document.getElementById('catRow');if(!r)return;var p=document.getElementById('catPrev'),n=document.getElementById('catNext');function s(){return Math.max(200,r.clientWidth*0.7);}if(p)p.addEventListener('click',function(){r.scrollBy({left:-s(),behavior:'smooth'});});if(n)n.addEventListener('click',function(){r.scrollBy({left:s(),behavior:'smooth'});});})();
 </script>

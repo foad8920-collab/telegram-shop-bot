@@ -552,9 +552,16 @@ async def shop_catalog(request: Request):
     local_items, moved_items, supplier_groups, suppliers, categories = [], [], [], [], []
     flat_items, pagination = [], None
     has_more_local = False
+    ui = {}
+    service_buttons = []
     try:
         async with Database().session() as session:
             # Active suppliers, bot shop-menu order (shop_and_goods.py:488).
+            resp = await _maintenance_response(request, session)
+            if resp is not None:
+                return resp
+            ui = await _site_ui_ctx(session)
+            service_buttons = await _service_buttons(session)
             sup_res = await session.execute(
                 select(Supplier)
                 .where(Supplier.is_active == True)  # noqa: E712
@@ -743,7 +750,8 @@ async def shop_catalog(request: Request):
              "supplier_filter": supplier_id, "category_filter": "",
              "sort": "", "section": "", "available_only": available_only,
              "search_error": search_error, "flat": flat, "flat_items": [],
-             "pagination": None, "has_more_local": False, "auth": _shop_auth(request)},
+             "pagination": None, "has_more_local": False, "auth": _shop_auth(request), **ui,
+             "service_buttons": service_buttons},
         )
 
     ticker_items = await _site_ticker_items()
@@ -757,7 +765,8 @@ async def shop_catalog(request: Request):
          "category_filter": category_filter, "sort": sort, "section": section,
          "available_only": available_only, "search_error": search_error,
          "flat": flat, "flat_items": flat_items, "pagination": pagination,
-         "has_more_local": has_more_local, "auth": auth, "ticker_items": ticker_items},
+         "has_more_local": has_more_local, "auth": auth, "ticker_items": ticker_items, **ui,
+         "service_buttons": service_buttons},
     )
     if _mon_visit:
         resp.set_cookie(_MON_COOKIE, str(int(time.time())), max_age=_MON_VISIT_TTL, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
@@ -775,6 +784,10 @@ async def shop_local_detail(request: Request):
     auth = _shop_auth(request)
     try:
         async with Database().session() as session:
+            resp = await _maintenance_response(request, session)
+            if resp is not None:
+                return resp
+            ui = await _site_ui_ctx(session)
             result = await session.execute(
                 select(LocalSubscription)
                 .options(selectinload(LocalSubscription.codes))
@@ -812,7 +825,7 @@ async def shop_local_detail(request: Request):
         return _not_found(request, "هذا الاشتراك لم يعد متوفراً.")
     _monitor_site(auth, "عرض منتج في الموقع", target=title)
     return templates.TemplateResponse(
-        request, "shop/detail.html", {"title": title, "item": item, "error": _buy_error_text(request), "auth": auth},
+        request, "shop/detail.html", {"title": title, "item": item, "error": _buy_error_text(request), "auth": auth, **ui},
     )
 
 
@@ -827,6 +840,10 @@ async def shop_supplier_detail(request: Request):
     try:
         async with Database().session() as session:
             prod = await session.get(SupplierProduct, product_id)
+            resp = await _maintenance_response(request, session)
+            if resp is not None:
+                return resp
+            ui = await _site_ui_ctx(session)
             # Same check as supplier_products.py:505.
             if prod is None or prod.supplier_id != supplier_id:
                 return _not_found(request, "المنتج غير موجود.")
@@ -850,7 +867,7 @@ async def shop_supplier_detail(request: Request):
     _monitor_site(auth, "عرض منتج في الموقع", target=item["name"])
     return templates.TemplateResponse(
         request, "shop/detail.html",
-        {"title": item["name"], "item": item, "error": _buy_error_text(request), "auth": auth},
+        {"title": item["name"], "item": item, "error": _buy_error_text(request), "auth": auth, **ui},
     )
 
 
@@ -1167,14 +1184,219 @@ def _google_userinfo(access_token):
     return (email, name, True)
 
 
-def _login_page(request, error=None, sent=False):
+def _login_page(request, error=None, sent=False, ui=None):
     return templates.TemplateResponse(request, "shop/login.html", {
         "auth": _shop_auth(request),
         "google_ok": _google_configured(),
         "mail_ok": _mail_configured(),
         "error": error,
         "sent": sent,
+        **(ui or {}),
     })
+
+
+# --- Shop settings page (v29): private /shop/settings, username+password.
+# Credentials come from env vars; the password is never stored in code.
+# SHOP_ADMIN_USER (default "foad8920"), SHOP_ADMIN_PASSWORD (required).
+def _shop_admin_password():
+    return os.environ.get("SHOP_ADMIN_PASSWORD") or ""
+
+
+def _shop_admin_user():
+    return os.environ.get("SHOP_ADMIN_USER") or "foad8920"
+
+
+def _shop_admin_cookie_value():
+    pw = _shop_admin_password()
+    if not pw:
+        return ""
+    user = _shop_admin_user()
+    sig = hmac.new(pw.encode(), user.encode(), hashlib.sha256).hexdigest()
+    return user + ":" + sig
+
+
+def _is_shop_admin(request):
+    pw = _shop_admin_password()
+    if not pw:
+        return False
+    cookie = request.cookies.get("shop_admin") or ""
+    if ":" not in cookie:
+        return False
+    user, sig = cookie.split(":", 1)
+    if user != _shop_admin_user():
+        return False
+    expected = hmac.new(pw.encode(), user.encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig.encode("utf-8"), expected.encode("utf-8"))
+
+
+_SITE_TABLES_ENSURED = False
+_SITE_TABLES_LOCK = asyncio.Lock()
+
+
+async def _ensure_site_tables(session):
+    global _SITE_TABLES_ENSURED
+    if _SITE_TABLES_ENSURED:
+        return
+    async with _SITE_TABLES_LOCK:
+        if _SITE_TABLES_ENSURED:
+            return
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_settings "
+            "(name TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')"))
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_service_buttons "
+            "(id SERIAL PRIMARY KEY, label TEXT NOT NULL, query TEXT NOT NULL, "
+            "sort_order INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1)"))
+        await session.commit()
+        count = (await session.execute(
+            text("SELECT COUNT(*) FROM site_service_buttons"))).scalar() or 0
+        if count == 0:
+            seeds = ["ChatGPT", "Gemini", "Claude", "CapCut", "Canva", "Spotify",
+                     "YouTube Premium", "Telegram", "TikTok", "Zoom", "Adobe",
+                     "Discord", "Microsoft"]
+            for i, name in enumerate(seeds):
+                await session.execute(
+                    text("INSERT INTO site_service_buttons (label, query, sort_order, is_active) "
+                         "VALUES (:label, :query, :so, 1)"),
+                    {"label": name, "query": name, "so": i})
+            await session.commit()
+        _SITE_TABLES_ENSURED = True
+
+
+async def _site_settings_dict(session):
+    await _ensure_site_tables(session)
+    rows = (await session.execute(
+        text("SELECT name, value FROM site_settings"))).all()
+    d = {"maintenance_mode": "0", "maintenance_message": "",
+         "announcement_text": "", "ticker_enabled": "1"}
+    for name, value in rows:
+        if name in d:
+            d[name] = value if value is not None else ""
+    return d
+
+
+async def _set_site_setting(session, name, value):
+    await session.execute(
+        text("INSERT INTO site_settings (name, value) VALUES (:name, :value) "
+             "ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value"),
+        {"name": name, "value": value})
+
+
+async def _service_buttons(session):
+    await _ensure_site_tables(session)
+    rows = (await session.execute(
+        text("SELECT label, query FROM site_service_buttons "
+             "WHERE is_active = 1 ORDER BY sort_order, id"))).all()
+    return [{"label": r[0], "query": r[1]} for r in rows]
+
+
+async def _replace_service_buttons(session, pairs):
+    await session.execute(text("DELETE FROM site_service_buttons"))
+    for i, (label, query) in enumerate(pairs):
+        await session.execute(
+            text("INSERT INTO site_service_buttons (label, query, sort_order, is_active) "
+                 "VALUES (:label, :query, :so, 1)"),
+            {"label": label, "query": query, "so": i})
+
+
+async def _site_ui_ctx(session):
+    settings = await _site_settings_dict(session)
+    return {"site_banner": settings.get("announcement_text", ""),
+            "ticker_enabled": settings.get("ticker_enabled", "1") == "1"}
+
+
+async def _maintenance_response(request, session):
+    settings = await _site_settings_dict(session)
+    if settings.get("maintenance_mode") == "1" and not _is_shop_admin(request):
+        msg = (settings.get("maintenance_message") or "").strip()
+        return templates.TemplateResponse(request, "shop/maintenance.html", {
+            "message": msg or "الموقع متوقف مؤقتاً للصيانة — نعود قريباً.",
+        })
+    return None
+
+
+async def shop_settings(request: Request):
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    async with Database().session() as session:
+        settings = await _site_settings_dict(session)
+        rows = (await session.execute(
+            text("SELECT label, query, is_active FROM site_service_buttons "
+                 "ORDER BY sort_order, id"))).all()
+        buttons = [{"label": r[0], "query": r[1], "is_active": r[2]} for r in rows]
+    return templates.TemplateResponse(request, "shop/settings.html", {
+        "auth": _shop_auth(request),
+        "settings": settings,
+        "buttons": buttons,
+        "saved": request.query_params.get("saved") == "1",
+    })
+
+
+async def shop_settings_login(request: Request):
+    if _is_shop_admin(request):
+        return RedirectResponse("/shop/settings", status_code=303)
+    return templates.TemplateResponse(request, "shop/settings_login.html", {
+        "auth": _shop_auth(request),
+        "error": "",
+        "next": request.query_params.get("next") or "",
+    })
+
+
+async def shop_settings_login_post(request: Request):
+    form = await request.form()
+    username = (form.get("username") or "").strip()
+    password = form.get("password") or ""
+    pw = _shop_admin_password()
+    ok = bool(pw) and hmac.compare_digest(
+        username.encode("utf-8"), _shop_admin_user().encode("utf-8")) \
+        and hmac.compare_digest(password.encode("utf-8"), pw.encode("utf-8"))
+    if ok:
+        dest = (form.get("next") or "").strip()
+        if not dest.startswith("/shop/settings"):
+            dest = "/shop/settings"
+        resp = RedirectResponse(dest, status_code=303)
+        resp.set_cookie("shop_admin", _shop_admin_cookie_value(),
+                        max_age=30 * 24 * 3600, httponly=True,
+                        samesite="lax", path="/shop")
+        return resp
+    return templates.TemplateResponse(request, "shop/settings_login.html", {
+        "auth": _shop_auth(request),
+        "error": "اسم المستخدم أو كلمة السر غير صحيحة",
+        "next": request.query_params.get("next") or "",
+    })
+
+
+async def shop_settings_logout(request: Request):
+    resp = RedirectResponse("/shop/settings/login", status_code=303)
+    resp.delete_cookie("shop_admin", path="/shop")
+    return resp
+
+
+async def shop_settings_save(request: Request):
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    form = await request.form()
+    maintenance_mode = "1" if "maintenance_enabled" in form else "0"
+    ticker_enabled = "1" if "ticker_enabled" in form else "0"
+    maintenance_message = (form.get("maintenance_message") or "").strip()
+    announcement_text = (form.get("announcement_text") or "").strip()
+    labels = form.getlist("btn_label")
+    queries = form.getlist("btn_query")
+    pairs = []
+    for label, query in zip(labels, queries):
+        label = (label or "").strip()
+        query = (query or "").strip()
+        if label:
+            pairs.append((label, query or label))
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        await _set_site_setting(session, "maintenance_mode", maintenance_mode)
+        await _set_site_setting(session, "maintenance_message", maintenance_message)
+        await _set_site_setting(session, "announcement_text", announcement_text)
+        await _set_site_setting(session, "ticker_enabled", ticker_enabled)
+        await _replace_service_buttons(session, pairs)
+        await session.commit()
+    return RedirectResponse("/shop/settings?saved=1", status_code=303)
 
 
 async def shop_login(request: Request):
@@ -1185,7 +1407,12 @@ async def shop_login(request: Request):
     if _guest_new:
         _guest_id = "g-" + os.urandom(4).hex()
     _monitor_guest(_guest_id, "فتح صفحة الدخول")
-    resp = _login_page(request)
+    async with Database().session() as session:
+        resp = await _maintenance_response(request, session)
+        if resp is not None:
+            return resp
+        ui = await _site_ui_ctx(session)
+    resp = _login_page(request, ui=ui)
     if _guest_new:
         resp.set_cookie(_GUEST_COOKIE, _guest_id, max_age=_GUEST_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
     return resp
@@ -1477,10 +1704,16 @@ async def _wallet_context(request, message=None, error=None):
 
 
 async def shop_wallet(request: Request):
+    async with Database().session() as session:
+        resp = await _maintenance_response(request, session)
+        if resp is not None:
+            return resp
+        ui = await _site_ui_ctx(session)
     ctx = await _wallet_context(request)
     if ctx is None:
         return RedirectResponse("/shop")
     _monitor_site(ctx["auth"], "فتح المحفظة")
+    ctx.update(ui)
     return templates.TemplateResponse(request, "shop/wallet.html", ctx)
 
 
@@ -3165,8 +3398,14 @@ async def _soon(request, title, text):
     auth = _shop_auth(request)
     if auth is None:
         return RedirectResponse("/shop")
+    async with Database().session() as session:
+        resp = await _maintenance_response(request, session)
+        if resp is not None:
+            return resp
+        ui = await _site_ui_ctx(session)
     return templates.TemplateResponse(request, "shop/soon.html", {
         "auth": auth, "title": title, "text": text,
+        **ui,
     })
 
 
@@ -3182,6 +3421,10 @@ async def shop_orders(request: Request):
     error = _BUY_ERROR_AR.get("data") if request.query_params.get("err") == "data" else None
     async with Database().session() as session:
         auth = await _auth_with_balance(session, auth, rates)
+        resp = await _maintenance_response(request, session)
+        if resp is not None:
+            return resp
+        ui = await _site_ui_ctx(session)
         local_rows = (await session.execute(
             select(LocalSubscriptionOrder).where(LocalSubscriptionOrder.user_id == tid)
             .order_by(desc(LocalSubscriptionOrder.created_at)).limit(20)
@@ -3294,6 +3537,7 @@ async def shop_orders(request: Request):
     return templates.TemplateResponse(request, "shop/orders.html", {
         "auth": auth, "title": "طلباتي", "orders": orders,
         "bought_id": bought_id, "bought_waiting": bought_waiting, "error": error,
+        **ui,
     })
 
 
@@ -3311,6 +3555,10 @@ async def shop_account(request: Request):
     tid = auth["telegram_id"]
     rates = await get_currency_rates()
     async with Database().session() as session:
+        resp = await _maintenance_response(request, session)
+        if resp is not None:
+            return resp
+        ui = await _site_ui_ctx(session)
         auth = await _auth_with_balance(session, auth, rates)
         balance = auth.get("balance")
         if not balance:
@@ -3364,6 +3612,7 @@ async def shop_account(request: Request):
             "spent": f"${spent:.2f}",
             "topups": int(topup_n or 0) + int(vtx_n or 0),
         },
+        **ui,
     })
 
 
@@ -3376,6 +3625,10 @@ async def shop_rules(request: Request):
             .where(BotRule.is_active == True)  # noqa: E712
             .order_by(BotRule.sort_order, BotRule.id)
         )).scalars().all()
+        resp = await _maintenance_response(request, session)
+        if resp is not None:
+            return resp
+        ui = await _site_ui_ctx(session)
     rules = [
         {
             "n": i + 1,
@@ -3395,6 +3648,7 @@ async def shop_rules(request: Request):
         _monitor_guest(_rules_gid, "فتح القوانين")
     resp = templates.TemplateResponse(request, "shop/rules.html", {
         "title": "القوانين", "rules": rules, "auth": _rules_auth,
+        **ui,
     })
     if _rules_new:
         resp.set_cookie(_GUEST_COOKIE, _rules_gid, max_age=_GUEST_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
@@ -3432,4 +3686,9 @@ shop_routes = [
     Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}/photo", shop_buy_supplier_photo, methods=["POST"]),
     Route("/shop/account", shop_account, methods=["GET", "HEAD"]),
     Route("/shop/rules", shop_rules, methods=["GET", "HEAD"]),
+    Route("/shop/settings", shop_settings, methods=["GET"]),
+    Route("/shop/settings/login", shop_settings_login, methods=["GET"]),
+    Route("/shop/settings/login", shop_settings_login_post, methods=["POST"]),
+    Route("/shop/settings/logout", shop_settings_logout, methods=["POST"]),
+    Route("/shop/settings/save", shop_settings_save, methods=["POST"]),
 ]

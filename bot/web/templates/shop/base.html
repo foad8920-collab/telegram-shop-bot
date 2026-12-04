@@ -144,6 +144,7 @@ body.favs-only .card:not(.fav-on){display:none}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
 .avatar-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .avatar-circle{width:64px;height:64px;flex:none;border-radius:50%;background:var(--accent-dark);color:#fff;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700}
+.site-banner{background:linear-gradient(135deg,#d4a017,#8a6d0b);color:#1a1200;font-weight:700;text-align:center;padding:10px 14px;border-radius:12px;margin:0 0 12px}
 .ticker{overflow:hidden;width:100%;min-width:0;background:linear-gradient(135deg,#123252,#0a1a2c);color:#fff;border:1px solid rgba(125,180,220,.18);border-radius:16px;margin:0 0 14px;min-height:76px;display:flex;align-items:center;padding:12px 16px;box-shadow:0 10px 28px rgba(2,10,24,.45)}
 .ticker-view{flex:1;min-width:0;display:flex;align-items:center}
 .ticker-item{flex:1;min-width:0;display:flex;align-items:center;gap:12px;color:#fff;text-decoration:none}
@@ -241,7 +242,7 @@ body.favs-only .card:not(.fav-on){display:none}
 <a class="side-link" href="https://t.me/YemenSubscriptionsBot" target="_blank" rel="noopener" data-mon="فتح الدعم في تليجرام">💬 اتصل بالدعم</a>
 </div>
 </aside>
-<main class="content">{% block content %}{% endblock %}</main>
+<main class="content">{% if site_banner is defined and site_banner %}<div class="site-banner">{{ site_banner }}</div>{% endif %}{% block content %}{% endblock %}</main>
 </div>
 <footer class="footer">
   الأسعار بالدولار الأمريكي والريال السعودي والريال اليمني.

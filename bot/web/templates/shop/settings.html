@@ -1,0 +1,56 @@
+{% extends "shop/base.html" %}
+{% block content %}
+<style>
+.set-form input[type=text],.set-form textarea{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px;margin-bottom:8px}
+[data-theme="light"] .set-form input[type=text],[data-theme="light"] .set-form textarea{background:#fff}
+.set-form label{display:block;margin:10px 0 6px;color:var(--muted);font-size:14px}
+.set-form .row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.set-form .row input{flex:1;min-width:0;margin-bottom:0}
+.set-form .row .btn{flex:none;padding:8px 12px}
+.ok{background:#12351f;border:1px solid #1d7a3d;color:#b7f0c9;padding:10px 14px;border-radius:8px}
+.set-sec{background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:14px;margin-bottom:14px}
+.set-sec h2{margin:0 0 6px;font-size:17px}
+</style>
+<h1>إعدادات المتجر</h1>
+<form method="post" action="/shop/settings/logout" style="margin-bottom:14px"><button class="btn ghost" type="submit">تسجيل الخروج</button></form>
+{% if saved %}<p class="ok">تم الحفظ</p>{% endif %}
+<form class="set-form" method="post" action="/shop/settings/save">
+<div class="set-sec">
+<h2>الصيانة</h2>
+<label><input type="checkbox" name="maintenance_enabled" value="1"{% if settings.maintenance_mode == "1" %} checked{% endif %}> إيقاف الموقع للصيانة</label>
+<label for="maintenance_message">رسالة الصيانة</label>
+<textarea id="maintenance_message" name="maintenance_message" rows="2">{{ settings.maintenance_message }}</textarea>
+</div>
+<div class="set-sec">
+<h2>شريط الإعلان</h2>
+<label for="announcement_text">نص الإعلان (اتركه فارغاً لإخفائه)</label>
+<textarea id="announcement_text" name="announcement_text" rows="2">{{ settings.announcement_text }}</textarea>
+</div>
+<div class="set-sec">
+<h2>شريط الإشعارات</h2>
+<label><input type="checkbox" name="ticker_enabled" value="1"{% if settings.ticker_enabled == "1" %} checked{% endif %}> إظهار شريط الإشعارات</label>
+</div>
+<div class="set-sec">
+<h2>أزرار الخدمات</h2>
+<div id="btnRows">
+{% for b in buttons %}
+<div class="row">
+<input type="text" name="btn_label" value="{{ b.label }}" placeholder="الاسم الظاهر">
+<input type="text" name="btn_query" value="{{ b.query }}" placeholder="كلمة البحث">
+<button type="button" class="btn ghost" onclick="moveRow(this,-1)">↑</button>
+<button type="button" class="btn ghost" onclick="moveRow(this,1)">↓</button>
+<button type="button" class="btn ghost" onclick="delRow(this)">حذف</button>
+</div>
+{% endfor %}
+</div>
+<button type="button" class="btn ghost" onclick="addRow()">＋ إضافة زر</button>
+</div>
+<button class="btn btn-block" type="submit">حفظ الإعدادات</button>
+</form>
+<script>
+function rowHtml(){return '<div class="row"><input type="text" name="btn_label" value="" placeholder="الاسم الظاهر"><input type="text" name="btn_query" value="" placeholder="كلمة البحث"><button type="button" class="btn ghost" onclick="moveRow(this,-1)">↑</button><button type="button" class="btn ghost" onclick="moveRow(this,1)">↓</button><button type="button" class="btn ghost" onclick="delRow(this)">حذف</button></div>';}
+function addRow(){document.getElementById('btnRows').insertAdjacentHTML('beforeend',rowHtml());}
+function delRow(btn){var r=btn.closest('.row');if(r)r.remove();}
+function moveRow(btn,d){var r=btn.closest('.row');if(!r)return;if(d<0){var p=r.previousElementSibling;if(p)p.before(r);}else{var n=r.nextElementSibling;if(n)n.after(r);}}
+</script>
+{% endblock %}

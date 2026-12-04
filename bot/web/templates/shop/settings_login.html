@@ -1,0 +1,23 @@
+{% extends "shop/base.html" %}
+{% block content %}
+<style>
+.set-login{max-width:420px;margin:0 auto}
+.set-login input[type=text],.set-login input[type=password]{width:100%;padding:12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px;margin-bottom:12px}
+[data-theme="light"] .set-login input[type=text],[data-theme="light"] .set-login input[type=password]{background:#fff}
+.set-login label{display:block;margin-bottom:6px;color:var(--muted);font-size:14px}
+.set-login .note{color:var(--muted);font-size:13px;margin-top:12px;line-height:1.7}
+</style>
+<div class="card set-login">
+<h1>إعدادات المتجر</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/shop/settings/login">
+{% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+<label for="username">اسم المستخدم</label>
+<input type="text" id="username" name="username" required autocomplete="username">
+<label for="password">كلمة السر</label>
+<input type="password" id="password" name="password" required autocomplete="current-password">
+<button class="btn btn-block" type="submit">دخول</button>
+</form>
+<p class="note">كلمة السر تُضبط في Render كمتغير بيئة SHOP_ADMIN_PASSWORD.</p>
+</div>
+{% endblock %}
