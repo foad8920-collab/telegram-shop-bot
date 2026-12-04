@@ -43,7 +43,7 @@
   <p>نحتاج منك: <b>{{ o.field_label }}</b> — أرسلها ليتم التفعيل.</p>
   <form method="post" action="/shop/orders/local/{{ o.id }}/data" class="order-data-form">
     <input type="text" name="value" maxlength="500" required placeholder="{{ o.field_label }}">
-    <p><button type="submit" class="btn">إرسال البيانات</button></p>
+    <p><button type="submit" class="btn btn-block">إرسال البيانات</button></p>
   </form>
   {% elif o.error %}
   <p class="error">{{ o.error }}</p>

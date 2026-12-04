@@ -122,7 +122,7 @@
     <option value="price_desc"{% if sort == 'price_desc' %} selected{% endif %}>السعر: من الأعلى</option>
     <option value="name"{% if sort == 'name' %} selected{% endif %}>الاسم</option>
   </select>
-  <label><input type="checkbox" name="available" value="1" onchange="this.form.submit()" {% if available_only %}checked{% endif %}> المتوفر فقط</label>
+  <label class="chip"><input type="checkbox" name="available" value="1" onchange="this.form.submit()" {% if available_only %}checked{% endif %}> المتوفر فقط</label>
   <button type="button" class="chip" id="favFilter" data-mon="favfilter">المفضلة</button>
   {% if supplier_filter %}<input type="hidden" name="supplier" value="{{ supplier_filter }}">{% endif %}
   {% if section %}<input type="hidden" name="section" value="{{ section }}">{% endif %}
@@ -163,7 +163,7 @@
   <div class="grid">
     {% for p in local_items %}{% include "shop/_card.html" %}{% endfor %}
   </div>
-  {% if has_more_local %}<a class="more" href="/shop?section=local">عرض كل الاشتراكات المميزة </a>{% endif %}
+  {% if has_more_local %}<a class="more" href="/shop?section=local">عرض كل الاشتراكات المميزة ←</a>{% endif %}
 </section>
 {% endif %}
 {% for group in supplier_groups %}
@@ -172,7 +172,7 @@
   <div class="grid">
     {% for p in group.products %}{% include "shop/_card.html" %}{% endfor %}
   </div>
-  {% if group.has_more %}<a class="more" href="/shop?supplier={{ group.supplier.id }}">عرض كل منتجات {{ group.supplier.name }} </a>{% endif %}
+  {% if group.has_more %}<a class="more" href="/shop?supplier={{ group.supplier.id }}">عرض كل منتجات {{ group.supplier.name }} ←</a>{% endif %}
 </section>
 {% endfor %}
 {% if not local_items and not supplier_groups %}

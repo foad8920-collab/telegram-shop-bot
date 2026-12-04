@@ -35,7 +35,7 @@
   <div class="card login-opt">
     <h2>🔍 Google</h2>
     <p>ضغطة واحدة بحساب Google — بلا كتابة وبلا كلمة مرور.</p>
-    <a class="btn google" href="/shop/auth/google">الدخول عبر Google</a>
+    <a class="btn google btn-block" href="/shop/auth/google">الدخول عبر Google</a>
   </div>
   {% endif %}
   {% if mail_ok %}
@@ -44,7 +44,7 @@
     <p>اكتب بريدك ← يصلك رابط ← اضغطه ← أنت داخل. بلا كلمة مرور.</p>
     <form class="login-form" method="post" action="/shop/auth/email">
       <input type="email" name="email" placeholder="name@example.com" required maxlength="100" dir="ltr">
-      <button class="btn" type="submit">أرسل رابط الدخول</button>
+      <button class="btn btn-block" type="submit">أرسل رابط الدخول</button>
     </form>
     <p class="login-note">إن لم يصلك الرابط خلال دقيقة، تحقق من البريد غير المرغوب فيه أو أعد إرساله.</p>
   </div>

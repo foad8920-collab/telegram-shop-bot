@@ -17,6 +17,7 @@
       {% if p.is_new %}<span class="badge badge-new">جديد</span>{% endif %}
       {% if p.delivery %}<span class="tag">{{ p.delivery }}</span>{% endif %}
     </span>
+    {% if p.stock.state == 'out' %}<span class="card-cta is-out">غير متوفر</span>{% else %}<span class="card-cta">عرض التفاصيل</span>{% endif %}
   </a>
   {% if p.last_synced %}<span class="synced">آخر تحديث: {{ p.last_synced }}</span>{% endif %}
 </article>

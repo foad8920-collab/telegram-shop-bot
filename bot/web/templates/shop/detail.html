@@ -82,7 +82,7 @@
       </label>
       <p class="buy-total">الإجمالي: <b id="buy-total"></b></p>
       <p class="buy-balance">رصيدك: {{ auth.balance.usd if auth.balance else "—" }} — <a href="/shop/wallet">اشحن رصيدك</a></p>
-      <button type="submit" class="btn">🛒 شراء بالرصيد</button>
+      <button type="submit" class="btn btn-block">🛒 شراء بالرصيد</button>
     </form>
     <script>
       (function () {
@@ -121,7 +121,7 @@
         <label>رقم العملية (TxID)
           <input type="text" name="txid" required placeholder="{{ m.txid_hint }}">
         </label>
-        <button type="submit" class="btn">✅ تأكيد الدفع</button>
+        <button type="submit" class="btn btn-block">✅ تأكيد الدفع</button>
       </form>
     </div>
     {% else %}
@@ -142,7 +142,7 @@
         <input type="file" class="photo-file" accept="image/jpeg,image/png" required>
       </label>
       <p class="photo-error" hidden></p>
-      <button type="button" class="btn photo-submit" data-method="{{ m.id }}" data-url="{{ item.buy.url }}/photo">📷 إرسال السند</button>
+      <button type="button" class="btn btn-block photo-submit" data-method="{{ m.id }}" data-url="{{ item.buy.url }}/photo">📷 إرسال السند</button>
     </div>
     {% endif %}
     {% endfor %}
