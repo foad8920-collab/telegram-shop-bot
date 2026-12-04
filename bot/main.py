@@ -152,6 +152,11 @@ async def _startup(dp: Dispatcher, bot: Bot, ctx: AppContext, storage) -> None:
     from bot.misc.services.supplier_sync import ensure_supplier_currency_diff_column
     await ensure_supplier_currency_diff_column()
 
+    # Button English name column (v26.9): ensure bot_buttons.button_text_en
+    # exists before the admin panel reads it.
+    from bot.keyboards.dynamic import ensure_button_text_en_column
+    await ensure_button_text_en_column()
+
     # Seed the 23 bilingual rules once (REPLACE mode, sentinel-guarded).
     # Guarded so a seeding failure can never break startup.
     try:

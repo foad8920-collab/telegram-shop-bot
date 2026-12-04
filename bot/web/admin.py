@@ -2225,12 +2225,29 @@ class LocalSubscriptionCodeAdmin(ModelView, model=LocalSubscriptionCode):
 
 
 class BotButtonView(ModelView, model=BotButton):
-    column_list = [BotButton.id, BotButton.menu_name, BotButton.button_text, BotButton.callback_data, BotButton.url, BotButton.style, BotButton.sort_order, BotButton.is_active]
+    column_list = [BotButton.id, BotButton.menu_name, BotButton.button_text, BotButton.button_text_en, BotButton.callback_data, BotButton.url, BotButton.style, BotButton.sort_order, BotButton.is_active]
     column_searchable_list = [BotButton.button_text, BotButton.menu_name, BotButton.callback_data]
     column_sortable_list = [BotButton.id, BotButton.menu_name, BotButton.sort_order, BotButton.is_active]
+    column_labels = {"button_text_en": "Button Text (English)"}
     name = "أزرار البوت"
     name_plural = "إدارة أزرار البوت"
     icon = "fa-solid fa-gamepad"
+
+    async def after_model_change(self, data: dict, model: Any, is_created: bool, request: Request) -> None:
+        await super().after_model_change(data, model, is_created, request)
+        try:
+            from bot.keyboards.dynamic import invalidate_button_cache
+            invalidate_button_cache()
+        except Exception:
+            pass
+
+    async def after_model_delete(self, model: Any, request: Request) -> None:
+        await super().after_model_delete(model, request)
+        try:
+            from bot.keyboards.dynamic import invalidate_button_cache
+            invalidate_button_cache()
+        except Exception:
+            pass
 
 
 class PaymentMethodView(ModelView, model=PaymentMethod):

@@ -635,6 +635,7 @@ class BotButton(Database.BASE):
     style: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, default='primary')
     icon_custom_emoji_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     button_text: Mapped[str] = mapped_column(String(100), nullable=False)
+    button_text_en: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     callback_data: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
     url: Mapped[Optional[str]] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)

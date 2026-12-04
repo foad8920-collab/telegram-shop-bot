@@ -6,7 +6,7 @@ import logging
 from typing import Optional
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from bot.database.main import Database
 from bot.database.models.main import BotButton
@@ -31,6 +31,16 @@ def invalidate_button_cache(menu_name: Optional[str] = None) -> None:
         _cache.clear()
     else:
         _cache.pop(menu_name, None)
+
+
+async def ensure_button_text_en_column() -> None:
+    """Create bot_buttons.button_text_en if it does not exist (idempotent)."""
+    try:
+        async with Database().session() as session:
+            await session.execute(text("ALTER TABLE bot_buttons ADD COLUMN IF NOT EXISTS button_text_en VARCHAR(100)"))
+            await session.commit()
+    except Exception as e:
+        logger.warning("ensure_button_text_en_column failed: %s", e)
 
 
 def _get_user_locale_safe(fallback: str = "ar") -> str:
@@ -83,8 +93,9 @@ def _resolve_text(
 
     Priority:
       1. If i18n_key provided AND localize returns a translation  use it.
-      2. If CALLBACK_TO_I18N has a mapping for this callback  use that.
-      3. Fallback: DB text (button_text).
+      2. If locale is English and the button has button_text_en  use it.
+      3. If CALLBACK_TO_I18N has a mapping for this callback  use that.
+      4. Fallback: DB text (button_text).
     """
     kwargs = i18n_kwargs or {}
 
@@ -97,7 +108,13 @@ def _resolve_text(
         except Exception:
             pass
 
-    # 2) central mapping
+    # 2) per-button English name from the panel (button_text_en)
+    if locale and str(locale).lower().startswith("en"):
+        en_text = getattr(button, "button_text_en", None)
+        if en_text and str(en_text).strip():
+            return str(en_text).strip()
+
+    # 3) central mapping
     key = CALLBACK_TO_I18N.get(button.callback_data)
     if key:
         try:
@@ -107,7 +124,7 @@ def _resolve_text(
         except Exception:
             pass
 
-    # 3) fallback to DB text
+    # 4) fallback to DB text
     return button.button_text or "-"
 
 
@@ -165,12 +182,12 @@ def build_dynamic_keyboard(
         if style not in {"success", "primary", "danger"}:
             style = "primary"
 
-        button = InlineKeyboardButton(
-            text=text,
-            callback_data=btn.callback_data,
-            url=btn.url or None,
-            style=style,
-        )
+        btn_kwargs = {"text": text, "style": style}
+        if btn.url:
+            btn_kwargs["url"] = btn.url
+        else:
+            btn_kwargs["callback_data"] = btn.callback_data
+        button = InlineKeyboardButton(**btn_kwargs)
 
         # Full-row buttons: flush current row, then add as single-row
         if _is_full_row(btn.callback_data):

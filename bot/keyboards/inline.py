@@ -37,7 +37,7 @@ async def main_menu(role: int, channel: str | None = None, helper: str | None = 
             btn_kwargs["callback_data"] = btn.callback_data
         if btn.style:
             btn_kwargs["style"] = btn.style
-        if btn.icon_custom_emoji_id:
+        if btn.icon_custom_emoji_id and str(btn.icon_custom_emoji_id).strip().isdigit():
             btn_kwargs["icon_custom_emoji_id"] = btn.icon_custom_emoji_id
 
         if btn.callback_data == "shop":
@@ -285,7 +285,7 @@ async def admin_console_keyboard(maintenance_mode: bool = False, role: int = 127
             btn_kwargs["url"] = btn.url
         else:
             btn_kwargs["callback_data"] = btn.callback_data
-        if btn.icon_custom_emoji_id:
+        if btn.icon_custom_emoji_id and str(btn.icon_custom_emoji_id).strip().isdigit():
             btn_kwargs["icon_custom_emoji_id"] = btn.icon_custom_emoji_id
 
         row.append(InlineKeyboardButton(**btn_kwargs))
