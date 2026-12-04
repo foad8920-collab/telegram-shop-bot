@@ -38,6 +38,10 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom, 0px))}
 .chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
 .chip{white-space:nowrap}
 .cat-row{display:flex;gap:8px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none;-ms-overflow-style:none}
+.cat-wrap{display:flex;align-items:center;gap:6px}
+.cat-arrow{flex:none;width:36px;height:40px;border-radius:10px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:20px;line-height:1;cursor:pointer;display:none;align-items:center;justify-content:center}
+@media(min-width:768px){.cat-arrow{display:flex}}
+.cat-row{flex:1;min-width:0}
 .cat-row::-webkit-scrollbar{display:none}
 .cat-row .chip{flex:none}
 h1{font-size:20px}

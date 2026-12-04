@@ -133,13 +133,19 @@
   {% endfor %}
 </div>
 {% endif %}
-{% if categories %}
-<div class="cat-row">
-  {% for c in categories %}
-  <a class="chip{% if category_filter == c %} active{% endif %}" href="/shop?category={{ c | urlencode }}">{{ c }}</a>
-  {% endfor %}
+<div class="cat-wrap">
+  <button type="button" class="cat-arrow" id="catPrev" aria-label="السابق">‹</button>
+  <div class="cat-row" id="catRow">
+    {% set services = [("ChatGPT", "ChatGPT"), ("Gemini", "Google & Gemini"), ("Claude", "Claude"), ("CapCut", "CapCut PRO"), ("Canva", "Canva Pro"), ("Spotify", "Spotify"), ("YouTube Premium", "YouTube Premium"), ("Telegram", "Telegram"), ("TikTok", "TikTok"), ("Zoom", "Zoom"), ("Adobe", "Adobe"), ("Discord", "Discord"), ("Microsoft", "Microsoft & Windows")] %}
+    {% for label, cat in services %}
+    <a class="chip{% if category_filter == cat %} active{% endif %}" href="/shop?category={{ cat | urlencode }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  <button type="button" class="cat-arrow" id="catNext" aria-label="التالي">›</button>
 </div>
-{% endif %}
+<script>
+(function(){var r=document.getElementById('catRow');if(!r)return;var p=document.getElementById('catPrev'),n=document.getElementById('catNext');function s(){return Math.max(200,r.clientWidth*0.7);}if(p)p.addEventListener('click',function(){r.scrollBy({left:-s(),behavior:'smooth'});});if(n)n.addEventListener('click',function(){r.scrollBy({left:s(),behavior:'smooth'});});})();
+</script>
 {% if search_error %}<p class="error">{{ search_error }}</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if flat %}
