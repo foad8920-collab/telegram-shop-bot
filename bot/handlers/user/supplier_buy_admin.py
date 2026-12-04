@@ -203,6 +203,15 @@ async def supplier_send_content_receive(message: Message, state: FSMContext) -> 
             # (Balance/TxID orders already decremented at creation.)
             _rd = order.response_data if isinstance(order.response_data, dict) else {}
             _is_wallet = (_rd.get("payment_method") or "") == "wallet"
+            # v26.7: payment name for the purchase post - show how the
+            # customer actually paid (wallet/TxID name from response_data),
+            # not always "رصيد البوت". Balance orders carry no marker.
+            _pm = (_rd.get("payment_method") or "")
+            _pay_name = "رصيد البوت"
+            if _pm in ("wallet", "txid"):
+                _pay_name = str(_rd.get("payment_method_name") or "تحويل يدوي")
+            elif _rd.get("payment_method_name"):
+                _pay_name = str(_rd.get("payment_method_name"))
             _stock_decremented = bool(_rd.get("stock_decremented"))
             if _is_wallet and not _stock_decremented:
                 _product = (await session.execute(
@@ -294,7 +303,7 @@ async def supplier_send_content_receive(message: Message, state: FSMContext) -> 
         _qty_s = int(quantity or 1)
         _up_s = Decimal(str(_unit_price or 0)) if "_unit_price" in dir() else Decimal("0")
         _total_s = _fmt((_up_s * _qty_s).quantize(Decimal("0.01")))
-        await send_purchase_post(message.bot, product_name, _qty_s, _total_s, "رصيد البوت", buyer_id, order_id)
+        await send_purchase_post(message.bot, product_name, _qty_s, _total_s, _pay_name, buyer_id, order_id)
     except Exception as _e:
         logger.warning("Failed to post purchase: %s", _e)
     await state.clear()
