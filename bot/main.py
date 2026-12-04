@@ -147,6 +147,11 @@ async def _startup(dp: Dispatcher, bot: Bot, ctx: AppContext, storage) -> None:
     dp.channel_post.register(_handle_channel_post)
     await register_models()
 
+    # Currency-difference column (v26.8): ensure suppliers.currency_diff_percent
+    # exists before the admin panel or the sync reads it.
+    from bot.misc.services.supplier_sync import ensure_supplier_currency_diff_column
+    await ensure_supplier_currency_diff_column()
+
     # Seed the 23 bilingual rules once (REPLACE mode, sentinel-guarded).
     # Guarded so a seeding failure can never break startup.
     try:

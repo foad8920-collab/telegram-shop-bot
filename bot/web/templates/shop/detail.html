@@ -127,6 +127,7 @@
     {% else %}
     <div class="pay-panel" id="panel-m{{ m.id }}" hidden>
       <h3>{{ m.name }}</h3>
+      <p class="sub">الدفع بالريال اليمني عبر المحفظة كون المحافظ تحسب الدولار بسعر 530 ريال للدولار الواحد</p>
       {% if m.copyable %}
       <p>حوّل إلى: <code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الدفع">نسخ</button></p>
       {% endif %}

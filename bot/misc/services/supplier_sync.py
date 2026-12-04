@@ -80,6 +80,35 @@ def _is_unlimited_stock(product: dict) -> bool:
     return False
 
 
+_CURRENCY_DIFF_COLUMN_ENSURED = False
+
+
+async def ensure_supplier_currency_diff_column() -> None:
+    """Create suppliers.currency_diff_percent if missing (v26.8).
+
+    Idempotent (ADD COLUMN IF NOT EXISTS); runs once per process.
+    The admin panel and the sync both read this column, so it must exist
+    before either touches Supplier.
+    """
+    global _CURRENCY_DIFF_COLUMN_ENSURED
+    if _CURRENCY_DIFF_COLUMN_ENSURED:
+        return
+    from sqlalchemy import text as _sa_text
+    try:
+        async with Database().session() as _session:
+            await _session.execute(_sa_text(
+                "ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS "
+                "currency_diff_percent NUMERIC(5, 2) DEFAULT 10"
+            ))
+            await _session.commit()
+    except Exception as _e:
+        logger.warning(
+            "currency_diff column ensure failed (will retry next sync): %s", _e
+        )
+        return
+    _CURRENCY_DIFF_COLUMN_ENSURED = True
+
+
 def _compute_selling_price(
     cost_price: Decimal,
     category: Optional[str],
@@ -89,6 +118,7 @@ def _compute_selling_price(
     fixed_profit: Optional[Decimal] = None,
     category_fixed_profits: Optional[dict[str, Decimal]] = None,
     supplier_margin: Optional[Decimal] = None,
+    currency_diff_percent: Optional[Decimal] = None,
 ) -> Decimal:
     """Compute selling price from cost + pricing rules.
 
@@ -164,7 +194,18 @@ def _compute_selling_price(
         steps = (selling / round_to).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
         selling = (steps * round_to)
 
-    return selling.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    selling = selling.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    # Currency-difference markup (v26.8): for items under $5, add the
+    # supplier's currency-difference percent to the official price itself,
+    # so the displayed price is the price paid (no surprise at checkout).
+    _diff = _to_decimal(currency_diff_percent, Decimal("0"))
+    if _diff > 0 and selling < Decimal("5"):
+        selling = (selling * (Decimal("1") + _diff / Decimal("100"))).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+    return selling
 
 
 # ============================================================
@@ -187,6 +228,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
     }
 
     # ---- Load supplier ----
+    await ensure_supplier_currency_diff_column()
     async with Database().session() as session:
         supplier = await session.get(Supplier, supplier_id)
         if supplier is None:
@@ -195,6 +237,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
             return report
         is_stackvault = "stackvault" in (supplier.name or "").lower()
         supplier_margin = _to_decimal(getattr(supplier, "profit_margin", None))
+        currency_diff_percent = _to_decimal(getattr(supplier, "currency_diff_percent", None), Decimal("10"))
 
         api_url = (supplier.api_url or "").strip()
 
@@ -361,6 +404,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                 fixed_profit=product_fixed_profit,
                 category_fixed_profits=category_fixed_profits,
                 supplier_margin=supplier_margin,
+                currency_diff_percent=currency_diff_percent,
             )
 
             # ---- StackVault description detail refresh (every 6h) ----

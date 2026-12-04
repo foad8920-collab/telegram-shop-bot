@@ -604,6 +604,8 @@ async def payment_method_handler(call: CallbackQuery, state: FSMContext) -> None
         "",
         (f" Amount due: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f" المبلغ المطلوب: <b>{_fmt(total)}</b>"),
         "",
+        "الدفع بالريال اليمني عبر المحفظة كون المحافظ تحسب الدولار بسعر 530 ريال للدولار الواحد",
+        "",
         (" <b>Account details:</b>" if get_current_locale() == "en" else " <b>بيانات الحساب:</b>"),
         *account_info_display_lines(pm.name, pm.account_info),
         "",

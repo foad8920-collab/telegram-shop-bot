@@ -35,6 +35,9 @@
   {% for m in methods %}
   <div class="pay-panel" id="panel-topup-m{{ m.id }}"{% if not loop.first %} hidden{% endif %}>
     <h3>{{ m.name }}</h3>
+    {% if m.kind == 'photo' %}
+    <p class="sub">الدفع بالريال اليمني عبر المحفظة كون المحافظ تحسب الدولار بسعر 530 ريال للدولار الواحد</p>
+    {% endif %}
     {% if m.copyable %}
     <p>الحساب:<br><code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الشحن">نسخ</button></p>
     {% endif %}

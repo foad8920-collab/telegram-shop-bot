@@ -629,11 +629,13 @@ async def supplier_buy_wallet(call: CallbackQuery, state: FSMContext) -> None:
             ("It will be verified by the administration." if get_current_locale() == "en" else "سيتم التحقق بواسطة الادارة."),
         ]
 
+    _notice_lines = ["الدفع بالريال اليمني عبر المحفظة كون المحافظ تحسب الدولار بسعر 530 ريال للدولار الواحد", ""] if _txid_kind is None else []
     text = NL.join([
         f"<b>{_pm_display_name(pm)}</b>",
         "====================",
         (f"Amount due: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f"المبلغ المطلوب: <b>{_fmt(total)}</b>"),
         "",
+        *_notice_lines,
         ("<b>Account details:</b>" if get_current_locale() == "en" else "<b>بيانات الحساب:</b>"),
         *_account_lines,
         "",

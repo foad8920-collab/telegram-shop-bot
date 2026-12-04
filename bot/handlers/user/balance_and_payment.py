@@ -866,8 +866,9 @@ async def pay_manual_show_account(call: CallbackQuery, state: FSMContext):
     _account_block = "\n".join(account_info_display_lines(pm.name, pm.account_info))
 
     _entered_txt, _usd_txt = _topup_display(data)
+    _notice = "الدفع بالريال اليمني عبر المحفظة كون المحافظ تحسب الدولار بسعر 530 ريال للدولار الواحد\n\n" if _txid_kind is None else ""
     await call.message.edit_text(
-        ((f" <b>{_pm_display_name(pm)}</b>\n\n" + f" Amount: <b>{_entered_txt}</b>\n\n" + f" <b>Account number / Instructions:</b>\n" + f"{_account_block}\n\n" + f" {_instruction}") if get_current_locale() == "en" else (f" <b>{_pm_display_name(pm)}</b>\n\n" + f" المبلغ: <b>{_entered_txt}</b>\n\n" + f" <b>رقم الحساب / التعليمات:</b>\n" + f"{_account_block}\n\n" + f" {_instruction}")),
+        ((f" <b>{_pm_display_name(pm)}</b>\n\n" + f" Amount: <b>{_entered_txt}</b>\n\n" + f"{_notice}" + f" <b>Account number / Instructions:</b>\n" + f"{_account_block}\n\n" + f" {_instruction}") if get_current_locale() == "en" else (f" <b>{_pm_display_name(pm)}</b>\n\n" + f" المبلغ: <b>{_entered_txt}</b>\n\n" + f"{_notice}" + f" <b>رقم الحساب / التعليمات:</b>\n" + f"{_account_block}\n\n" + f" {_instruction}")),
         parse_mode="HTML"
     )
     await state.set_state(BalanceStates.waiting_receipt)

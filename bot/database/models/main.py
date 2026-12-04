@@ -524,6 +524,7 @@ class Supplier(Database.BASE):
     api_url: Mapped[str] = mapped_column(String(255), nullable=False)
     api_key: Mapped[str] = mapped_column(String(255), nullable=False)
     profit_margin: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=0)
+    currency_diff_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=10)
     style: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, default='primary')
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 
