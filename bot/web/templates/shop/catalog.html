@@ -108,14 +108,7 @@
     <input type="search" name="q" value="{{ q or '' }}" placeholder="ابحث عن منتج" maxlength="50">
     <button type="submit" class="search-icon" aria-label="بحث">🔍</button>
   </div>
-  {% if categories %}
-  <select name="category" aria-label="الفئة" onchange="this.form.submit()">
-    <option value="">كل الفئات</option>
-    {% for c in categories %}
-    <option value="{{ c }}"{% if category_filter == c %} selected{% endif %}>{{ c }}</option>
-    {% endfor %}
-  </select>
-  {% endif %}
+  {# v28: category dropdown removed — replaced by the .cat-row subscription buttons below #}
   <select name="sort" aria-label="الترتيب" onchange="this.form.submit()">
     <option value=""{% if not sort %} selected{% endif %}>الترتيب الافتراضي</option>
     <option value="price_asc"{% if sort == 'price_asc' %} selected{% endif %}>السعر: من الأقل</option>
@@ -126,16 +119,24 @@
   <button type="button" class="chip" id="favFilter" data-mon="favfilter">المفضلة</button>
   {% if supplier_filter %}<input type="hidden" name="supplier" value="{{ supplier_filter }}">{% endif %}
   {% if section %}<input type="hidden" name="section" value="{{ section }}">{% endif %}
+  {% if category_filter %}<input type="hidden" name="category" value="{{ category_filter }}">{% endif %}
 </form>
 {% if suppliers %}
 <div class="chips">
-  <a class="chip{% if not supplier_filter and not section %} active{% endif %}" href="/shop">كل المنتجات</a>
+  <a class="chip{% if not supplier_filter and not section and not category_filter %} active{% endif %}" href="/shop">كل المنتجات</a>
   {% for s in suppliers %}
   {% if s.is_local %}
   <a class="chip{% if section == 'local' %} active{% endif %}" href="/shop?section=local">{{ s.name }}</a>
   {% else %}
   <a class="chip{% if supplier_filter == s.id %} active{% endif %}" href="/shop?supplier={{ s.id }}">{{ s.name }}</a>
   {% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+{% if categories %}
+<div class="cat-row">
+  {% for c in categories %}
+  <a class="chip{% if category_filter == c %} active{% endif %}" href="/shop?category={{ c | urlencode }}">{{ c }}</a>
   {% endfor %}
 </div>
 {% endif %}

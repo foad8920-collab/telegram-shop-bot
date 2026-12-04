@@ -37,6 +37,9 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom, 0px))}
 .search select{flex:1 1 0;min-width:0}
 .chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
 .chip{white-space:nowrap}
+.cat-row{display:flex;gap:8px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none;-ms-overflow-style:none}
+.cat-row::-webkit-scrollbar{display:none}
+.cat-row .chip{flex:none}
 h1{font-size:20px}
 }
 @media (max-width:480px){
