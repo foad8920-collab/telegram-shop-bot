@@ -44,6 +44,8 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom, 0px))}
 .cat-row{flex:1;min-width:0}
 .cat-row::-webkit-scrollbar{display:none}
 .cat-row .chip{flex:none}
+.chips::-webkit-scrollbar{display:none}
+.chips .chip{flex:none}
 h1{font-size:20px}
 }
 @media (max-width:480px){
@@ -66,7 +68,7 @@ h2{font-size:18px;margin:26px 0 12px;border-bottom:1px solid var(--card-border);
 .search select{padding:10px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}
 .search button{padding:10px 18px;border-radius:8px;border:0;background:var(--accent-dark);color:#fff;font-size:15px;cursor:pointer}
 .search label{color:var(--muted);font-size:14px;display:flex;gap:6px;align-items:center}
-.chips{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
+.chips{display:flex;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;margin:14px 0 4px}
 .chip{padding:10px 16px;border:1px solid #3a5a8a;border-radius:20px;color:var(--text);font-size:15px;font-weight:700;background:#1b2c4a;font-family:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 [data-theme="light"] .chip{background:var(--card);border-color:var(--card-border)}
 .chip:hover{border-color:var(--accent);background:rgba(47,140,255,.10)}
