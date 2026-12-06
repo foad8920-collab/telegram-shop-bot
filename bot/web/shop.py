@@ -1980,30 +1980,43 @@ def _linkify_html(text: str) -> str:
     return _URL_RE.sub(_repl, safe)
 
 
-def _mask_urls(text: str):
-    """Replace each URL with a __LINKn__ placeholder; returns (masked, urls)."""
-    urls = []
+def _split_url_segments(text):
+    """Split text into (is_url, part) segments, URLs in original order."""
+    if not text:
+        return []
+    segments = []
+    pos = 0
+    for m in _URL_RE.finditer(text):
+        if m.start() > pos:
+            segments.append((False, text[pos:m.start()]))
+        segments.append((True, m.group(0)))
+        pos = m.end()
+    if pos < len(text):
+        segments.append((False, text[pos:]))
+    return segments
 
-    def _repl(m):
-        urls.append(m.group(0))
-        return "__LINK%d__" % (len(urls) - 1)
 
-    return _URL_RE.sub(_repl, text or ""), urls
-
-
-def _unmask_urls(text: str, urls) -> str:
-    """Restore __LINKn__ placeholders; append any URL whose placeholder vanished."""
-    out = text or ""
-    missing = []
-    for i, url in enumerate(urls):
-        ph = "__LINK%d__" % i
-        if ph in out:
-            out = out.replace(ph, url)
+async def _translate_segments(segments, source, target):
+    """Translate only the text segments; URLs pass through untouched."""
+    out = []
+    any_text = False
+    any_ok = False
+    for is_url, part in segments:
+        if is_url or not part.strip():
+            out.append(part)
+            continue
+        any_text = True
+        translated = await asyncio.to_thread(_translate_google, part, source, target)
+        if not translated:
+            translated = await asyncio.to_thread(_translate_mymemory, part, source, target)
+        if translated:
+            out.append(translated)
+            any_ok = True
         else:
-            missing.append(url)
-    if missing:
-        out = out.rstrip() + "\n" + "\n".join(missing)
-    return out
+            out.append(part)
+    if any_text and not any_ok:
+        return None
+    return "".join(out)
 
 
 def _translate_google(text, source, target):
@@ -2072,13 +2085,9 @@ async def shop_translate(request: Request):
     if key in _TRANSLATE_CACHE:
         _cached = _TRANSLATE_CACHE[key]
         return JSONResponse({"ok": True, "text": _cached, "html": _linkify_html(_cached), "target": target})
-    _masked, _urls = _mask_urls(text)
-    translated = await asyncio.to_thread(_translate_google, _masked, source, target)
-    if not translated:
-        translated = await asyncio.to_thread(_translate_mymemory, _masked, source, target)
+    translated = await _translate_segments(_split_url_segments(text), source, target)
     if not translated:
         return JSONResponse({"ok": False, "error": "تعذّرت الترجمة الآن — أعد المحاولة."})
-    translated = _unmask_urls(translated, _urls)
     if len(_TRANSLATE_CACHE) > 200:
         _TRANSLATE_CACHE.clear()
     _TRANSLATE_CACHE[key] = translated
