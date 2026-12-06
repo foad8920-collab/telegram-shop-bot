@@ -532,7 +532,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
     if supplier_telegram_bot:
-        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=f"https://t.me/{supplier_telegram_bot}", style="primary")])
+        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={product_external_id}" if product_external_id else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
     admin_kb_rows.append([
         InlineKeyboardButton(
             text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
@@ -744,7 +744,7 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(int(supplier_id), "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
     if supplier_telegram_bot:
-        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=f"https://t.me/{supplier_telegram_bot}", style="primary")])
+        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={product_external_id}" if product_external_id else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
     admin_kb_rows.append([
         InlineKeyboardButton(
             text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
@@ -944,7 +944,7 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(int(supplier_id), "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
     if supplier_telegram_bot:
-        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=f"https://t.me/{supplier_telegram_bot}", style="primary")])
+        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={product_external_id}" if product_external_id else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
     admin_kb_rows.append([
         InlineKeyboardButton(
             text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
