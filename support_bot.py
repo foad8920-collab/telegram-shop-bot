@@ -27,6 +27,7 @@ from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import CommandStart
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -47,6 +48,7 @@ logger = logging.getLogger("support_bot")
 
 # ===== المتغيرات العالمية =====
 bot: Optional[Bot] = None
+main_bot: Optional[Bot] = None
 dp: Optional[Dispatcher] = None
 router: Optional[Router] = None
 SUPPORT_GROUP_ID: int = 0
@@ -141,6 +143,112 @@ async def find_user_by_topic(topic_id: int) -> Optional[int]:
 # ============================================================
 #  بناء المعالجات
 # ============================================================
+async def _admin_open_customer(message: Message, target_raw: str) -> None:
+    """فتح محادثة مع عميل من رابط المراقبة (للمشرف فقط)."""
+    if bot is None:
+        await message.answer("البوت غير جاهز حاليًا.")
+        return
+    sender = message.from_user
+    if sender is None:
+        return
+    try:
+        target_id = int(target_raw)
+    except (TypeError, ValueError):
+        await message.answer("معرّف العميل غير صحيح.")
+        return
+    if target_id <= 0:
+        await message.answer("معرّف العميل غير صحيح.")
+        return
+    try:
+        member = await bot.get_chat_member(SUPPORT_GROUP_ID, sender.id)
+        if member.status not in ("creator", "administrator"):
+            await message.answer("هذه الميزة للمشرف فقط.")
+            return
+    except Exception:
+        await message.answer("هذه الميزة للمشرف فقط.")
+        return
+    topic_id = await get_user_topic(target_id)
+    if not topic_id:
+        full_name = ""
+        username = ""
+        try:
+            target_chat = await bot.get_chat(target_id)
+            full_name = getattr(target_chat, "full_name", "") or ""
+            username = getattr(target_chat, "username", "") or ""
+        except Exception:
+            pass
+        try:
+            topic = await bot.create_forum_topic(
+                chat_id=SUPPORT_GROUP_ID,
+                name=f"{full_name} | {target_id}" if full_name else f"عميل {target_id}",
+            )
+            topic_id = topic.message_thread_id
+        except Exception as e:
+            logger.exception("Failed to create topic for admin chat: %s", e)
+            await message.answer("تعذّر فتح المحادثة، حاول لاحقًا.")
+            return
+        await save_user_topic(target_id, topic_id, full_name, username)
+    group_numeric = str(SUPPORT_GROUP_ID).removeprefix("-100")
+    topic_url = f"https://t.me/c/{group_numeric}/{topic_id}"
+    kb = InlineKeyboardBuilder()
+    kb.row(InlineKeyboardButton(text="فتح المحادثة مع العميل", url=topic_url))
+    await message.answer(
+        f"محادثة مع العميل <code>{target_id}</code>.\n"
+        "اضغط الزر أدناه لفتح موضوعه في مجموعة الدعم واكتب رسالتك هناك.\n"
+        "سيصل ردك إلى العميل إذا كان قد بدأ محادثة مع @YemenServiceBot.",
+        reply_markup=kb.as_markup(),
+    )
+
+
+async def _deliver_via_main_bot(customer_id: int, message: Message) -> bool:
+    """إيصال رد المشرف للعميل عبر بوت المتجر (احتياطي).
+
+    يستخدم عندما لم يبدأ العميل بوت الدعم، فيرسل الرد عبر
+    @YemenSubscriptionsBot الذي بدأه العميل. يرجع True عند النجاح.
+    """
+    if main_bot is None:
+        return False
+    try:
+        if message.text:
+            await main_bot.send_message(customer_id, message.text)
+        elif message.photo:
+            await main_bot.send_photo(
+                customer_id, message.photo[-1].file_id,
+                caption=message.caption or "",
+            )
+        elif message.document:
+            await main_bot.send_document(
+                customer_id, message.document.file_id,
+                caption=message.caption or "",
+            )
+        elif message.video:
+            await main_bot.send_video(
+                customer_id, message.video.file_id,
+                caption=message.caption or "",
+            )
+        elif message.voice:
+            await main_bot.send_voice(
+                customer_id, message.voice.file_id,
+                caption=message.caption or "",
+            )
+        elif message.sticker:
+            await main_bot.send_sticker(customer_id, message.sticker.file_id)
+        elif message.animation:
+            await main_bot.send_animation(
+                customer_id, message.animation.file_id,
+                caption=message.caption or "",
+            )
+        else:
+            await main_bot.send_message(
+                customer_id,
+                "أرسل لك فريق الدعم رسالة. افتح بوت الدعم @YemenServiceBot لرؤيتها.",
+            )
+        return True
+    except Exception as e:
+        logger.exception("Main-bot delivery failed: %s", e)
+        return False
+
+
 def _setup_handlers(r: Router) -> None:
     """تسجيل كل المعالجات في الـ Router."""
 
@@ -149,6 +257,13 @@ def _setup_handlers(r: Router) -> None:
         """ترحيب بالعميل + زر بدء المحادثة."""
         user = message.from_user
         if not user:
+            return
+
+        # Admin deep link from monitoring: /start to_<user_id>
+        _parts = (message.text or "").split()
+        _payload = _parts[1] if len(_parts) > 1 else ""
+        if _payload.startswith("to_"):
+            await _admin_open_customer(message, _payload[3:])
             return
 
         kb = InlineKeyboardBuilder()
@@ -293,6 +408,12 @@ def _setup_handlers(r: Router) -> None:
                 message_id=message.message_id,
             )
             logger.info("Replied to customer %s", customer_id)
+        except (TelegramForbiddenError, TelegramBadRequest):
+            delivered = await _deliver_via_main_bot(customer_id, message)
+            if delivered:
+                logger.info("Replied to customer %s via main bot", customer_id)
+            else:
+                await message.reply(" فشل إرسال الرد للعميل: لم يبدأ العميل بوت الدعم ولا بوت المتجر.")
         except Exception as e:
             logger.exception("Failed to deliver reply: %s", e)
             await message.reply(f" فشل إرسال الرد للعميل: {e}")
@@ -303,7 +424,7 @@ def _setup_handlers(r: Router) -> None:
 # ============================================================
 async def main():
     """تشغيل بوت الدعم الفني."""
-    global bot, dp, router, SUPPORT_GROUP_ID
+    global bot, dp, router, SUPPORT_GROUP_ID, main_bot
 
     token = os.getenv("SUPPORT_BOT_TOKEN", "").strip()
     group_id_raw = os.getenv("SUPPORT_GROUP_ID", "0").strip()
@@ -328,6 +449,14 @@ async def main():
         token=token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
+    _main_token = os.getenv("TOKEN", "").strip()
+    if _main_token:
+        main_bot = Bot(
+            token=_main_token,
+            default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+        )
+    else:
+        logger.warning("TOKEN is not set — main-bot delivery fallback disabled.")
     dp = Dispatcher()
     router = Router()
     _setup_handlers(router)

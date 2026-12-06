@@ -24,6 +24,27 @@ def monitoring_chat_id():
         return None
 
 
+SUPPORT_BOT_USERNAME = "YemenServiceBot"
+
+
+def _support_name_link(user_id, name: str) -> str:
+    """اسم العميل كرابط قابل للضغط يفتح محادثة دعم معه.
+
+    يرجع رابطًا إلى بوت الدعم فقط للمعرّفات الحقيقية (أعداد موجبة)؛
+    أما معرّفات الزوار (g-...) أو البريد (سالبة) فيرجع الاسم نصًا عاديًا.
+    """
+    safe = html.escape(name)
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return safe
+    if uid <= 0:
+        return safe
+    return (
+        f'<a href="https://t.me/{SUPPORT_BOT_USERNAME}?start=to_{uid}">{safe}</a>'
+    )
+
+
 def format_monitoring_post(*, user_id, username=None, first_name=None,
                            action_ar, target=None, target_type=None):
     """One compact Arabic post for the private monitoring channel."""
@@ -36,7 +57,7 @@ def format_monitoring_post(*, user_id, username=None, first_name=None,
     user_line = "@" + username if username else "بدون معرف"
     lines = [
         "\U0001F441\uFE0F مراقبة نشاط",
-        "\U0001F464 الاسم: " + html.escape(name),
+        "\U0001F464 الاسم: " + _support_name_link(user_id, name),
         "\U0001F194 المعرف: <code>" + str(user_id) + "</code>",
         "\U0001F4AC اسم المستخدم: " + html.escape(user_line),
         "\U0001F4CB الإجراء: " + html.escape(action_ar),
