@@ -34,6 +34,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import html
 import json
 import logging
 import os
@@ -803,6 +804,7 @@ async def shop_local_detail(request: Request):
             item = {
                 "kind": "local", "id": sub.id, "name": sub.name,
                 "category": sub.category or "عام", "description": description,
+                "description_html": _linkify_html(description),
                 "supplier_name": None, "image_url": None,
                 "delivery_type": sub.delivery_type,
                 "delivery": _DELIVERY_LABELS.get(
@@ -853,6 +855,7 @@ async def shop_supplier_detail(request: Request):
             is_visible = bool(prod.is_visible)
             item = _supplier_card(prod, rates, supplier_name)
             item["description"] = description or "لا يوجد وصف."
+            item["description_html"] = _linkify_html(item["description"])
             item["share_url"] = str(request.url)
             item["buy"] = _supplier_buy_info(prod, rates)
             item["methods"] = await _wallet_methods(session)
@@ -1955,6 +1958,54 @@ _AR_RE = re.compile(r"[\u0600-\u06FF]")
 _TRANSLATE_CACHE = {}
 
 
+_URL_RE = re.compile(r"https?://[^\s<>\"']+")
+
+
+def _linkify_html(text: str) -> str:
+    """Escape text, then wrap http(s) URLs in clickable links."""
+    if not text:
+        return ""
+    safe = html.escape(text)
+
+    def _repl(m):
+        url = m.group(0)
+        trail = ""
+        while url and url[-1] in ".,;:!?)]":
+            trail = url[-1] + trail
+            url = url[:-1]
+        if not url:
+            return m.group(0)
+        return f'<a href="{url}" target="_blank" rel="noopener nofollow">{url}</a>{trail}'
+
+    return _URL_RE.sub(_repl, safe)
+
+
+def _mask_urls(text: str):
+    """Replace each URL with a __LINKn__ placeholder; returns (masked, urls)."""
+    urls = []
+
+    def _repl(m):
+        urls.append(m.group(0))
+        return "__LINK%d__" % (len(urls) - 1)
+
+    return _URL_RE.sub(_repl, text or ""), urls
+
+
+def _unmask_urls(text: str, urls) -> str:
+    """Restore __LINKn__ placeholders; append any URL whose placeholder vanished."""
+    out = text or ""
+    missing = []
+    for i, url in enumerate(urls):
+        ph = "__LINK%d__" % i
+        if ph in out:
+            out = out.replace(ph, url)
+        else:
+            missing.append(url)
+    if missing:
+        out = out.rstrip() + "\n" + "\n".join(missing)
+    return out
+
+
 def _translate_google(text, source, target):
     """Google Translate via its free gtx endpoint (POST avoids long URLs)."""
     try:
@@ -2019,16 +2070,19 @@ async def shop_translate(request: Request):
     source, target = ("ar", "en") if has_ar else ("en", "ar")
     key = (hashlib.sha256(text.encode("utf-8")).hexdigest()[:16], target)
     if key in _TRANSLATE_CACHE:
-        return JSONResponse({"ok": True, "text": _TRANSLATE_CACHE[key], "target": target})
-    translated = await asyncio.to_thread(_translate_google, text, source, target)
+        _cached = _TRANSLATE_CACHE[key]
+        return JSONResponse({"ok": True, "text": _cached, "html": _linkify_html(_cached), "target": target})
+    _masked, _urls = _mask_urls(text)
+    translated = await asyncio.to_thread(_translate_google, _masked, source, target)
     if not translated:
-        translated = await asyncio.to_thread(_translate_mymemory, text, source, target)
+        translated = await asyncio.to_thread(_translate_mymemory, _masked, source, target)
     if not translated:
         return JSONResponse({"ok": False, "error": "تعذّرت الترجمة الآن — أعد المحاولة."})
+    translated = _unmask_urls(translated, _urls)
     if len(_TRANSLATE_CACHE) > 200:
         _TRANSLATE_CACHE.clear()
     _TRANSLATE_CACHE[key] = translated
-    return JSONResponse({"ok": True, "text": translated, "target": target})
+    return JSONResponse({"ok": True, "text": translated, "html": _linkify_html(translated), "target": target})
 
 
 def _topup_admin_ids():

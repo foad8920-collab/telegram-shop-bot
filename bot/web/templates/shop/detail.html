@@ -30,7 +30,7 @@
       <button type="button" class="btn ghost" id="translateDesc" data-mon="ترجمة الوصف">🌐 ترجمة الوصف</button>
       </div>
     </div>
-    <p class="desc-body">{{ item.description }}</p>
+    {% if item.description_html %}<p class="desc-body">{{ item.description_html | safe }}</p>{% else %}<p class="desc-body">{{ item.description }}</p>{% endif %}
   </section>
   <script>
   (function () {
@@ -40,19 +40,20 @@
     var copyBtn = document.querySelector('.desc-head [data-copy]');
     function setCopy(t) { if (copyBtn) copyBtn.setAttribute("data-copy", t); }
     var original = body.textContent;
-    var translated = null, showing = false, busy = false;
+    var originalHtml = body.innerHTML;
+    var translated = null, translatedHtml = null, showing = false, busy = false;
     var label = "🌐 ترجمة الوصف";
     btn.addEventListener("click", function () {
       if (busy) return;
-      if (showing) { body.textContent = original; setCopy(original); btn.textContent = label; showing = false; return; }
-      if (translated) { body.textContent = translated; setCopy(translated); btn.textContent = "عرض الوصف الأصلي"; showing = true; return; }
+      if (showing) { body.innerHTML = originalHtml; setCopy(original); btn.textContent = label; showing = false; return; }
+      if (translated) { body.innerHTML = translatedHtml || translated; setCopy(translated); btn.textContent = "عرض الوصف الأصلي"; showing = true; return; }
       busy = true;
       btn.textContent = "جارٍ الترجمة...";
       fetch("/shop/translate", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text: original})})
         .then(function (r) { return r.json(); })
         .then(function (d) {
           busy = false;
-          if (d.ok && d.text) { translated = d.text; body.textContent = translated; setCopy(translated); btn.textContent = "عرض الوصف الأصلي"; showing = true; }
+          if (d.ok && d.text) { translated = d.text; translatedHtml = d.html || d.text; body.innerHTML = translatedHtml; setCopy(translated); btn.textContent = "عرض الوصف الأصلي"; showing = true; }
           else { btn.textContent = "تعذّرت الترجمة — أعد المحاولة"; setTimeout(function () { btn.textContent = label; }, 2500); }
         })
         .catch(function () { busy = false; btn.textContent = "تعذّرت الترجمة — أعد المحاولة"; setTimeout(function () { btn.textContent = label; }, 2500); });
