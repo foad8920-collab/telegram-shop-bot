@@ -1997,7 +1997,7 @@ def _split_url_segments(text):
 
 
 async def _translate_segments(segments, source, target):
-    """Translate only the text segments; URLs pass through untouched."""
+    """Translate only the text segments; URLs pass through untouched. Translators strip leading/trailing whitespace, so it is kept aside and restored. Otherwise line breaks around links are lost."""
     out = []
     any_text = False
     any_ok = False
@@ -2006,11 +2006,14 @@ async def _translate_segments(segments, source, target):
             out.append(part)
             continue
         any_text = True
-        translated = await asyncio.to_thread(_translate_google, part, source, target)
+        lead = part[: len(part) - len(part.lstrip())]
+        core = part.strip()
+        trail = part[len(part.rstrip()):]
+        translated = await asyncio.to_thread(_translate_google, core, source, target)
         if not translated:
-            translated = await asyncio.to_thread(_translate_mymemory, part, source, target)
-        if translated:
-            out.append(translated)
+            translated = await asyncio.to_thread(_translate_mymemory, core, source, target)
+        if translated and translated.strip():
+            out.append(lead + translated.strip() + trail)
             any_ok = True
         else:
             out.append(part)
