@@ -886,6 +886,28 @@ async def _favicon(request: Request):
         return FileResponse(path, media_type="image/png")
     return Response(status_code=404)
 
+async def _help_img(request: Request):
+    """Serve a help-page screenshot from bot/web/static/help/. Only the
+    exact screenshot names are served; anything that tries to leave the
+    folder (or is not an image) is a 404."""
+    name = request.path_params.get("name") or ""
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    media = {"png": "image/png", "jpg": "image/jpeg",
+             "jpeg": "image/jpeg", "webp": "image/webp"}
+    if (
+        not name
+        or "/" in name
+        or "\\" in name
+        or name.startswith(".")
+        or ext not in media
+    ):
+        return Response(status_code=404)
+    base_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "static", "help"))
+    path = os.path.realpath(os.path.join(base_dir, name))
+    if not path.startswith(base_dir + os.sep) or not os.path.exists(path):
+        return Response(status_code=404)
+    return FileResponse(path, media_type=media[ext])
+
 # --- Shop login (Telegram Login Widget) -------------------------------------
 # The widget (base.html) redirects here with the Telegram user data.
 # Verification follows core.telegram.org/widgets/login: the data-check-string
@@ -3720,6 +3742,26 @@ async def shop_rules(request: Request):
         resp.set_cookie(_GUEST_COOKIE, _rules_gid, max_age=_GUEST_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
     return resp
 
+async def shop_help(request: Request):
+    """Public help page: three tabs (support, wallet top-up, buying a
+    product) with bilingual step-by-step guides and screenshots. No login
+    required — the guides are for everyone."""
+    _help_auth = _shop_auth(request)
+    _help_gid = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
+    _help_new = _help_gid is None
+    if _help_new:
+        _help_gid = "g-" + os.urandom(4).hex()
+    if _help_auth:
+        _monitor_site(_help_auth, "فتح المساعدة")
+    else:
+        _monitor_guest(_help_gid, "فتح المساعدة")
+    resp = templates.TemplateResponse(request, "shop/help.html", {
+        "title": "المساعدة", "auth": _help_auth,
+    })
+    if _help_new:
+        resp.set_cookie(_GUEST_COOKIE, _help_gid, max_age=_GUEST_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
+    return resp
+
 
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
@@ -3732,6 +3774,7 @@ shop_routes = [
     Route("/shop/product/supplier/{supplier_id:int}/{product_id:int}",
           shop_supplier_detail, methods=["GET", "HEAD"]),
     Route("/favicon.ico", _favicon, methods=["GET", "HEAD"]),
+    Route("/help-img/{name}", _help_img, methods=["GET", "HEAD"]),
     Route("/shop/auth/telegram", shop_auth_telegram, methods=["GET"]),
     Route("/shop/auth/logout", shop_auth_logout, methods=["GET"]),
     Route("/shop/login", shop_login, methods=["GET", "HEAD"]),
@@ -3752,6 +3795,7 @@ shop_routes = [
     Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}/photo", shop_buy_supplier_photo, methods=["POST"]),
     Route("/shop/account", shop_account, methods=["GET", "HEAD"]),
     Route("/shop/rules", shop_rules, methods=["GET", "HEAD"]),
+    Route("/shop/help", shop_help, methods=["GET", "HEAD"]),
     Route("/shop/settings", shop_settings, methods=["GET"]),
     Route("/shop/settings/login", shop_settings_login, methods=["GET"]),
     Route("/shop/settings/login", shop_settings_login_post, methods=["POST"]),

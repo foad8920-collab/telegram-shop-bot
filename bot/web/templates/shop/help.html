@@ -1,0 +1,124 @@
+{% extends "shop/base.html" %}
+{% block content %}
+<style>
+.help-lang{display:flex;gap:8px;margin:0 0 12px}
+.help-lang-btn{flex:1;min-height:44px;padding:10px 14px;border-radius:10px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:15px;font-weight:700;font-family:inherit;cursor:pointer}
+.help-lang-btn.active{background:var(--accent-dark);border-color:var(--accent-dark);color:#fff}
+.help-tabs{display:flex;gap:8px;margin:0 0 16px}
+.help-tab{flex:1;min-width:0;min-height:44px;padding:10px 6px;border-radius:10px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:15px;font-weight:700;font-family:inherit;cursor:pointer;white-space:nowrap}
+.help-tab.active{background:var(--accent-dark);border-color:var(--accent-dark);color:#fff}
+.help-panel{display:none}
+.help-panel.active{display:block}
+.help-intro{color:var(--muted);font-size:15px;line-height:1.9;margin:0 0 14px}
+.help-steps{margin:0;padding-inline-start:22px;display:grid;gap:16px}
+.help-steps li{font-size:15px;line-height:1.9}
+.help-img{display:block;max-width:100%;border-radius:12px;border:1px solid var(--card-border);margin:10px auto 2px}
+.help-note{background:rgba(212,160,23,.10);border:1px solid rgba(212,160,23,.45);border-radius:10px;padding:12px 14px;font-size:14px;line-height:1.9;margin:16px 0 0}
+@media(max-width:480px){.help-tab{font-size:13px;padding:10px 2px}}
+</style>
+<h1 id="helpTitle" data-ar="❓ المساعدة" data-en="❓ Help">❓ المساعدة</h1>
+<div class="help-lang">
+<button type="button" class="help-lang-btn active" data-lang="ar">العربية</button>
+<button type="button" class="help-lang-btn" data-lang="en">English</button>
+</div>
+<div class="help-tabs" role="tablist">
+<button type="button" class="help-tab active" data-tab="support" data-ar="💬 الدعم الفني" data-en="💬 Support">💬 الدعم الفني</button>
+<button type="button" class="help-tab" data-tab="wallet" data-ar="👛 شحن المحفظة" data-en="👛 Top Up Wallet">👛 شحن المحفظة</button>
+<button type="button" class="help-tab" data-tab="buy" data-ar="🛒 شراء منتج" data-en="🛒 Buy a Product">🛒 شراء منتج</button>
+</div>
+<section class="help-panel active" data-tab="support" data-lang="ar" dir="rtl">
+<p class="help-intro">وصلت لمشكلة أو عندك سؤال؟ تواصل مع الدعم وسيتم توجيهك خطوة بخطوة.</p>
+<ol class="help-steps">
+<li>اضغط زر «الدعم الفني» في الموقع أو افتح بوت الدعم، وابدأ المحادثة.</li>
+<li>اكتب رسالة واحدة فيها: رقم الطلب (إن وجد)، واسم المنتج، ووصف المشكلة بكلمات بسيطة.</li>
+<li>أرفق لقطة شاشة للمشكلة إن استطعت، فهي تختصر وقت الحل.</li>
+<li>انتظر الرد في نفس المحادثة. محادثتك خاصة: لا يراها أي عميل آخر، ولكل عميل محادثة مستقلة.</li>
+</ol>
+<div class="help-note">تنبيه: لا ترسل كلمة المرور أو بيانات الدفع الكاملة في محادثة الدعم. الدعم لا يطلبها أبدا.</div>
+</section>
+<section class="help-panel" data-tab="support" data-lang="en" dir="ltr">
+<p class="help-intro">Stuck or have a question? Contact support and you will be guided step by step.</p>
+<ol class="help-steps">
+<li>Tap the Support button on the site or open the support bot and start the conversation.</li>
+<li>Send one message with: your order number (if any), the product name, and a simple description of the problem.</li>
+<li>Attach a screenshot of the problem if you can — it makes solving it faster.</li>
+<li>Wait for the reply in the same conversation. Your chat is private: no other customer can see it, and every customer has a separate conversation.</li>
+</ol>
+<div class="help-note">Note: Never send your password or full payment details in a support chat. Support will never ask for them.</div>
+</section>
+<section class="help-panel" data-tab="wallet" data-lang="ar" dir="rtl">
+<p class="help-intro">اشحن محفظتك مرة واحدة، ثم اشتر أي منتج برصيدك مباشرة بدون تكرار التحويل.</p>
+<ol class="help-steps">
+<li>افتح صفحة «المحفظة» من القائمة بعد تسجيل الدخول.<img class="help-img" src="/help-img/wallet-01-open.png" alt="صفحة المحفظة" loading="lazy"></li>
+<li>اختر مبلغ الشحن. يمكنك الإدخال بالدولار أو الريال اليمني أو الريال السعودي، ويُحفظ رصيدك بالدولار.<img class="help-img" src="/help-img/wallet-02-amount.png" alt="اختيار مبلغ الشحن والعملة" loading="lazy"></li>
+<li>اختر طريقة الدفع التي تناسبك: تحويل عبر محفظة يمنية، أو Binance، أو عملة رقمية (USDT).<img class="help-img" src="/help-img/wallet-03-method.png" alt="اختيار طريقة الدفع" loading="lazy"></li>
+<li>نفذ التحويل إلى البيانات التي تظهر لك في صفحة الشحن نفسها. الأرقام والعناوين تظهر هناك فقط حتى تكون دائما محدثة.</li>
+<li>أكمل الإثبات: للمحافظ اليمنية ارفع صورة السند، ولـ Binance والعملات الرقمية أدخل رقم العملية (TxID) كما هو.<img class="help-img" src="/help-img/wallet-04-proof.png" alt="رفع السند أو إدخال TxID" loading="lazy"></li>
+<li>انتظر مراجعة الطلب وموافقته، ثم يظهر الرصيد في محفظتك وتستطيع الشراء به فورا.<img class="help-img" src="/help-img/wallet-05-balance.png" alt="الرصيد ظاهر بعد الشحن" loading="lazy"></li>
+</ol>
+<div class="help-note">ملاحظة مهمة تظهر فوق رقم المحفظة في صفحة الشحن، وتُذكر هنا بنفس النص: «الدفع بالريال اليمني عبر المحفظة كون المحافظ تحسب الدولار بسعر 530 ريال للدولار الواحد»</div>
+<div class="help-note">تنبيه: كل رقم عملية (TxID) يُستخدم مرة واحدة فقط، فلا تعيد استخدام رقم عملية قديم.</div>
+</section>
+<section class="help-panel" data-tab="wallet" data-lang="en" dir="ltr">
+<p class="help-intro">Top up your wallet once, then buy any product with your balance without repeating the transfer.</p>
+<ol class="help-steps">
+<li>Open the Wallet page from the menu after signing in.<img class="help-img" src="/help-img/wallet-01-open.png" alt="Wallet page" loading="lazy"></li>
+<li>Choose the top-up amount. You can enter it in US dollars, Yemeni rials or Saudi riyals; your balance is stored in dollars.<img class="help-img" src="/help-img/wallet-02-amount.png" alt="Choosing the top-up amount and currency" loading="lazy"></li>
+<li>Choose the payment method that suits you: a Yemeni wallet transfer, Binance, or crypto (USDT).<img class="help-img" src="/help-img/wallet-03-method.png" alt="Choosing the payment method" loading="lazy"></li>
+<li>Send the transfer to the details shown on the top-up page itself. Numbers and addresses appear only there so they are always up to date.</li>
+<li>Complete the proof: for Yemeni wallets upload the receipt photo; for Binance and crypto enter the transaction ID (TxID) exactly as shown.<img class="help-img" src="/help-img/wallet-04-proof.png" alt="Uploading the receipt or entering the transaction ID" loading="lazy"></li>
+<li>Wait for the request to be reviewed and approved; the balance then appears in your wallet and you can buy with it right away.<img class="help-img" src="/help-img/wallet-05-balance.png" alt="Balance shown after the top-up" loading="lazy"></li>
+</ol>
+<div class="help-note">Note: Each transaction ID (TxID) can be used only once. Do not reuse an old transaction ID.</div>
+</section>
+<section class="help-panel" data-tab="buy" data-lang="ar" dir="rtl">
+<p class="help-intro">التصفح مفتوح للجميع، والتسجيل مطلوب عند الشراء فقط.</p>
+<ol class="help-steps">
+<li>تصفح المتجر أو ابحث باسم الخدمة (مثل ChatGPT أو Gemini) واختر المنتج المناسب، واقرأ وصفه وسعره ومدته.<img class="help-img" src="/help-img/buy-01-product.png" alt="صفحة منتج وسعرها وزر شراء" loading="lazy"></li>
+<li>اضغط «شراء». إن لم تكن مسجلا، أنشئ حسابك أو سجل دخولك أولا.</li>
+<li>اختر طريقة الدفع: برصيد المحفظة إن كان رصيدك يكفي، أو شراء مباشر بتحويل جديد (صورة سند للمحافظ اليمنية، أو TxID لـ Binance والعملات الرقمية).<img class="help-img" src="/help-img/buy-02-method.png" alt="اختيار الدفع بالرصيد أو مباشر" loading="lazy"></li>
+<li>أكد الطلب وتابع حالته من صفحة «طلباتي».<img class="help-img" src="/help-img/buy-03-status.png" alt="حالة الطلب في «طلباتي»" loading="lazy"></li>
+<li>للمنتجات التي تحتاج بيانات منك (مثل بريدك الإلكتروني) ستظهر حالة «بانتظار بياناتك» — املأ النموذج، ثم تصبح الحالة «قيد التفعيل».<img class="help-img" src="/help-img/buy-04-data-form.png" alt="نموذج إرسال البيانات — حالة «بانتظار بياناتك»" loading="lazy"></li>
+<li>عند اكتمال التفعيل تصبح الحالة «تم التسليم» وتجد بيانات اشتراكك في صفحة الطلب.<img class="help-img" src="/help-img/buy-05-delivered.png" alt="حالة «تم التسليم» وبيانات الاشتراك" loading="lazy"></li>
+</ol>
+<div class="help-note">تنبيه: «تمت الموافقة» لا تعني «تم التسليم». لا تعتبر طلبك مكتملا إلا عندما ترى حالة «تم التسليم».</div>
+</section>
+<section class="help-panel" data-tab="buy" data-lang="en" dir="ltr">
+<p class="help-intro">Browsing is open to everyone; an account is required only when you buy.</p>
+<ol class="help-steps">
+<li>Browse the shop or search by service name (for example ChatGPT or Gemini), choose the right product, and read its description, price and duration.<img class="help-img" src="/help-img/buy-01-product.png" alt="Product page with its price and buy button" loading="lazy"></li>
+<li>Tap Buy. If you are not signed in, create your account or sign in first.</li>
+<li>Choose how to pay: with your wallet balance if it covers the price, or with a direct new transfer (a receipt photo for Yemeni wallets, or a TxID for Binance and crypto).<img class="help-img" src="/help-img/buy-02-method.png" alt="Choosing wallet balance or direct payment" loading="lazy"></li>
+<li>Confirm the order and follow its status on the My Orders page.<img class="help-img" src="/help-img/buy-03-status.png" alt="Order status on the My Orders page" loading="lazy"></li>
+<li>For products that need details from you (such as your email), the status shows Waiting for your details — complete the form, and the status becomes Activating.<img class="help-img" src="/help-img/buy-04-data-form.png" alt="Data form — Waiting for your details" loading="lazy"></li>
+<li>When activation is complete, the status becomes Delivered and your subscription details appear on the order page.<img class="help-img" src="/help-img/buy-05-delivered.png" alt="Delivered status and subscription details" loading="lazy"></li>
+</ol>
+<div class="help-note">Note: Approved does not mean Delivered. Your order is complete only when the status shows Delivered.</div>
+</section>
+<script>
+(function(){
+  var lang='ar', tab='support';
+  function paint(){
+    var i, els;
+    els=document.querySelectorAll('.help-lang-btn');
+    for(i=0;i<els.length;i++){els[i].classList.toggle('active', els[i].getAttribute('data-lang')===lang);}
+    els=document.querySelectorAll('.help-tab');
+    for(i=0;i<els.length;i++){
+      els[i].classList.toggle('active', els[i].getAttribute('data-tab')===tab);
+      els[i].textContent=els[i].getAttribute('data-'+lang);
+    }
+    var t=document.getElementById('helpTitle');
+    if(t){t.textContent=t.getAttribute('data-'+lang);}
+    els=document.querySelectorAll('.help-panel');
+    for(i=0;i<els.length;i++){
+      els[i].classList.toggle('active', els[i].getAttribute('data-tab')===tab && els[i].getAttribute('data-lang')===lang);
+    }
+  }
+  var lb=document.querySelectorAll('.help-lang-btn');
+  for(var a=0;a<lb.length;a++){lb[a].addEventListener('click',function(){lang=this.getAttribute('data-lang');paint();});}
+  var tb=document.querySelectorAll('.help-tab');
+  for(var b=0;b<tb.length;b++){tb[b].addEventListener('click',function(){tab=this.getAttribute('data-tab');paint();});}
+  paint();
+})();
+</script>
+{% endblock %}
