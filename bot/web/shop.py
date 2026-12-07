@@ -757,6 +757,16 @@ async def shop_catalog(request: Request):
 
     ticker_items = await _site_ticker_items()
 
+    visitor_new = False
+    if not request.cookies.get(_VISIT_COOKIE):
+        try:
+            async with Database().session() as _vs:
+                await _visitor_bump(_vs)
+                await _vs.commit()
+            visitor_new = True
+        except Exception:
+            logger.exception("visitor counter bump failed")
+
     resp = templates.TemplateResponse(
         request, "shop/catalog.html",
         {"title": "منصة اليمن الإلكترونية", "error": None,
@@ -773,6 +783,8 @@ async def shop_catalog(request: Request):
         resp.set_cookie(_MON_COOKIE, str(int(time.time())), max_age=_MON_VISIT_TTL, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
     if _guest_new:
         resp.set_cookie(_GUEST_COOKIE, _guest_id, max_age=_GUEST_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
+    if visitor_new:
+        resp.set_cookie(_VISIT_COOKIE, "1", max_age=_VISIT_COOKIE_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
     return resp
 
 
@@ -1293,7 +1305,9 @@ async def _site_settings_dict(session):
     rows = (await session.execute(
         text("SELECT name, value FROM site_settings"))).all()
     d = {"maintenance_mode": "0", "maintenance_message": "",
-         "announcement_text": "", "ticker_enabled": "1"}
+         "announcement_text": "", "ticker_enabled": "1",
+         "visitor_total": "0", "visitor_today": "0",
+         "visitor_today_date": "", "visitor_show": "0"}
     for name, value in rows:
         if name in d:
             d[name] = value if value is not None else ""
@@ -1305,6 +1319,30 @@ async def _set_site_setting(session, name, value):
         text("INSERT INTO site_settings (name, value) VALUES (:name, :value) "
              "ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value"),
         {"name": name, "value": value})
+
+
+_VISIT_COOKIE = "shop_counted"
+_VISIT_COOKIE_MAX_AGE = 86400  # 1 day: count a browser once per day
+
+
+def _safe_int(value):
+    try:
+        return int(value or "0")
+    except (TypeError, ValueError):
+        return 0
+
+
+async def _visitor_bump(session):
+    """Count one new visitor (once per browser per day, via cookie)."""
+    today = datetime.now(timezone.utc).date().isoformat()
+    settings = await _site_settings_dict(session)
+    total = _safe_int(settings.get("visitor_total"))
+    today_count = _safe_int(settings.get("visitor_today"))
+    if settings.get("visitor_today_date") != today:
+        today_count = 0
+    await _set_site_setting(session, "visitor_total", str(total + 1))
+    await _set_site_setting(session, "visitor_today", str(today_count + 1))
+    await _set_site_setting(session, "visitor_today_date", today)
 
 
 async def _service_buttons(session):
@@ -1327,7 +1365,9 @@ async def _replace_service_buttons(session, pairs):
 async def _site_ui_ctx(session):
     settings = await _site_settings_dict(session)
     return {"site_banner": settings.get("announcement_text", ""),
-            "ticker_enabled": settings.get("ticker_enabled", "1") == "1"}
+            "ticker_enabled": settings.get("ticker_enabled", "1") == "1",
+            "visitor_show": settings.get("visitor_show", "0") == "1",
+            "visitor_total": settings.get("visitor_total", "0")}
 
 
 async def _maintenance_response(request, session):
@@ -1403,6 +1443,7 @@ async def shop_settings_save(request: Request):
     form = await request.form()
     maintenance_mode = "1" if "maintenance_enabled" in form else "0"
     ticker_enabled = "1" if "ticker_enabled" in form else "0"
+    visitor_show = "1" if "visitor_show" in form else "0"
     maintenance_message = (form.get("maintenance_message") or "").strip()
     announcement_text = (form.get("announcement_text") or "").strip()
     labels = form.getlist("btn_label")
@@ -1419,6 +1460,7 @@ async def shop_settings_save(request: Request):
         await _set_site_setting(session, "maintenance_message", maintenance_message)
         await _set_site_setting(session, "announcement_text", announcement_text)
         await _set_site_setting(session, "ticker_enabled", ticker_enabled)
+        await _set_site_setting(session, "visitor_show", visitor_show)
         await _replace_service_buttons(session, pairs)
         await session.commit()
     return RedirectResponse("/shop/settings?saved=1", status_code=303)

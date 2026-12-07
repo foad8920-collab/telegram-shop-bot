@@ -257,6 +257,7 @@ body.favs-only .card:not(.fav-on){display:none}
   الأسعار بالدولار الأمريكي والريال السعودي والريال اليمني.
   الشراء من الموقع قادم قريباً  للشراء الآن:
   <a href="https://t.me/YemenSubscriptionsBot">بوت التليجرام @YemenSubscriptionsBot</a>
+  {% if visitor_show is defined and visitor_show %}<div>👥 زوار المتجر: {{ visitor_total }}</div>{% endif %}
 </footer>
 <nav class="bottomnav">
 <a href="/shop" class="{% if request.url.path == '/shop' %}active{% endif %}"><span class="ico">🛒</span><span>المتجر</span></a>

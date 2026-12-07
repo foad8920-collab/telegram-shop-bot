@@ -31,6 +31,12 @@
 <label><input type="checkbox" name="ticker_enabled" value="1"{% if settings.ticker_enabled == "1" %} checked{% endif %}> إظهار شريط الإشعارات</label>
 </div>
 <div class="set-sec">
+<h2>عداد الزوار</h2>
+<p>إجمالي الزوار: <b>{{ settings.visitor_total }}</b> — زوار اليوم: <b>{{ settings.visitor_today }}</b></p>
+<label><input type="checkbox" name="visitor_show" value="1"{% if settings.visitor_show == "1" %} checked{% endif %}> إظهار عداد الزوار للزوار في أسفل المتجر</label>
+<p style="color:var(--muted);font-size:13px">العداد يحسب كل متصفح مرة واحدة في اليوم، وهو مخفي عن الزوار حتى تفعّل الخيار أعلاه.</p>
+</div>
+<div class="set-sec">
 <h2>أزرار الخدمات</h2>
 <div id="btnRows">
 {% for b in buttons %}
