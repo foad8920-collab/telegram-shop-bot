@@ -1972,10 +1972,12 @@ async def shop_monitor_beacon(request: Request):
 
 # --- Description translation (v22) -------------------------------------------
 # POST /shop/translate: translate a product description with Google
-# Translate (free gtx endpoint, no key) and fall back to MyMemory.
-# The description is public text, so no login is needed. Results are
-# cached in memory by (text hash, target) so a product is translated
-# once per process.
+# Translate a description. Order: DeepL (official API, needs the
+# DEEPL_API_KEY env var; free tier, no card) first when a key is set,
+# then Google's free gtx endpoint (retried: it rate-limits and blocks
+# data-centre IPs), then MyMemory. The description is public text, so
+# no login is needed. Results are cached in memory by (text hash,
+# target) so a product is translated once per process.
 _AR_RE = re.compile(r"[\u0600-\u06FF]")
 _TRANSLATE_CACHE = {}
 
@@ -2031,7 +2033,9 @@ async def _translate_segments(segments, source, target):
         lead = part[: len(part) - len(part.lstrip())]
         core = part.strip()
         trail = part[len(part.rstrip()):]
-        translated = await asyncio.to_thread(_translate_google, core, source, target)
+        translated = await asyncio.to_thread(_translate_deepl, core, source, target)
+        if not translated:
+            translated = await asyncio.to_thread(_translate_google, core, source, target)
         if not translated:
             translated = await asyncio.to_thread(_translate_mymemory, core, source, target)
         if translated and translated.strip():
@@ -2044,53 +2048,107 @@ async def _translate_segments(segments, source, target):
     return "".join(out)
 
 
-def _translate_google(text, source, target):
-    """Google Translate via its free gtx endpoint (POST avoids long URLs)."""
+def _deepl_key():
+    """DeepL API Free key from the environment (empty = not configured)."""
+    return (os.environ.get("DEEPL_API_KEY") or "").strip()
+
+
+def _translate_deepl(text, source, target):
+    """DeepL API Free (official, keyed). Free tier: 500k chars/month, no
+    card. Free keys must use the api-free host (pro keys use api.deepl.com)."""
+    key = _deepl_key()
+    if not key:
+        return None
     try:
-        body = urlencode({"q": text}).encode("utf-8")
+        body = urlencode({
+            "text": text,
+            "source_lang": source.upper(),
+            "target_lang": target.upper(),
+        }).encode("utf-8")
         req = urllib.request.Request(
-            "https://translate.googleapis.com/translate_a/single"
-            "?client=gtx&sl=%s&tl=%s&dt=t" % (source, target),
+            "https://api-free.deepl.com/v2/translate",
             data=body, method="POST",
             headers={"Content-Type": "application/x-www-form-urlencoded",
+                     "Authorization": "DeepL-Auth-Key " + key,
                      "User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=12) as resp:
+        with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        parts = [seg[0] for seg in (data[0] if data else []) if seg and seg[0]]
-        out = "".join(parts).strip()
+        items = data.get("translations") or []
+        if not items:
+            return None
+        out = (items[0].get("text") or "").strip()
         return out or None
     except Exception:
         return None
 
-
-def _translate_mymemory(text, source, target):
-    """MyMemory fallback, in <=450-char chunks (anonymous limit)."""
-    try:
-        chunks, rest = [], text
-        while len(rest) > 450:
-            cut = rest.rfind("\n", 0, 450)
-            if cut < 100:
-                cut = rest.rfind(". ", 0, 450)
-            if cut < 100:
-                cut = 449
-            chunks.append(rest[:cut + 1])
-            rest = rest[cut + 1:].lstrip()
-        if rest:
-            chunks.append(rest)
-        outs = []
-        for chunk in chunks:
-            url = ("https://api.mymemory.translated.net/get?q=%s&langpair=%s|%s"
-                   % (quote(chunk), source, target))
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+def _translate_google(text, source, target):
+    """Google Translate via its free gtx endpoint (POST avoids long URLs).
+    Retried with back-off: the endpoint rate-limits (429) and blocks
+    data-centre IPs with a 'Sorry' page, so a single attempt often fails."""
+    for attempt in (0, 1, 2):
+        try:
+            body = urlencode({"q": text}).encode("utf-8")
+            req = urllib.request.Request(
+                "https://translate.googleapis.com/translate_a/single"
+                "?client=gtx&sl=%s&tl=%s&dt=t" % (source, target),
+                data=body, method="POST",
+                headers={"Content-Type": "application/x-www-form-urlencoded",
+                         "User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=12) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            out = ((data.get("responseData") or {}).get("translatedText") or "").strip()
-            if not out or "QUERY LENGTH LIMIT" in out.upper():
-                return None
-            outs.append(out)
-        return "".join(outs).strip() or None
-    except Exception:
-        return None
+            # A block page is HTML, not the expected JSON list; treat a
+            # wrong shape as failure so the retry / fallback can run.
+            if not isinstance(data, list) or not data or not isinstance(data[0], list):
+                raise ValueError("unexpected google response")
+            parts = [seg[0] for seg in data[0] if seg and seg[0]]
+            out = "".join(parts).strip()
+            if out:
+                return out
+            raise ValueError("empty google translation")
+        except Exception:
+            if attempt < 2:
+                time.sleep(1 + 2 * attempt)
+    return None
+
+
+
+def _translate_mymemory(text, source, target):
+    """MyMemory fallback, in <=450-char chunks (anonymous limit).
+    A quota-exhausted reply is a warning string, not a translation, so
+    it is detected and treated as failure. Retried once on 429."""
+    for attempt in (0, 1):
+        try:
+            chunks, rest = [], text
+            while len(rest) > 450:
+                cut = rest.rfind("\n", 0, 450)
+                if cut < 100:
+                    cut = rest.rfind(". ", 0, 450)
+                if cut < 100:
+                    cut = 449
+                chunks.append(rest[:cut + 1])
+                rest = rest[cut + 1:].lstrip()
+            if rest:
+                chunks.append(rest)
+            outs = []
+            for chunk in chunks:
+                url = ("https://api.mymemory.translated.net/get?q=%s&langpair=%s|%s"
+                       % (quote(chunk), source, target))
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                out = ((data.get("responseData") or {}).get("translatedText") or "").strip()
+                if (not out or "QUERY LENGTH LIMIT" in out.upper()
+                        or "MYMEMORY WARNING" in out.upper()
+                        or "USED ALL AVAILABLE FREE TRANSLATIONS" in out.upper()):
+                    return None
+                outs.append(out)
+            result = "".join(outs).strip()
+            return result or None
+        except Exception:
+            if attempt < 1:
+                time.sleep(2)
+    return None
+
 
 
 async def shop_translate(request: Request):
