@@ -19,6 +19,9 @@ a{color:var(--accent);text-decoration:none}
 .theme-btn{margin-inline-start:auto;padding:8px 14px;border-radius:20px;border:1px solid var(--card-border);background:var(--card);color:var(--text);cursor:pointer;font-size:14px}.auth{display:none;align-items:center;gap:10px;margin-inline-start:auto}.auth-name{font-weight:700}.auth-balance{color:var(--muted);font-size:14px}.auth-logout{color:var(--muted);font-size:14px}.mobile-balance{display:none}.wallet-form input[type=number],.wallet-form input[type=text]{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}.wallet-form select{padding:10px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}.wallet-form input[type=file]{flex:1;min-width:160px;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}[data-theme="light"] .wallet-form input[type=number],[data-theme="light"] .wallet-form input[type=text],[data-theme="light"] .wallet-form select{background:#fff;color:var(--text)}
 .wrap{max-width:1100px;margin:0 auto;padding:16px 20px 40px}.layout{display:flex;gap:20px;max-width:1400px;margin:0 auto;padding:16px 20px 40px;align-items:flex-start}.sidebar{width:230px;flex:none;position:sticky;top:16px;display:flex;flex-direction:column}.side-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;margin-bottom:12px}.side-brand img{width:38px;height:38px;border-radius:50%}.side-link{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;color:var(--text);text-decoration:none;font-size:15px;background:#16263f;border:1px solid #2a3f5f}
 [data-theme="light"] .side-link{background:var(--card);border-color:var(--card-border)}.side-link:hover{background:rgba(47,140,255,.12)}.side-link.active{background:var(--accent-dark);color:#fff}.content{flex:1;min-width:0}.side-card{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:14px}.side-account{margin-bottom:12px}.side-name{font-weight:700;font-size:17px;margin-bottom:8px}.side-balance{font-size:14px;color:var(--muted);line-height:1.8}.side-logout{display:inline-block;margin-top:8px;color:var(--text);font-size:14px;padding:7px 14px;border:1px solid var(--card-border);border-radius:8px;background:var(--card)}.side-login-title{font-weight:700;font-size:15px;margin-bottom:10px}.side-login-widget{text-align:center;margin-bottom:10px}.side-login-btn{display:block;text-align:center}.bottomnav{display:none}
+.to-top{position:fixed;bottom:20px;left:16px;z-index:60;width:48px;height:48px;border-radius:50%;border:1px solid var(--card-border);background:var(--accent-dark);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 16px rgba(0,0,0,.35);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(8px);transition:opacity .25s ease,transform .25s ease,visibility .25s}
+.to-top.show{opacity:1;visibility:visible;pointer-events:auto;transform:none}
+.to-top svg{width:22px;height:22px}
 @media (max-width:900px){
 body{padding-bottom:calc(64px + env(safe-area-inset-bottom, 0px))}
 .layout{flex-direction:column;padding:12px 14px 30px;align-items:stretch}
@@ -33,6 +36,7 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom, 0px))}
 .bottomnav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;padding:5px 2px;color:var(--muted);font-size:11px;line-height:1.3}
 .bottomnav a .ico{font-size:20px;line-height:1}
 .bottomnav a.active{color:var(--accent);font-weight:700;box-shadow:inset 0 2px 0 var(--accent)}
+.to-top{bottom:calc(80px + env(safe-area-inset-bottom, 0px));left:14px}
 .search input[type=search]{flex:1 1 100%;min-width:0}
 .search select{flex:1 1 0;min-width:0}
 .chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
@@ -262,6 +266,7 @@ body.favs-only .card:not(.fav-on){display:none}
 <a href="/shop/help" class="{% if request.url.path == '/shop/help' %}active{% endif %}"><span class="ico">❓</span><span>المساعدة</span></a>
 <a href="https://t.me/YemenSubscriptionsBot" target="_blank" rel="noopener"><span class="ico">💬</span><span>الدعم</span></a>
 </nav>
+<button type="button" class="to-top" id="toTop" aria-label="الرجوع إلى الأعلى" title="الرجوع إلى الأعلى"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
 <script>
 (function(){
   function paintTheme(){
@@ -396,6 +401,23 @@ body.favs-only .card:not(.fav-on){display:none}
     if (!el) return;
     beacon(el.getAttribute("data-mon"), el.getAttribute("data-mon-target") || el.value || "");
   });
+})();
+</script>
+<script>
+(function(){
+  var btn=document.getElementById('toTop');
+  if(!btn){return;}
+  var reduce=false;
+  try{reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
+  function onScroll(){
+    var y=window.scrollY||document.documentElement.scrollTop||0;
+    btn.classList.toggle('show',y>400);
+  }
+  btn.addEventListener('click',function(){
+    window.scrollTo({top:0,behavior:reduce?'auto':'smooth'});
+  });
+  window.addEventListener('scroll',onScroll,{passive:true});
+  onScroll();
 })();
 </script>
 </body>
