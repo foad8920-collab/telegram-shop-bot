@@ -184,6 +184,19 @@ class BinancePayVerifier:
             len(items),
             [normalize_binance_txid(str(it.get("transactionId", ""))) for it in items[:5]],
         )
+        logger.info(
+            "Binance Pay lookup detail: %s",
+            [
+                {
+                    "txid": normalize_binance_txid(str(it.get("transactionId", ""))),
+                    "amount": str(it.get("amount")),
+                    "currency": str(it.get("currency")),
+                    "time": it.get("transactionTime"),
+                    "type": str(it.get("orderType", "")),
+                }
+                for it in items
+            ],
+        )
         return None
 
     def _usdt_amount(self, item: dict) -> Decimal | None:
