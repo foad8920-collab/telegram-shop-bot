@@ -160,7 +160,10 @@ class BinancePayVerifier:
         return signed
 
     async def find_transaction(self, txid: str, days: int = 7, limit: int = 100) -> dict | None:
-        """Return the Pay history item with this transactionId, or None."""
+        """Return the Pay history item with this Order ID or transactionId,
+        or None. The customer pastes the receipt Order ID (the only number
+        the Binance app shows); the API returns it as orderId, separate
+        from the internal P_A... transactionId."""
         now_ms = int(time.time() * 1000)
         params = {
             "startTime": now_ms - days * 24 * 60 * 60 * 1000,
@@ -177,7 +180,10 @@ class BinancePayVerifier:
         items = data.get("data", []) if isinstance(data, dict) else []
         txid = normalize_binance_txid(txid)
         for item in items:
-            if normalize_binance_txid(str(item.get("transactionId", ""))) == txid:
+            if (
+                normalize_binance_txid(str(item.get("orderId", ""))) == txid
+                or normalize_binance_txid(str(item.get("transactionId", ""))) == txid
+            ):
                 return item
         logger.info(
             "Binance Pay lookup: txid %s not in %d transactions (sample: %s)",
