@@ -241,8 +241,11 @@ class BinancePayVerifier:
             return False, None, "not_found"
         if str(item.get("orderType", "")) != "C2C":
             return False, None, "wrong_type"
-        receiver = (item.get("receiverInfo") or {}).get("accountId")
-        if str(receiver) != self.pay_id:
+        receiver_info = item.get("receiverInfo") or {}
+        if (
+            str(receiver_info.get("binanceId")) != self.pay_id
+            and str(receiver_info.get("accountId")) != self.pay_id
+        ):
             return False, None, "wrong_receiver"
         received = self._usdt_amount(item)
         if received is None:
