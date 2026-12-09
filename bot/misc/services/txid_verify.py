@@ -158,7 +158,7 @@ class BinancePayVerifier:
         signed["signature"] = signature
         return signed
 
-    async def find_transaction(self, txid: str, days: int = 7, limit: int = 1000) -> dict | None:
+    async def find_transaction(self, txid: str, days: int = 7, limit: int = 100) -> dict | None:
         """Return the Pay history item with this transactionId, or None."""
         now_ms = int(time.time() * 1000)
         params = {
