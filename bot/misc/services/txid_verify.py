@@ -19,6 +19,7 @@ the receipt-photo flow. This module never touches them.
 
 import hashlib
 import hmac
+import logging
 import os
 import re
 import time
@@ -26,6 +27,8 @@ import urllib.parse
 from decimal import Decimal
 
 import aiohttp
+
+logger = logging.getLogger(__name__)
 
 BINANCE_BASE_URL = "https://api.binance.com"
 BINANCE_PAY_TX_URL = BINANCE_BASE_URL + "/sapi/v1/pay/transactions"
@@ -155,7 +158,7 @@ class BinancePayVerifier:
         signed["signature"] = signature
         return signed
 
-    async def find_transaction(self, txid: str, days: int = 7, limit: int = 100) -> dict | None:
+    async def find_transaction(self, txid: str, days: int = 7, limit: int = 1000) -> dict | None:
         """Return the Pay history item with this transactionId, or None."""
         now_ms = int(time.time() * 1000)
         params = {
@@ -173,8 +176,14 @@ class BinancePayVerifier:
         items = data.get("data", []) if isinstance(data, dict) else []
         txid = normalize_binance_txid(txid)
         for item in items:
-            if str(item.get("transactionId", "")).strip() == txid:
+            if normalize_binance_txid(str(item.get("transactionId", ""))) == txid:
                 return item
+        logger.info(
+            "Binance Pay lookup: txid %s not in %d transactions (sample: %s)",
+            txid,
+            len(items),
+            [normalize_binance_txid(str(it.get("transactionId", ""))) for it in items[:5]],
+        )
         return None
 
     def _usdt_amount(self, item: dict) -> Decimal | None:
