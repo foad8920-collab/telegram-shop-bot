@@ -4,12 +4,20 @@ import asyncio
 import datetime
 import html
 import logging
+import time
 
-from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 
 from bot.misc.env import EnvKeys
 
 logger = logging.getLogger(__name__)
+
+# Flood-control guard: all monitoring sends share one lock and a minimum
+# gap, so bursts queue up instead of hitting Telegram at once (same
+# pattern as the updates-channel sender: retry once on TelegramRetryAfter).
+_MONITORING_MIN_GAP = 3.0
+_SEND_LOCK = asyncio.Lock()
+_LAST_SENT_MONO = 0.0
 
 
 def monitoring_chat_id():
@@ -70,19 +78,38 @@ def format_monitoring_post(*, user_id, username=None, first_name=None,
 
 
 async def send_monitoring(bot, text) -> bool:
-    """Send text to the monitoring channel. Never raises; False on failure."""
+    """Send text to the monitoring channel. Never raises; False on failure.
+
+    Sends are serialized through one lock with a minimum gap between them,
+    and a TelegramRetryAfter is honoured once before giving up, so bursts
+    queue up instead of being dropped by flood control.
+    """
+    global _LAST_SENT_MONO
     chat_id = monitoring_chat_id()
     if chat_id is None:
         return False
-    try:
-        await bot.send_message(chat_id, text)
-        return True
-    except (TelegramBadRequest, TelegramForbiddenError) as e:
-        logger.warning("monitoring send failed: %s", e)
-        return False
-    except Exception as e:
-        logger.warning("monitoring send failed: %s", e)
-        return False
+    async with _SEND_LOCK:
+        for attempt in (1, 2):
+            try:
+                wait = _MONITORING_MIN_GAP - (time.monotonic() - _LAST_SENT_MONO)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                await bot.send_message(chat_id, text)
+                _LAST_SENT_MONO = time.monotonic()
+                return True
+            except TelegramRetryAfter as e:
+                delay = (e.retry_after or 0) + 1
+                logger.warning("monitoring flood control: retry in %s s (attempt %s)", delay, attempt)
+                if attempt == 2:
+                    return False
+                await asyncio.sleep(delay)
+            except (TelegramBadRequest, TelegramForbiddenError) as e:
+                logger.warning("monitoring send failed: %s", e)
+                return False
+            except Exception as e:
+                logger.warning("monitoring send failed: %s", e)
+                return False
+    return False
 
 
 def send_monitoring_bg(bot, text) -> None:
