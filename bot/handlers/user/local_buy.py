@@ -874,6 +874,15 @@ async def binance_code_receive(message: Message, state: FSMContext) -> None:
                     await _sess4.commit()
         except Exception as e:
             logger.warning("Failed to set awaiting_data: %s", e)
+        # Put the buyer into the data-entry state so their reply with the
+        # email is captured and the admin is notified (same as the
+        # admin-approve path). Without this the state was cleared above
+        # and the reply is lost.
+        await state.set_state(LocalBuy.waiting_customer_data)
+        await state.update_data(
+            awaiting_order_id=order_id,
+            awaiting_field_type=invite_field,
+        )
         field_titles = {
             "email": " البريد الإلكتروني",
             "phone": " رقم الجوال",
