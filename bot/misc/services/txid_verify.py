@@ -19,6 +19,7 @@ the receipt-photo flow. This module never touches them.
 
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
@@ -196,6 +197,10 @@ class BinancePayVerifier:
                 }
                 for it in items
             ],
+        )
+        logger.info(
+            "Binance Pay lookup raw: %s",
+            json.dumps(items, ensure_ascii=False, default=str),
         )
         return None
 
