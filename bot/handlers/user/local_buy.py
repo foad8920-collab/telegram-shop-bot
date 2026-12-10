@@ -31,9 +31,53 @@ from bot.states import LocalBuy
 from bot.i18n import get_current_locale
 from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, normalize_binance_txid, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, TxVerifyError, account_info_display_lines
 from bot.misc.services.updates_channel import send_purchase_post
+from bot.misc import EnvKeys
 
 
 logger = logging.getLogger(__name__)
+
+
+def _get_admin_ids() -> list[int]:
+    """Return a list of admin telegram ids (same resolution as the wallet flow).
+
+    Priority:
+      1. EnvKeys.ADMINS (comma-separated) if present
+      2. EnvKeys.ADMIN_ID (single) if present
+      3. EnvKeys.OWNER_ID (single, guaranteed)
+    """
+    result: list[int] = []
+    admins_raw = getattr(EnvKeys, "ADMINS", None)
+    if admins_raw:
+        if isinstance(admins_raw, (list, tuple, set)):
+            for x in admins_raw:
+                try:
+                    result.append(int(x))
+                except (ValueError, TypeError):
+                    continue
+        else:
+            for p in str(admins_raw).split(","):
+                p = p.strip()
+                if not p:
+                    continue
+                try:
+                    result.append(int(p))
+                except ValueError:
+                    continue
+    single_raw = getattr(EnvKeys, "ADMIN_ID", None)
+    if single_raw:
+        try:
+            result.append(int(single_raw))
+        except (ValueError, TypeError):
+            pass
+    owner_raw = getattr(EnvKeys, "OWNER_ID", None)
+    if owner_raw:
+        try:
+            owner = int(owner_raw)
+            if owner not in result:
+                result.append(owner)
+        except (ValueError, TypeError):
+            pass
+    return list(dict.fromkeys(result))
 router = Router()
 NL = chr(10)
 
@@ -796,6 +840,36 @@ async def binance_code_receive(message: Message, state: FSMContext) -> None:
         await state.clear()
         return
     await state.clear()
+    # ---- v46: notify admin about the auto-verified Binance purchase ----
+    # Mirrors the Yemeni-wallet admin message (same summary fields) but
+    # with the Binance TxID instead of a receipt photo, so the admin can
+    # verify the transfer happened. Payment is already confirmed by the
+    # Binance API, so this is a confirmation, not a review request.
+    try:
+        _admin_ids = _get_admin_ids()
+        _au = message.from_user
+        _aname = html.escape(_au.username or _au.full_name or str(user_id)) if _au else str(user_id)
+        _atext = NL.join([
+            " <b>طلب شراء جديد — بايننس (مؤكد تلقائياً)</b>",
+            "",
+            f" الطلب: <code>#{order_id}</code>",
+            f" المستخدم: <a href=\"tg://user?id={user_id}\">{_aname}</a>",
+            f" <code>{user_id}</code>",
+            f" المنتج: <b>{html.escape(sub_name)}</b>",
+            f" الكمية: <b>{qty}</b>",
+            f" الإجمالي: <b>{_fmt(total_dec)}</b>",
+            f" الدفع: <b>{html.escape(pm_name)}</b>",
+            f" معرف العملية: <code>{txid}</code>",
+            f" المبلغ المستلم: <b>{_fmt(received)}</b>",
+            "",
+        ])
+        for _aid in _admin_ids:
+            try:
+                await message.bot.send_message(_aid, _atext, parse_mode="HTML")
+            except Exception as _e2:
+                logger.warning("Failed to notify admin %s about Binance order #%s: %s", _aid, order_id, _e2)
+    except Exception as _e:
+        logger.warning("Binance admin notify failed: %s", _e)
     if order_status == "pending":
         await message.answer(
             NL.join([
@@ -899,7 +973,7 @@ async def binance_code_receive(message: Message, state: FSMContext) -> None:
             f" الإجمالي: <b>{_fmt(total_dec)}</b>",
             f" رقم الطلب: <code>#{order_id}</code>",
             "",
-            f"{field_label}:",
+            f"يرجى إرسال {field_label}:",
             "<i>مثال: user@gmail.com</i>",
             "",
             " <i>جاري تفعيل اشتراكك من قبل المشرف  يرجى الانتظار.</i>",
