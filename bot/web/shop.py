@@ -886,6 +886,9 @@ async def shop_supplier_detail(request: Request):
             item["description"] = description or "لا يوجد وصف."
             item["description_html"] = _linkify_html(item["description"])
             item["share_url"] = str(request.url)
+            _fid = getattr(prod, "folder_id", None)
+            item["back_url"] = (
+                f"/shop/folders/{supplier_id}/{_fid}" if _fid else None)
             item["buy"] = _supplier_buy_info(prod, rates)
             item["methods"] = await _wallet_methods(session)
             auth = await _auth_with_balance(session, auth, rates)

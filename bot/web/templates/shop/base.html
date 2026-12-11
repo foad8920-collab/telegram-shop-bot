@@ -122,8 +122,8 @@ body.favs-only .card:not(.fav-on){display:none}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}}
 .error{background:#3d1b22;border:1px solid var(--out-border);color:#ffb4b8;padding:10px 14px;border-radius:8px}
 .empty{color:var(--muted)}
-.back{margin:6px 0 14px}
-.back a{display:inline-block;padding:8px 14px;border:1px solid var(--card-border);border-radius:8px;background:var(--card);color:var(--text);font-weight:700}
+.back{margin:6px 0 14px;display:flex;flex-wrap:wrap;gap:8px}
+.back a{display:inline-flex;align-items:center;min-height:40px;padding:8px 14px;border:1px solid var(--card-border);border-radius:8px;background:var(--card);color:var(--text);font-weight:700}
 .more{display:block;margin:12px 0 4px;padding:12px 16px;border-radius:10px;background:var(--accent-dark);color:#fff;font-weight:700;font-size:15px;text-align:center}
 .more:hover{filter:brightness(1.12)}
 .pager{display:flex;gap:12px;align-items:center;justify-content:center;margin:22px 0}

@@ -1,6 +1,6 @@
 {% extends "shop/base.html" %}
 {% block content %}
-<p class="back"><a href="/shop"> رجوع إلى المتجر</a></p>
+<p class="back">{% if item and item.back_url %}<a href="{{ item.back_url }}">&#8594; رجوع</a>{% endif %}<a href="/shop">رجوع إلى المتجر</a></p>
 {% if error %}
 <p class="error">{{ error }}</p>
 {% elif item %}
