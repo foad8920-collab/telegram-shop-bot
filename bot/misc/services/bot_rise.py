@@ -89,6 +89,10 @@ class BotRiseClient:
         if not self._catalog_url:
             raise BotRiseError("API URL is empty")
         catalog = await self._get_json(self._catalog_url)
+        logger.info(
+            "Bot Rise catalog structure: %s",
+            self._describe_catalog(catalog),
+        )
         products = self._from_catalog(catalog)
         await self._apply_store_quotes(products)
         sms = await self._sms_products()
@@ -358,6 +362,39 @@ class BotRiseClient:
         ):
             return "خدمات الرشق"
         return raw
+
+    @staticmethod
+    def _describe_catalog(catalog: Any) -> str:
+        """Structure summary for the folder design (no prices/tokens).
+
+        Per top-level section: count, first-item field names, and the
+        distinct folder-ish values (category_name / category / type /
+        kind) so the folder tree can be built from real fields.
+        """
+        if not isinstance(catalog, dict):
+            return f"top-level={type(catalog).__name__}"
+        parts = []
+        for key in sorted(catalog.keys()):
+            value = catalog[key]
+            if isinstance(value, list):
+                sub = ""
+                dicts = [i for i in value if isinstance(i, dict)]
+                if dicts:
+                    sub = f" keys={sorted(dicts[0].keys())}"
+                    for field in ("category_name", "category", "type", "kind"):
+                        vals = sorted({
+                            str(i.get(field)) for i in dicts
+                            if i.get(field) not in (None, "")
+                        })
+                        if vals:
+                            shown = vals[:25]
+                            sub += f" {field}[{len(vals)}]={shown}"
+                parts.append(f"{key}=list len={len(value)}{sub}")
+            elif isinstance(value, dict):
+                parts.append(f"{key}=dict keys={sorted(value.keys())}")
+            else:
+                parts.append(f"{key}={type(value).__name__}")
+        return "; ".join(parts)
 
     @staticmethod
     def _describe_sms(data: Any) -> str:
