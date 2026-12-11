@@ -29,6 +29,7 @@ import asyncio
 import logging
 import re
 from typing import Any, Optional
+from urllib.parse import quote
 
 import aiohttp
 
@@ -53,6 +54,9 @@ class BotRiseClient:
             f"{origin}/Ayma/api/v2/index.php?action=catalog" if origin else self.api_url
         )
         self._sms_url = f"{origin}/Ayma/api_sms.php?action=getServices" if origin else ""
+        self._sms_countries_url = (
+            f"{origin}/Ayma/api_sms.php?action=getCountries" if origin else ""
+        )
         self._quote_url = (
             f"{origin}/Ayma/api/v2/index.php?action=telegram_store_quote"
             if origin else ""
@@ -364,15 +368,20 @@ class BotRiseClient:
         """SMS activation numbers. Never breaks the main sync."""
         if not self._sms_url or not self._session:
             return []
+        # The SMS catalog is chronically partial (live 2026-12-11:
+        # 21 of 41 services after the full retry budget), and each
+        # partial response carries a different subset. Union every
+        # response by service_code (newest wins) instead of keeping
+        # only the last one, so coverage climbs toward the full 41.
+        # sms_partial stays True unless a response says complete, so
+        # the sync keeps preserving platforms we still have not seen.
+        merged: dict = {}
+        data: Any = None
         try:
             data = await self._get_json(self._sms_url)
-            # The SMS catalog can be partial while it refreshes; the docs
-            # say to retry after retry_after_seconds for the full list
-            # and to merge only after a complete catalog. Retry within a
-            # time budget so the platform list completes instead of
-            # flapping between syncs (platforms appearing and vanishing).
             waited = 0
             while True:
+                self._sms_merge(merged, data)
                 meta = data.get("catalog") if isinstance(data, dict) else None
                 partial = isinstance(meta, dict) and meta.get("complete") is False
                 self.sms_partial = partial
@@ -387,7 +396,7 @@ class BotRiseClient:
                 await asyncio.sleep(wait)
                 waited += wait
                 retry = await self._get_json(self._sms_url)
-                if isinstance(retry, dict):
+                if isinstance(retry, (dict, list)):
                     data = retry
             if self.sms_partial:
                 logger.warning(
@@ -395,13 +404,28 @@ class BotRiseClient:
                     "existing activation numbers will be preserved", waited,
                 )
         except Exception as e:
-            logger.warning("Bot Rise SMS fetch failed: %s", e)
-            return []
+            if not merged:
+                logger.warning("Bot Rise SMS fetch failed: %s", e)
+                return []
+            # Keep whatever the partial responses gave us.
+            self.sms_partial = True
+            logger.warning(
+                "Bot Rise SMS fetch failed mid-retry (%s); "
+                "using %d merged services", e, len(merged),
+            )
 
-        services = self._sms_services(data)
+        services = list(merged.values())
         logger.info(
-            "Bot Rise SMS returned %d services (structure: %s)",
+            "Bot Rise SMS returned %d services after union merge "
+            "(structure: %s)",
             len(services), self._describe_sms(data),
+        )
+        # Embedded country lists are truncated too (live: first
+        # service carried 6 countries), so fetch each platform's
+        # full country list from getCountries, falling back to the
+        # embedded list per service on any failure.
+        countries_by_code, fetched_n, embedded_n = (
+            await self._fetch_sms_countries(services)
         )
         out: list[dict] = []
         for item in services:
@@ -412,7 +436,7 @@ class BotRiseClient:
             if not code:
                 continue
             name = str(item.get("name") or item.get("service_name") or code)
-            countries = self._sms_countries(item)
+            countries = countries_by_code.get(str(code)) or []
             if not countries:
                 # No per-country list: keep the legacy platform
                 # product so the platform does not vanish.
@@ -440,7 +464,140 @@ class BotRiseClient:
                         "country": entry["raw"],
                     },
                 ))
+        logger.info(
+            "Bot Rise SMS summary: %d services merged, countries via "
+            "getCountries=%d embedded=%d, %d SMS products, partial=%s",
+            len(services), fetched_n, embedded_n, len(out),
+            self.sms_partial,
+        )
         return out
+
+    @staticmethod
+    def _sms_service_code(item: dict) -> Any:
+        return (
+            item.get("service") or item.get("code")
+            or item.get("service_code") or item.get("id")
+        )
+
+    @classmethod
+    def _sms_merge(cls, merged: dict, data: Any) -> None:
+        """Union one getServices response into merged (newest wins).
+
+        Country lists are unioned too, so a newer response with a
+        shorter embedded list never drops countries an older
+        response already gave us.
+        """
+        for item in cls._sms_services(data):
+            code = cls._sms_service_code(item)
+            if not code:
+                continue
+            code = str(code)
+            prev = merged.get(code)
+            if (
+                isinstance(prev, dict)
+                and isinstance(prev.get("countries"), list)
+                and isinstance(item.get("countries"), list)
+            ):
+                by_country: dict = {}
+                for entry in prev["countries"] + item["countries"]:
+                    if not isinstance(entry, dict):
+                        continue
+                    ckey = (
+                        entry.get("country_code") or entry.get("code")
+                        or entry.get("country") or entry.get("id")
+                    )
+                    if ckey is not None:
+                        by_country[str(ckey)] = entry
+                item = dict(item)
+                item["countries"] = list(by_country.values())
+            merged[code] = item
+
+    @staticmethod
+    def _sms_country_entries(data: Any) -> list[dict]:
+        """Extract raw country entries from a getCountries response.
+
+        Shape-tolerant: a bare list, or a dict wrapping the list
+        under countries/data/services/items/result, list- or
+        code-keyed, or a service object carrying countries.
+        """
+        if isinstance(data, list):
+            return [i for i in data if isinstance(i, dict)]
+        if not isinstance(data, dict):
+            return []
+        if data.get("country_code") or data.get("code"):
+            return [data]
+        for key in ("countries", "data", "services", "items", "result"):
+            value = data.get(key)
+            if isinstance(value, list):
+                return [i for i in value if isinstance(i, dict)]
+            if isinstance(value, dict):
+                out = []
+                for ckey, entry in value.items():
+                    if isinstance(entry, dict):
+                        merged_entry = dict(entry)
+                        merged_entry.setdefault("country_code", ckey)
+                        out.append(merged_entry)
+                if out:
+                    return out
+        service = data.get("service")
+        if isinstance(service, dict):
+            return BotRiseClient._sms_country_entries(service)
+        return []
+
+    async def _fetch_sms_countries(
+        self, services: list[dict]
+    ) -> tuple[dict, int, int]:
+        """Full country list per service via getCountries.
+
+        Returns (code -> parsed countries, fetched count, embedded
+        fallback count). One service failing never breaks the rest;
+        concurrency is capped so we do not hit the supplier with
+        every platform at once. The token rides the session header,
+        never the URL.
+        """
+        result: dict = {}
+        fetched = 0
+        embedded = 0
+        if self._sms_countries_url and services:
+            semaphore = asyncio.Semaphore(5)
+
+            async def _one(item: dict):
+                code = self._sms_service_code(item)
+                if not code:
+                    return None
+                async with semaphore:
+                    try:
+                        payload = await self._get_json(
+                            f"{self._sms_countries_url}"
+                            f"&service={quote(str(code), safe='')}"
+                        )
+                    except Exception as e:
+                        logger.info(
+                            "Bot Rise getCountries failed for %s: %s",
+                            code, e,
+                        )
+                        return (str(code), None)
+                entries = self._sms_country_entries(payload)
+                parsed = self._sms_countries({"countries": entries})
+                return (str(code), parsed or None)
+
+            outcomes = await asyncio.gather(
+                *(_one(item) for item in services),
+                return_exceptions=True,
+            )
+            for outcome in outcomes:
+                if isinstance(outcome, Exception) or not outcome:
+                    continue
+                code, parsed = outcome
+                if parsed:
+                    result[code] = parsed
+                    fetched += 1
+        for item in services:
+            code = self._sms_service_code(item)
+            if code and str(code) not in result:
+                result[str(code)] = self._sms_countries(item)
+                embedded += 1
+        return result, fetched, embedded
 
     @staticmethod
     def _sms_countries(item: dict) -> list[dict]:
