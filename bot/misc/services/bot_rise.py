@@ -202,7 +202,8 @@ class BotRiseClient:
             logger.warning("Bot Rise catalog is not an object: %s", type(catalog).__name__)
             return out
 
-        # --- Boost services: خدمات الرشق / {platform} ---
+        # --- Boost services: زيادة متابعين ومشاهدات / {platform} ---
+        # (v67: customer-facing name; «رشق» was unclear to customers)
         smm_items = [i for i in (catalog.get("smm") or []) if isinstance(i, dict)]
         platform_by_hash = self._smm_platform_by_hash(smm_items)
         for item in smm_items:
@@ -222,10 +223,10 @@ class BotRiseClient:
             desc = (desc + "\n" if desc else "") + "، ".join(limits)
             out.append(self._make_product(
                 f"smm-{sid}",
-                str(item.get("name") or f"خدمة رشق {sid}"),
+                str(item.get("name") or f"خدمة زيادة متابعين ومشاهدات {sid}"),
                 item.get("price_per_1000_usd") or 0,
                 999999,  # service, sold on demand
-                ["خدمات الرشق", platform],
+                ["زيادة متابعين ومشاهدات", platform],
                 description=desc,
                 raw=dict(item),
             ))
@@ -838,12 +839,12 @@ class BotRiseClient:
         """Boost category, hiding supplier hash ids behind a label."""
         raw = str(item.get("category_name") or item.get("category") or "").strip()
         if not raw:
-            return "خدمات الرشق"
+            return "زيادة متابعين ومشاهدات"
         # Hash-like ids (long hex, no spaces) are not customer-facing.
         if len(raw) >= 12 and " " not in raw and all(
             ch in "0123456789abcdefABCDEF" for ch in raw
         ):
-            return "خدمات الرشق"
+            return "زيادة متابعين ومشاهدات"
         return raw
 
     @staticmethod

@@ -253,6 +253,16 @@ _FOLDER_DDL = (
     "CREATE INDEX IF NOT EXISTS idx_sp_folder ON supplier_products (folder_id)",
     "CREATE INDEX IF NOT EXISTS idx_sp_supplier_folder "
     "ON supplier_products (supplier_id, folder_id)",
+    # v67: rename the stored SMM section «خدمات الرشق» to the
+    # customer-facing «زيادة متابعين ومشاهدات» before folder matching.
+    "UPDATE supplier_folders SET "
+    "name = replace(name, 'خدمات الرشق', 'زيادة متابعين ومشاهدات'), "
+    "path = replace(path, 'خدمات الرشق', 'زيادة متابعين ومشاهدات'), "
+    "slug = replace(slug, 'خدمات الرشق', 'زيادة متابعين ومشاهدات') "
+    "WHERE path LIKE '%خدمات الرشق%'",
+    "UPDATE supplier_products SET "
+    "category = replace(category, 'خدمات الرشق', 'زيادة متابعين ومشاهدات') "
+    "WHERE category LIKE '%خدمات الرشق%'",
 )
 
 
