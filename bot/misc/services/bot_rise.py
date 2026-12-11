@@ -450,20 +450,65 @@ class BotRiseClient:
                     raw=dict(item),
                 ))
                 continue
+            # One country can carry several price tiers (supplier
+            # bot: مصر واتساب = سيرفر 1..4 at different prices).
+            # Keep every tier as its own product: multi-offer
+            # countries get a country folder, single-offer ones
+            # stay flat in the platform folder as before.
+            by_country: dict = {}
             for entry in countries:
-                out.append(self._make_product(
-                    f"sms-{code}-{entry['code']}",
-                    entry["name"],
-                    entry["price"],
-                    entry["stock"],
-                    ["أرقام التفعيل", name],
-                    description=f"رقم تفعيل {name} - {entry['name']}",
-                    raw={
-                        "service_code": code,
-                        "service_name": name,
-                        "country": entry["raw"],
-                    },
-                ))
+                by_country.setdefault(entry["code"], []).append(entry)
+            for ccode, offers in by_country.items():
+                if len(offers) == 1:
+                    entry = offers[0]
+                    out.append(self._make_product(
+                        f"sms-{code}-{ccode}",
+                        entry["name"],
+                        entry["price"],
+                        entry["stock"],
+                        ["أرقام التفعيل", name],
+                        description=(
+                            f"رقم تفعيل {name} - {entry['name']}"
+                        ),
+                        raw={
+                            "service_code": code,
+                            "service_name": name,
+                            "country": entry["raw"],
+                        },
+                    ))
+                    continue
+                offers = sorted(
+                    offers, key=lambda e: (e["price"] or 0, e["name"])
+                )
+                used_ids: set = set()
+                for rank, entry in enumerate(offers, 1):
+                    server = entry.get("server")
+                    label = (
+                        f"سيرفر {server}" if server else f"عرض {rank}"
+                    )
+                    slug = self._sms_offer_slug(server) or str(rank)
+                    pid = f"sms-{code}-{ccode}-{slug}"
+                    if pid in used_ids:
+                        pid = f"{pid}-{rank}"
+                    used_ids.add(pid)
+                    out.append(self._make_product(
+                        pid,
+                        f"{entry['name']} - {label}",
+                        entry["price"],
+                        entry["stock"],
+                        ["أرقام التفعيل", name, entry["name"]],
+                        description=(
+                            f"رقم تفعيل {name} - {entry['name']}"
+                            f" - {label}"
+                        ),
+                        raw={
+                            "service_code": code,
+                            "service_name": name,
+                            "country": entry["raw"],
+                            "tier_rank": rank,
+                            "server": server,
+                        },
+                    ))
         logger.info(
             "Bot Rise SMS summary: %d services merged, countries via "
             "getCountries=%d embedded=%d, %d SMS products, partial=%s",
@@ -507,7 +552,20 @@ class BotRiseClient:
                         or entry.get("country") or entry.get("id")
                     )
                     if ckey is not None:
-                        by_country[str(ckey)] = entry
+                        # Key by offer, not country alone: one
+                        # country can hold several price tiers
+                        # (servers) and none may be dropped.
+                        offer = (
+                            entry.get("server_id")
+                            or entry.get("server")
+                            or entry.get("provider_id")
+                            or entry.get("provider")
+                            or entry.get("offer_id")
+                            or entry.get("price_usd")
+                            or entry.get("price")
+                            or ""
+                        )
+                        by_country[f"{ckey}|{offer}"] = entry
                 item = dict(item)
                 item["countries"] = list(by_country.values())
             merged[code] = item
@@ -578,6 +636,49 @@ class BotRiseClient:
                         )
                         return (str(code), None)
                 entries = self._sms_country_entries(payload)
+                svc_name = str(
+                    item.get("name") or item.get("service_name") or ""
+                )
+                if (
+                    str(code).lower() in ("wa", "whatsapp", "ws")
+                    or "whatsapp" in svc_name.lower()
+                    or "واتساب" in svc_name
+                ):
+                    eg = [
+                        e for e in entries
+                        if str(
+                            e.get("country_code") or e.get("code")
+                            or e.get("country") or ""
+                        ).upper() == "EG"
+                    ][:10]
+                    logger.info(
+                        "Bot Rise SMS diag WhatsApp getCountries "
+                        "entries=%d EG=%d %s",
+                        len(entries), len(eg),
+                        [
+                            {
+                                "keys": sorted(e.keys()),
+                                "price": (
+                                    e.get("price_usd")
+                                    or e.get("price")
+                                ),
+                                "stock": (
+                                    e.get("available")
+                                    if e.get("available") is not None
+                                    else e.get("stock")
+                                ),
+                                "server": (
+                                    e.get("server_id")
+                                    or e.get("server")
+                                    or e.get("provider_id")
+                                    or e.get("provider")
+                                    or e.get("offer_id")
+                                    or e.get("id")
+                                ),
+                            }
+                            for e in eg
+                        ],
+                    )
                 parsed = self._sms_countries({"countries": entries})
                 return (str(code), parsed or None)
 
@@ -604,10 +705,10 @@ class BotRiseClient:
         """Parse the per-country list of one SMS platform.
 
         Field names vary, so parse tolerantly. Entries without a
-        country code are dropped; duplicate codes keep the first.
+        country code are dropped. Duplicate country codes are price
+        tiers (servers) and are all kept, in response order.
         """
         out: list[dict] = []
-        seen: set = set()
         countries = item.get("countries")
         if not isinstance(countries, list):
             return out
@@ -621,9 +722,6 @@ class BotRiseClient:
             if code is None or str(code).strip() == "":
                 continue
             code = str(code).strip()
-            if code in seen:
-                continue
-            seen.add(code)
             name = str(
                 entry.get("name") or entry.get("country_name") or code
             )
@@ -639,15 +737,42 @@ class BotRiseClient:
                 if isinstance(value, int) and value >= 0:
                     stock = value
                     break
+            server = None
+            for key in (
+                "server_id", "server", "provider_id", "provider",
+                "offer_id",
+            ):
+                value = entry.get(key)
+                if value is not None and str(value).strip() != "":
+                    server = str(value).strip()
+                    break
+            if server is None:
+                # An id distinct from the country code is an offer
+                # id; an id equal to it is just the code again.
+                raw_id = entry.get("id")
+                if (
+                    raw_id is not None
+                    and str(raw_id).strip() not in ("", code)
+                ):
+                    server = str(raw_id).strip()
             out.append({
                 "code": code,
                 "name": name,
+                "server": server,
                 "price": price,
                 # Unknown availability is not zero availability.
                 "stock": stock if stock is not None else 999999,
                 "raw": dict(entry),
             })
         return out
+
+    @staticmethod
+    def _sms_offer_slug(server: Any) -> str:
+        """URL/id-safe slug for a tier server label ('' if none)."""
+        if not server:
+            return ""
+        slug = re.sub(r"[^0-9A-Za-z_-]+", "-", str(server)).strip("-")
+        return slug[:40]
 
     @staticmethod
     def _sms_price_stock(item: dict) -> tuple:
