@@ -110,9 +110,7 @@ class BotRiseClient:
                 "stock": 999999,  # service, sold on demand
                 "description": str(item.get("description") or ""),
                 "image_url": "",
-                "category": str(
-                    item.get("category") or item.get("category_name") or "خدمات الرشق"
-                ),
+                "category": self._readable_category(item),
                 "emoji": "",
                 "raw": dict(item),
             })
@@ -166,8 +164,12 @@ class BotRiseClient:
             data = await self._get_json(self._sms_url)
             # The SMS catalog can be partial while it refreshes; the docs
             # say to retry after retry_after_seconds for the full list.
-            meta = data.get("catalog") if isinstance(data, dict) else None
-            if isinstance(meta, dict) and meta.get("complete") is False:
+            # Retry a few times (bounded) so the platform list completes
+            # instead of flapping between syncs.
+            for _attempt in range(4):
+                meta = data.get("catalog") if isinstance(data, dict) else None
+                if not (isinstance(meta, dict) and meta.get("complete") is False):
+                    break
                 wait = meta.get("retry_after_seconds") or 5
                 try:
                     wait = max(1, min(int(wait), 30))
@@ -196,11 +198,7 @@ class BotRiseClient:
             if not code:
                 continue
             name = item.get("name") or item.get("service_name") or code
-            price = (
-                item.get("price_usd") or item.get("price")
-                or item.get("min_price") or 0
-            )
-            stock = item.get("count") or item.get("stock") or item.get("available")
+            price, stock = self._sms_price_stock(item)
             out.append({
                 "id": f"sms-{code}",
                 "name": f"رقم تفعيل {name}",
@@ -213,6 +211,44 @@ class BotRiseClient:
                 "raw": dict(item),
             })
         return out
+
+    @staticmethod
+    def _sms_price_stock(item: dict) -> tuple:
+        """Price/stock for one SMS platform.
+
+        The service item has no top-level price; each entry in its
+        per-country list carries one. Use the cheapest country price as
+        the product price and the summed availability as stock.
+        """
+        prices: list[float] = []
+        total_stock = 0
+        countries = item.get("countries")
+        if isinstance(countries, list):
+            for entry in countries:
+                if not isinstance(entry, dict):
+                    continue
+                for key in ("price_usd", "price", "cost", "min_price", "amount"):
+                    value = entry.get(key)
+                    if isinstance(value, (int, float)) and value > 0:
+                        prices.append(float(value))
+                        break
+                for key in ("count", "stock", "available", "quantity"):
+                    value = entry.get(key)
+                    if isinstance(value, int) and value > 0:
+                        total_stock += value
+                        break
+        if prices:
+            price = min(prices)
+        else:
+            price = (
+                item.get("price_usd") or item.get("price")
+                or item.get("min_price") or 0
+            )
+        if total_stock > 0:
+            stock = total_stock
+        else:
+            stock = item.get("count") or item.get("stock") or item.get("available")
+        return price, stock
 
     @staticmethod
     def _sms_services(data: Any) -> list[dict]:
@@ -235,6 +271,19 @@ class BotRiseClient:
         return []
 
     @staticmethod
+    def _readable_category(item: dict) -> str:
+        """Boost category, hiding supplier hash ids behind a label."""
+        raw = str(item.get("category_name") or item.get("category") or "").strip()
+        if not raw:
+            return "خدمات الرشق"
+        # Hash-like ids (long hex, no spaces) are not customer-facing.
+        if len(raw) >= 12 and " " not in raw and all(
+            ch in "0123456789abcdefABCDEF" for ch in raw
+        ):
+            return "خدمات الرشق"
+        return raw
+
+    @staticmethod
     def _describe_sms(data: Any) -> str:
         """Structure summary for the log (keys/counts only, no values)."""
         if isinstance(data, list):
@@ -248,6 +297,9 @@ class BotRiseClient:
                 sub = ""
                 if value and isinstance(value[0], dict):
                     sub = f" first-item keys={sorted(value[0].keys())}"
+                    countries = value[0].get("countries")
+                    if isinstance(countries, list) and countries and isinstance(countries[0], dict):
+                        sub += f" countries len={len(countries)} first keys={sorted(countries[0].keys())}"
                 parts.append(f"{key}=list len={len(value)}{sub}")
             elif isinstance(value, dict):
                 parts.append(f"{key}=dict keys={sorted(value.keys())}")
