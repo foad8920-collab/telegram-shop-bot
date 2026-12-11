@@ -881,6 +881,14 @@ async def shop_supplier_detail(request: Request):
             sup = await session.get(Supplier, supplier_id)
             supplier_name = (sup.display_name or sup.name) if sup is not None else ""
             description = (prod.description or "").strip()
+            # v70: same delivery-time notice as the bot (v69), site detail.
+            if str(getattr(prod, "external_id", "") or "").startswith("smm-"):
+                _notice = (
+                    "⏳ ملاحظة مهمة: يبدأ تنفيذ الطلب عادة خلال دقائق، وقد "
+                    "يستغرق اكتماله حتى 24 ساعة حسب ضغط الطلبات وحالة "
+                    "الخدمة. يرجى عدم تكرار الطلب على نفس الرابط أثناء التنفيذ."
+                )
+                description = (description + "\n\n" if description else "") + _notice
             is_visible = bool(prod.is_visible)
             item = _supplier_card(prod, rates, supplier_name)
             item["description"] = description or "لا يوجد وصف."
