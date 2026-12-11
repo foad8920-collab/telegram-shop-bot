@@ -584,6 +584,23 @@ async def shop_catalog(request: Request):
                         section = "local"
                         break
 
+            # v61: a plain supplier filter opens its folder cards page
+            # when the supplier has folders (Bot Rise). Search, category,
+            # sort and available-only keep the flat list untouched.
+            if (supplier_id is not None and not q and not category_filter
+                    and not sort and not available_only and not section
+                    and page == 1):
+                try:
+                    from bot.misc.services.supplier_folders import (
+                        has_folders as _has_folders,
+                    )
+                    if await _has_folders(session, supplier_id):
+                        return RedirectResponse(
+                            url=f"/shop/folders/{supplier_id}",
+                            status_code=302)
+                except Exception:
+                    logger.debug("folder entry check failed", exc_info=True)
+
             # Distinct categories actually present (for the filter dropdown).
             cat_local = await session.execute(
                 select(LocalSubscription.category)
@@ -883,6 +900,167 @@ async def shop_supplier_detail(request: Request):
     return templates.TemplateResponse(
         request, "shop/detail.html",
         {"title": item["name"], "item": item, "error": _buy_error_text(request), "auth": auth, **ui},
+    )
+
+
+# ============================================================
+# v61: supplier folder cards on the site (Bot Rise first).
+# Folders render as navigation cards, products as product cards,
+# same tree the bot walks (supplier_folders service, v59).
+# Suppliers without folders never reach here: the catalog entry
+# check redirects only when has_folders() is True.
+# ============================================================
+
+_FOLDER_ICONS = (
+    ("واتساب", "💬"), ("whatsapp", "💬"),
+    ("تيليجرام", "✈️"), ("telegram", "✈️"), ("نجوم", "⭐"),
+    ("رشق", "🚀"), ("smm", "🚀"),
+    ("ألعاب", "🎮"), ("العاب", "🎮"), ("game", "🎮"),
+    ("تفعيل", "📲"), ("أرقام", "📱"), ("ارقام", "📱"), ("sms", "📲"),
+    ("حسابات", "👤"), ("رقمية", "💎"), ("اشتراكات", "🤖"),
+    ("ذكاء", "🤖"), ("ai", "🤖"),
+)
+
+
+def _folder_icon(name):
+    low = str(name or "").lower()
+    for key, icon in _FOLDER_ICONS:
+        if key in low:
+            return icon
+    return "📁"
+
+
+def _fmt_usd_price(value):
+    """USD display that never collapses a sub-cent price to $0.00."""
+    if value is None:
+        return None
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return f"${value}"
+    if amount == 0:
+        return "$0.00"
+    if abs(amount) < Decimal("0.01"):
+        text = format(amount.normalize(), "f")
+        return f"${text}"
+    return f"${amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)}"
+
+
+def _folder_card(folder, count, supplier_id):
+    return {
+        "kind": "folder",
+        "id": folder.id,
+        "name": folder.name,
+        "icon": getattr(folder, "icon", None) or _folder_icon(folder.name),
+        "count": int(count or 0),
+        "url": f"/shop/folders/{supplier_id}/{folder.id}",
+    }
+
+
+def _folder_product_card(prod, rates, supplier_name):
+    """Product card for folder pages; sub-cent USD stays readable."""
+    card = _supplier_card(prod, rates, supplier_name)
+    usd = _fmt_usd_price(prod.selling_price)
+    if usd is not None:
+        card["prices"] = dict(card["prices"], usd=usd)
+    return card
+
+
+def _folder_breadcrumb(chain, supplier_id):
+    return [
+        {"name": f.name, "url": f"/shop/folders/{supplier_id}/{f.id}"}
+        for f in chain
+    ]
+
+
+async def shop_folders(request: Request):
+    """Folder navigation cards + product cards for one supplier."""
+    try:
+        supplier_id = int(request.path_params["supplier_id"])
+        folder_id = int(request.path_params.get("folder_id") or 0)
+    except (KeyError, TypeError, ValueError):
+        return RedirectResponse(url="/shop", status_code=302)
+    try:
+        page = max(1, int(request.query_params.get("page") or "1"))
+    except ValueError:
+        page = 1
+    rates = await get_currency_rates()
+    auth = _shop_auth(request)
+    root_url = f"/shop/folders/{supplier_id}"
+    all_products_url = f"/shop?supplier={supplier_id}&sort=name"
+    try:
+        from bot.misc.services.supplier_folders import (
+            ancestors_of, children_of, folder_products, load_tree,
+        )
+        async with Database().session() as session:
+            resp = await _maintenance_response(request, session)
+            if resp is not None:
+                return resp
+            ui = await _site_ui_ctx(session)
+            sup = await session.get(Supplier, supplier_id)
+            if sup is None or not sup.is_active:
+                return RedirectResponse(url="/shop", status_code=302)
+            supplier_name = sup.display_name or sup.name
+            folders, subtree, _direct = await load_tree(session, supplier_id)
+            if not folders:
+                # No folders: the flat catalog is the right page.
+                return RedirectResponse(
+                    url=all_products_url, status_code=302)
+            by_id = {f.id: f for f in folders}
+            current = by_id.get(folder_id) if folder_id else None
+            if folder_id and current is None:
+                return RedirectResponse(url=root_url, status_code=302)
+            child_folders = [
+                f for f in children_of(folders, folder_id or None)
+                if subtree.get(f.id, 0) > 0
+            ]
+            folder_cards = [
+                _folder_card(f, subtree.get(f.id, 0), supplier_id)
+                for f in child_folders
+            ]
+            product_cards, pagination = [], None
+            if current is not None:
+                prods, p0, pages, total = await folder_products(
+                    session, supplier_id, folder_id, page - 1, PAGE_SIZE)
+                product_cards = [
+                    _folder_product_card(p, rates, supplier_name)
+                    for p in prods
+                ]
+                if total > 0:
+                    base = f"/shop/folders/{supplier_id}/{folder_id}"
+                    pagination = {
+                        "page": p0 + 1, "pages": pages, "total": total,
+                        "prev_url": f"{base}?page={p0}" if p0 > 0 else None,
+                        "next_url": (
+                            f"{base}?page={p0 + 2}" if p0 + 1 < pages
+                            else None),
+                    }
+            chain = ancestors_of(folders, folder_id) if current else []
+            auth = await _auth_with_balance(session, auth, rates)
+    except Exception:
+        logger.exception("shop folders failed")
+        return RedirectResponse(
+            url=all_products_url, status_code=302)
+    heading = current.name if current is not None else supplier_name
+    if current is not None:
+        parent_url = (
+            f"/shop/folders/{supplier_id}/{current.parent_id}"
+            if current.parent_id else root_url)
+        subheading = "اختر قسماً فرعياً أو منتجاً"
+    else:
+        parent_url = None
+        subheading = "اختر قسماً لتصفح منتجاته"
+    if auth:
+        _monitor_site(auth, "تصفح أقسام المورد", target=heading)
+    return templates.TemplateResponse(
+        request, "shop/folders.html",
+        {"title": heading, "heading": heading, "subheading": subheading,
+         "supplier_id": supplier_id, "supplier_name": supplier_name,
+         "folder_cards": folder_cards, "product_cards": product_cards,
+         "breadcrumb": _folder_breadcrumb(chain, supplier_id),
+         "parent_url": parent_url, "root_url": root_url,
+         "all_products_url": all_products_url,
+         "pagination": pagination, "auth": auth, **ui},
     )
 
 
@@ -3873,6 +4051,10 @@ shop_routes = [
           methods=["GET", "HEAD"]),
     Route("/shop/product/supplier/{supplier_id:int}/{product_id:int}",
           shop_supplier_detail, methods=["GET", "HEAD"]),
+    Route("/shop/folders/{supplier_id:int}", shop_folders,
+          methods=["GET", "HEAD"]),
+    Route("/shop/folders/{supplier_id:int}/{folder_id:int}", shop_folders,
+          methods=["GET", "HEAD"]),
     Route("/favicon.ico", _favicon, methods=["GET", "HEAD"]),
     Route("/help-img/{name}", _help_img, methods=["GET", "HEAD"]),
     Route("/shop/auth/telegram", shop_auth_telegram, methods=["GET"]),

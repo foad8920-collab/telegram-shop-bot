@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} — منصة اليمن الإلكترونية</title>
+<style>
+:root{
+  --bg:#0d1117; --surface:#161c26; --surface2:#1d2534; --text:#f2f5f9;
+  --muted:#9fb0c3; --border:#2a3547; --accent:#f5b301; --accent-text:#1a1400;
+  --ok:#2fbf71; --out:#e5534b; --shadow:0 6px 24px rgba(0,0,0,.35);
+}
+html[data-theme="light"]{
+  --bg:#f4f6fa; --surface:#ffffff; --surface2:#eef2f8; --text:#16202e;
+  --muted:#5b6b7f; --border:#d7e0ec; --accent:#d99a00; --accent-text:#1a1400;
+  --shadow:0 6px 20px rgba(20,40,80,.10);
+}
+*{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--text);
+  font-family:"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.55}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:1180px;margin:0 auto;padding:16px 14px 48px}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 0 14px;flex-wrap:wrap}
+.brand{font-weight:800;font-size:1.05rem}
+.brand span{color:var(--accent)}
+.top-actions{display:flex;gap:8px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-height:44px;padding:8px 16px;border-radius:12px;border:1px solid var(--border);
+  background:var(--surface);color:var(--text);font-weight:600;cursor:pointer}
+.btn:hover{border-color:var(--accent)}
+.btn-accent{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0 4px;
+  color:var(--muted);font-size:.95rem}
+.crumbs a{display:inline-flex;align-items:center;min-height:40px;padding:4px 10px;
+  border-radius:10px;background:var(--surface);border:1px solid var(--border)}
+.crumbs a:hover{border-color:var(--accent);color:var(--text)}
+.crumbs .sep{opacity:.6}
+.crumbs .here{color:var(--text);font-weight:700;padding:4px 6px}
+h1{font-size:1.45rem;margin:10px 0 2px}
+.sub{color:var(--muted);margin:0 0 16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:12px}
+.card{display:flex;flex-direction:column;gap:8px;background:var(--surface);
+  border:1px solid var(--border);border-radius:16px;padding:16px 14px;
+  box-shadow:var(--shadow);min-height:150px;transition:transform .15s,border-color .15s}
+.card:hover{transform:translateY(-3px);border-color:var(--accent)}
+.folder-card{background:linear-gradient(160deg,var(--surface2),var(--surface))}
+.folder-ico{font-size:2rem;line-height:1}
+.card-name{font-weight:800;font-size:1rem;word-break:break-word}
+.card-meta{color:var(--muted);font-size:.9rem;margin-top:auto}
+.card-cta{color:var(--accent);font-weight:700;font-size:.92rem}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.8rem;
+  font-weight:700;background:var(--surface2);border:1px solid var(--border)}
+.badge.ok{color:var(--ok)} .badge.out{color:var(--out)} .badge.low{color:var(--accent)}
+.price{font-weight:800;font-size:1.05rem}
+.price-alt{color:var(--muted);font-size:.88rem}
+.desc{color:var(--muted);font-size:.9rem;display:-webkit-box;-webkit-line-clamp:2;
+  -webkit-box-orient:vertical;overflow:hidden}
+.section-title{font-size:1.1rem;margin:26px 0 12px}
+.empty{background:var(--surface);border:1px dashed var(--border);border-radius:16px;
+  padding:28px 16px;text-align:center;color:var(--muted)}
+.pager{display:flex;align-items:center;justify-content:center;gap:10px;margin:24px 0 0;
+  flex-wrap:wrap}
+.pager .page-info{color:var(--muted);font-weight:600}
+@media (max-width:560px){
+  .grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+  h1{font-size:1.25rem}
+  .card{min-height:138px;padding:14px 12px}
+}
+@media (prefers-reduced-motion:reduce){
+  .card{transition:none}
+  .card:hover{transform:none}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <a class="brand" href="/shop">منصة اليمن <span>الإلكترونية</span></a>
+    <div class="top-actions">
+      <a class="btn" href="/shop">كل المتجر</a>
+      <a class="btn" href="{{ all_products_url }}">كل منتجات {{ supplier_name }}</a>
+      <button class="btn" type="button" id="themeBtn" aria-label="تبديل المظهر">المظهر</button>
+    </div>
+  </div>
+
+  <nav class="crumbs" aria-label="مسار التنقل">
+    <a href="/shop">المتجر</a>
+    <span class="sep">‹</span>
+    <a href="{{ root_url }}">{{ supplier_name }}</a>
+    {% for crumb in breadcrumb %}
+      <span class="sep">‹</span>
+      {% if loop.last %}
+        <span class="here">{{ crumb.name }}</span>
+      {% else %}
+        <a href="{{ crumb.url }}">{{ crumb.name }}</a>
+      {% endif %}
+    {% endfor %}
+  </nav>
+
+  <h1>{{ heading }}</h1>
+  <p class="sub">{{ subheading }}</p>
+
+  {% if parent_url %}
+    <p><a class="btn" href="{{ parent_url }}">رجوع للأقسام الأعلى</a></p>
+  {% endif %}
+
+  {% if folder_cards %}
+    <div class="grid">
+      {% for f in folder_cards %}
+        <a class="card folder-card" href="{{ f.url }}">
+          <span class="folder-ico">{{ f.icon }}</span>
+          <span class="card-name">{{ f.name }}</span>
+          <span class="card-meta">{{ f.count }} منتج</span>
+          <span class="card-cta">تصفح القسم ‹</span>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {% if product_cards %}
+    {% if folder_cards %}<h2 class="section-title">منتجات هذا القسم</h2>{% endif %}
+    <div class="grid">
+      {% for p in product_cards %}
+        <a class="card product-card" href="{{ p.url }}">
+          <span class="card-name">{{ p.name }}</span>
+          {% if p.description %}<span class="desc">{{ p.description }}</span>{% endif %}
+          <span class="price">{{ p.prices.usd or "غير متاح" }}</span>
+          {% if p.prices.yer %}<span class="price-alt">{{ p.prices.yer }}</span>{% endif %}
+          {% if p.prices.sar %}<span class="price-alt">{{ p.prices.sar }}</span>{% endif %}
+          <span class="card-meta">
+            <span class="badge {{ p.stock.state }}">{{ p.stock.badge }}</span>
+          </span>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {% if not folder_cards and not product_cards %}
+    <div class="empty">لا توجد أقسام أو منتجات ظاهرة هنا حالياً.</div>
+  {% endif %}
+
+  {% if pagination and pagination.pages > 1 %}
+    <div class="pager">
+      {% if pagination.prev_url %}<a class="btn" href="{{ pagination.prev_url }}">السابق</a>{% endif %}
+      <span class="page-info">صفحة {{ pagination.page }} من {{ pagination.pages }}</span>
+      {% if pagination.next_url %}<a class="btn btn-accent" href="{{ pagination.next_url }}">التالي</a>{% endif %}
+    </div>
+  {% endif %}
+</div>
+<script>
+(function(){
+  try{
+    var saved = localStorage.getItem("shop-theme");
+    if(saved){ document.documentElement.setAttribute("data-theme", saved); }
+  }catch(e){}
+  var btn = document.getElementById("themeBtn");
+  if(btn){
+    btn.addEventListener("click", function(){
+      var cur = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", cur);
+      try{ localStorage.setItem("shop-theme", cur); }catch(e){}
+    });
+  }
+})();
+</script>
+</body>
+</html>
