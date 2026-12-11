@@ -86,8 +86,34 @@ class GenericSupplierClient:
 
         products = self._extract_products(payload)
         normalized = [self._normalize(p) for p in products if isinstance(p, dict)]
+        if not normalized:
+            logger.warning("Generic supplier empty result from %s: %s", url, self._describe_payload(payload))
         logger.info("Generic supplier returned %d products from %s", len(normalized), url)
         return normalized
+
+    @staticmethod
+    def _describe_payload(payload: Any) -> str:
+        """Summarise a response's structure (keys/counts only, no values)."""
+        if isinstance(payload, list):
+            head = ""
+            if payload and isinstance(payload[0], dict):
+                head = f" first-item keys={sorted(payload[0].keys())}"
+            return f"top-level=list len={len(payload)}{head}"
+        if not isinstance(payload, dict):
+            return f"top-level={type(payload).__name__}"
+        parts = []
+        for key in sorted(payload.keys()):
+            value = payload[key]
+            if isinstance(value, dict):
+                parts.append(f"{key}=dict keys={sorted(value.keys())}")
+            elif isinstance(value, list):
+                sub = ""
+                if value and isinstance(value[0], dict):
+                    sub = f" first-item keys={sorted(value[0].keys())}"
+                parts.append(f"{key}=list len={len(value)}{sub}")
+            else:
+                parts.append(f"{key}={type(value).__name__}")
+        return "top-level=dict " + "; ".join(parts)
 
     # --- Helpers ---
 
