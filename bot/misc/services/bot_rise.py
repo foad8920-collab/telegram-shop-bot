@@ -8,9 +8,10 @@ Sections sold (and only these):
 - Boost services (smm) from the catalog.
 - Telegram accounts (one per country) from the catalog.
 - Stars / Premium / TON (telegram_store) from the catalog. These have
-  no fixed catalog price (quote-based), so price is 0 here and the
-  selling price is set manually in the admin panel, where the sync
-  preserves a manual price.
+  no fixed catalog price (quote-based), so the cost price comes from
+  the supplier's own quote for a default size (100 stars, Premium
+  3 months, 1 TON) and the sync adds the margin on top. Never a
+  manual price: a hand-set price could fall below the supplier cost.
 - SMS activation numbers from the separate api_sms.php endpoint.
 
 Digital products and games are intentionally excluded.
@@ -51,6 +52,10 @@ class BotRiseClient:
             f"{origin}/Ayma/api/v2/index.php?action=catalog" if origin else self.api_url
         )
         self._sms_url = f"{origin}/Ayma/api_sms.php?action=getServices" if origin else ""
+        self._quote_url = (
+            f"{origin}/Ayma/api/v2/index.php?action=telegram_store_quote"
+            if origin else ""
+        )
 
     async def __aenter__(self) -> "BotRiseClient":
         headers = {"Accept": "application/json"}
@@ -82,6 +87,7 @@ class BotRiseClient:
             raise BotRiseError("API URL is empty")
         catalog = await self._get_json(self._catalog_url)
         products = self._from_catalog(catalog)
+        await self._apply_store_quotes(products)
         sms = await self._sms_products()
         products.extend(sms)
         logger.info(
@@ -155,6 +161,59 @@ class BotRiseClient:
                 "raw": dict(item),
             })
         return out
+
+    # Default sizes quoted for Stars/Premium/TON: kind -> (param, value, label)
+    _STORE_DEFAULTS = {
+        "stars": ("amount", 100, "100 نجمة"),
+        "premium": ("duration", 3, "3 شهور"),
+        "ton": ("amount", 1, "1 TON"),
+    }
+
+    async def _apply_store_quotes(self, products: list[dict]) -> None:
+        """Price Stars/Premium/TON from the supplier quote. Never breaks sync."""
+        if not self._quote_url or not self._session:
+            return
+        for product in products:
+            pid = str(product.get("id") or "")
+            if not pid.startswith("store-"):
+                continue
+            kind = pid[len("store-"):]
+            default = self._STORE_DEFAULTS.get(kind.lower())
+            if not default:
+                continue
+            param, value, label = default
+            url = f"{self._quote_url}&kind={kind.lower()}&{param}={value}"
+            try:
+                data = await self._get_json(url)
+            except Exception as e:
+                logger.warning("Bot Rise quote failed for %s: %s", kind, e)
+                continue
+            price = self._quote_price(data)
+            logger.info(
+                "Bot Rise quote %s %s=%s -> price=%s (structure: %s)",
+                kind, param, value, price, self._describe_sms(data),
+            )
+            if price and price > 0:
+                product["price"] = price
+                if label not in product["name"]:
+                    product["name"] = f"{product['name']} - {label}"
+
+    @staticmethod
+    def _quote_price(data: Any) -> float:
+        """Extract a USD price from a quote response, shape-tolerant."""
+        keys = ("price_usd", "total_usd", "amount_usd", "cost_usd",
+                "price", "total", "cost")
+        candidates = [data]
+        if isinstance(data, dict):
+            candidates.extend(v for v in data.values() if isinstance(v, dict))
+        for cand in candidates:
+            if not isinstance(cand, dict):
+                continue
+            for key in keys:
+                value = cand.get(key)
+                if isinstance(value, (int, float)) and value > 0:
+                    return float(value)
+        return 0
 
     async def _sms_products(self) -> list[dict]:
         """SMS activation numbers. Never breaks the main sync."""
