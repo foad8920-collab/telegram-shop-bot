@@ -221,18 +221,48 @@ def register_folder_handlers(router) -> None:
 
     @router.callback_query(F.data.startswith("svf:"))
     async def supplier_folder_handler(call: CallbackQuery) -> None:
+        # v62 diagnostics: the Next button appeared dead with nothing in
+        # the log, because edit failures were swallowed silently below.
+        # Log every step so one press tells us where it stops.
+        logger.info("Folder callback received: data=%r", call.data)
         try:
             await call.answer()
-        except TelegramBadRequest:
-            pass
+        except TelegramBadRequest as exc:
+            logger.warning(
+                "Folder callback answer failed: data=%r error=%s",
+                call.data, exc)
         try:
             supplier_id, folder_id, folder_page, product_page = \
                 parse_folder_cb(call.data or "")
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError) as exc:
+            logger.warning(
+                "Folder callback parse failed: data=%r error=%s",
+                call.data, exc)
             return
-        text, kb = await build_folder_view(
+        logger.info(
+            "Folder callback parsed: supplier=%s folder=%s "
+            "folder_page=%s product_page=%s",
             supplier_id, folder_id, folder_page, product_page)
         try:
+            text, kb = await build_folder_view(
+                supplier_id, folder_id, folder_page, product_page)
+        except Exception:
+            logger.exception(
+                "Folder view build failed: supplier=%s folder=%s "
+                "folder_page=%s product_page=%s",
+                supplier_id, folder_id, folder_page, product_page)
+            return
+        try:
             await call.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
-        except TelegramBadRequest:
-            pass
+            logger.info(
+                "Folder view edited OK: supplier=%s folder=%s "
+                "folder_page=%s product_page=%s text_len=%s rows=%s",
+                supplier_id, folder_id, folder_page, product_page,
+                len(text), len(kb.inline_keyboard))
+        except TelegramBadRequest as exc:
+            logger.warning(
+                "Folder view edit failed: supplier=%s folder=%s "
+                "folder_page=%s product_page=%s text_len=%s rows=%s "
+                "error=%s",
+                supplier_id, folder_id, folder_page, product_page,
+                len(text), len(kb.inline_keyboard), exc)
