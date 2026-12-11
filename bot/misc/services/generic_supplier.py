@@ -68,7 +68,7 @@ class GenericSupplierClient:
             raise GenericSupplierError("Client not initialized")
 
         url = self.api_url
-        if not url.endswith("/products"):
+        if not url.endswith("/products") and "?" not in url:
             url = f"{url}/products"
 
         try:
