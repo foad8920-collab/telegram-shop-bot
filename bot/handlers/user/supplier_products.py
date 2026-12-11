@@ -35,6 +35,13 @@ def _translate_source(display: str) -> str:
 
 logger = logging.getLogger(__name__)
 router = Router()
+
+# v59: folder browser callbacks (svf:...) on this same router.
+from bot.handlers.user.supplier_folders import (
+    build_folder_view as _build_folder_view,
+    register_folder_handlers as _register_folder_handlers,
+)
+_register_folder_handlers(router)
 NL = chr(10)
 
 
@@ -360,7 +367,15 @@ async def supplier_categories_handler(call: CallbackQuery, state: FSMContext) ->
         return
 
     supplier_id = int(parts[2])
-    text, kb = await _build_categories_kb(supplier_id, cat_page=0, uncat_page=0)
+    # v59: suppliers with a folder tree open its root sections;
+    # everyone else keeps the flat category list as before.
+    from bot.misc.services.supplier_folders import has_folders as _has_folders
+    async with Database().session() as _session:
+        _foldered = await _has_folders(_session, supplier_id)
+    if _foldered:
+        text, kb = await _build_folder_view(supplier_id, 0, 0, 0)
+    else:
+        text, kb = await _build_categories_kb(supplier_id, cat_page=0, uncat_page=0)
     try:
         await call.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     except TelegramBadRequest:
@@ -592,6 +607,8 @@ async def supplier_product_detail_handler(call: CallbackQuery, state: FSMContext
     # Back destination: local list if transferred, else supplier category/main
     if getattr(prod, "show_in_local", False):
         back_cb = "shop_local"
+    elif getattr(prod, "folder_id", None):
+        back_cb = f"svf:{supplier_id}:{prod.folder_id}:0:0"
     elif prod.category and prod.category.strip():
         back_cb = f"sv_cat:{supplier_id}:{prod.category}"
     else:

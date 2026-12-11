@@ -769,6 +769,7 @@ class SupplierProduct(Database.BASE):
         Index('idx_sp_supplier_visible', 'supplier_id', 'is_visible', 'is_available'),
         Index('idx_sp_synced', 'last_synced_at'),
         Index('idx_sp_category', 'supplier_id', 'category'),
+        Index('idx_sp_supplier_folder', 'supplier_id', 'folder_id'),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -784,6 +785,13 @@ class SupplierProduct(Database.BASE):
     # and prices keep 6 decimals so sub-cent costs (SMM per-1000,
     # SMS countries) do not round to 0.00.
     category: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # v59: folder tree link (column created by sync DDL in v57.1,
+    # now mapped in the ORM for the folder browser).
+    folder_id: Mapped[Optional[int]] = mapped_column(
+        BigInteger,
+        ForeignKey('supplier_folders.id', ondelete='SET NULL'),
+        nullable=True,
+    )
 
     cost_price: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
     selling_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 6), nullable=True)
