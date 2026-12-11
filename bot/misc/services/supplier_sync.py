@@ -249,7 +249,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
 
     # ---- Fetch products ----
     try:
-        products = await _fetch_products(supplier)
+        products, preserve_prefixes = await _fetch_products(supplier)
     except Exception as e:
         logger.exception("Failed to fetch products for supplier %s: %s", supplier_id, e)
         report["status"] = "failed"
@@ -452,6 +452,10 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                 existing.stock = stock
                 existing.is_unlimited = is_unlimited
                 existing.is_available = is_available
+                # A delisted product that returns and is available again
+                # is shown again (it was hidden when it disappeared).
+                if _old_available is False and _old_visible is False and is_available:
+                    existing.is_visible = True
                 existing.raw_data = product
                 existing.last_synced_at = now
                 if _old_visible is not False:
@@ -492,9 +496,15 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     events.append({"kind": "new", "name": name, "price_old": None, "price_new": selling_price, "stock_old": None, "stock_new": stock, "available_old": False, "available_new": is_available, "supplier_id": supplier_id, "product_id": sp.id})
                 report["added"] += 1
 
-        # Mark missing products as unavailable
+        # Mark missing products as unavailable and hide them: a product
+        # the supplier no longer lists must disappear, not linger as
+        # out-of-stock forever. Products still listed with zero stock
+        # keep showing as out-of-stock. When the fetch was partial for
+        # a section (preserve_prefixes), its missing products are kept.
         for ext_id, prod in existing_by_ext.items():
             if ext_id not in seen_external_ids:
+                if preserve_prefixes and ext_id.startswith(preserve_prefixes):
+                    continue
                 if prod.is_available:
                     _removed_old_stock = prod.stock
                     prod.is_available = False
@@ -502,6 +512,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     if prod.is_visible is not False:
                         events.append({"kind": "out", "name": prod.name, "price_old": prod.selling_price, "price_new": prod.selling_price, "stock_old": _removed_old_stock, "stock_new": 0, "available_old": True, "available_new": False, "supplier_id": prod.supplier_id, "product_id": prod.id})
                     report["removed"] += 1
+                prod.is_visible = False
 
         # Update supplier.last_sync_*
         supplier = await session.get(Supplier, supplier_id)
@@ -564,19 +575,23 @@ async def _fetch_products(supplier: Supplier) -> list[dict]:
     if "stackvault" in name_lower:
         from bot.misc.services import StackVaultClient
         async with StackVaultClient() as client:
-            return await client.get_products()
+            return await client.get_products(), ()
 
     if "pandora" in name_lower:
         from bot.misc.services.pandora import PandoraClient
         async with PandoraClient() as client:
-            return await client.get_products()
+            return await client.get_products(), ()
 
     # --- Bot Rise (dedicated client, DB-based key) ---
     if "vnvccv.shop" in api_url or "bot rise" in name_lower:
         from bot.misc.services.bot_rise import BotRiseClient, BotRiseError
         try:
             async with BotRiseClient(api_url, api_key) as client:
-                return await client.get_products()
+                products = await client.get_products()
+                # Partial SMS catalog: keep the activation numbers we
+                # already have instead of deleting the missing ones.
+                preserve = ("sms-",) if getattr(client, "sms_partial", False) else ()
+                return products, preserve
         except BotRiseError as e:
             raise ValueError(f"Bot Rise supplier failed: {e}") from e
 
@@ -587,7 +602,7 @@ async def _fetch_products(supplier: Supplier) -> list[dict]:
     )
     try:
         async with GenericSupplierClient(api_url, api_key) as client:
-            return await client.get_products()
+            return await client.get_products(), ()
     except GenericSupplierError as e:
         raise ValueError(f"Generic supplier failed: {e}") from e
 

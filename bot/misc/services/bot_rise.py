@@ -56,6 +56,9 @@ class BotRiseClient:
             f"{origin}/Ayma/api/v2/index.php?action=telegram_store_quote"
             if origin else ""
         )
+        # True when the last SMS catalog stayed partial after retries;
+        # the sync then preserves existing sms-* products.
+        self.sms_partial = False
 
     async def __aenter__(self) -> "BotRiseClient":
         headers = {"Accept": "application/json"}
@@ -162,6 +165,10 @@ class BotRiseClient:
             })
         return out
 
+    # Seconds to keep retrying a partial SMS catalog before giving up
+    # and preserving the platforms already stored.
+    _SMS_RETRY_BUDGET = 120
+
     # Default sizes quoted for Stars/Premium/TON: kind -> (param, value, label)
     _STORE_DEFAULTS = {
         "stars": ("amount", 100, "100 نجمة"),
@@ -222,12 +229,16 @@ class BotRiseClient:
         try:
             data = await self._get_json(self._sms_url)
             # The SMS catalog can be partial while it refreshes; the docs
-            # say to retry after retry_after_seconds for the full list.
-            # Retry a few times (bounded) so the platform list completes
-            # instead of flapping between syncs.
-            for _attempt in range(4):
+            # say to retry after retry_after_seconds for the full list
+            # and to merge only after a complete catalog. Retry within a
+            # time budget so the platform list completes instead of
+            # flapping between syncs (platforms appearing and vanishing).
+            waited = 0
+            while True:
                 meta = data.get("catalog") if isinstance(data, dict) else None
-                if not (isinstance(meta, dict) and meta.get("complete") is False):
+                partial = isinstance(meta, dict) and meta.get("complete") is False
+                self.sms_partial = partial
+                if not partial or waited >= self._SMS_RETRY_BUDGET:
                     break
                 wait = meta.get("retry_after_seconds") or 5
                 try:
@@ -236,9 +247,15 @@ class BotRiseClient:
                     wait = 5
                 logger.info("Bot Rise SMS catalog partial; retrying in %ss", wait)
                 await asyncio.sleep(wait)
+                waited += wait
                 retry = await self._get_json(self._sms_url)
                 if isinstance(retry, dict):
                     data = retry
+            if self.sms_partial:
+                logger.warning(
+                    "Bot Rise SMS catalog still partial after %ss; "
+                    "existing activation numbers will be preserved", waited,
+                )
         except Exception as e:
             logger.warning("Bot Rise SMS fetch failed: %s", e)
             return []
