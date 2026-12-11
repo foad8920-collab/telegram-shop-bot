@@ -590,7 +590,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     existing.is_visible = True
                 existing.raw_data = product
                 existing.last_synced_at = now
-                if _old_visible is not False and not _quiet:
+                if _old_visible is not False:
                     _price_changed = _old_price is not None and _old_price != selling_price
                     _stock_out = _old_stock is not None and _old_stock > 0 and stock is not None and stock <= 0
                     _stock_back = _old_stock is not None and _old_stock <= 0 and stock is not None and stock > 0
@@ -625,7 +625,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                 await session.flush()
                 # Only announce a new product when it can actually be
                 # bought; a 0-price / unavailable item is not a launch.
-                if selling_price is not None and selling_price > 0 and is_available and not _quiet:
+                if selling_price is not None and selling_price > 0 and is_available:
                     events.append({"kind": "new", "name": name, "price_old": None, "price_new": selling_price, "stock_old": None, "stock_new": stock, "available_old": False, "available_new": is_available, "supplier_id": supplier_id, "product_id": sp.id})
                 await _assign_folder(session, sp.id, _folder_id)
                 report["added"] += 1
@@ -643,7 +643,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     _removed_old_stock = prod.stock
                     prod.is_available = False
                     prod.stock = 0
-                    if prod.is_visible is not False and not _is_quiet_raw(prod) and not _sync_has_quiet:
+                    if prod.is_visible is not False:
                         events.append({"kind": "out", "name": prod.name, "price_old": prod.selling_price, "price_new": prod.selling_price, "stock_old": _removed_old_stock, "stock_new": 0, "available_old": True, "available_new": False, "supplier_id": prod.supplier_id, "product_id": prod.id})
                     report["removed"] += 1
                 prod.is_visible = False
@@ -670,7 +670,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                 for _ev in events:
                     try:
                         await _send_update(bot, await _format_update(_ev), reply_markup=_buy_keyboard(_ev.get("supplier_id"), _ev.get("product_id")), notify=_ev)
-                        await asyncio.sleep(5)
+                        await asyncio.sleep(3 if supplier_id == 8 else 5)
                     except Exception as _pe:
                         logger.warning("Updates post failed: %s", _pe)
             else:
@@ -680,7 +680,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     for _ev in events:
                         try:
                             await _send_update(_tmp_bot, await _format_update(_ev), reply_markup=_buy_keyboard(_ev.get("supplier_id"), _ev.get("product_id")), notify=_ev)
-                            await asyncio.sleep(5)
+                            await asyncio.sleep(3 if supplier_id == 8 else 5)
                         except Exception as _pe:
                             logger.warning("Updates post failed: %s", _pe)
         except Exception as _e:

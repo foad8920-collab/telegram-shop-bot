@@ -142,8 +142,9 @@ class BotRiseClient:
                       description="", raw=None) -> dict:
         """One normalized product with folder path + quiet flag.
 
-        quiet=True keeps thousands of folder products (SMS countries,
-        SMM services) out of the updates channel entirely.
+        quiet=False (v64, user decision 2026-12-11): Bot Rise is a
+        main supplier now, so its new/price/quantity/out/back events
+        post to the updates channel like every other supplier.
         """
         return {
             "id": pid,
@@ -154,7 +155,7 @@ class BotRiseClient:
             "image_url": "",
             "category": " / ".join(folder_path),
             "folder_path": list(folder_path),
-            "quiet": True,
+            "quiet": False,
             "emoji": "",
             "raw": raw or {},
         }
