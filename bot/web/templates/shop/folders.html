@@ -67,6 +67,18 @@ h1{font-size:1.45rem;margin:10px 0 2px}
   .grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
   h1{font-size:1.25rem}
   .card{min-height:138px;padding:14px 12px}
+  .wrap{padding:12px 12px 40px}
+  .topbar{flex-direction:column;align-items:stretch;gap:10px;padding:6px 0 10px}
+  .brand{display:flex;align-items:center;justify-content:center;min-height:40px;
+    text-align:center;font-size:1.15rem}
+  .top-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}
+  .top-actions .btn{width:100%;min-width:0;text-align:center}
+  .top-actions .btn:nth-child(2){grid-column:1/-1;order:3}
+  .crumbs{gap:6px}
+  .crumbs a{flex:1 1 auto;min-width:0;justify-content:center;text-align:center}
+  .crumbs .here{flex:1 1 auto;min-width:0;text-align:center}
+  h1,.sub{text-align:center}
+  .wrap>p .btn{width:100%}
 }
 @media (prefers-reduced-motion:reduce){
   .card{transition:none}
