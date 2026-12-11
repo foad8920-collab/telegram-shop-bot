@@ -30,8 +30,8 @@ class GenericSupplierClient:
     # Possible field names for product attributes
     ID_KEYS = ("id", "product_id", "external_id", "sku", "code")
     NAME_KEYS = ("name", "title", "product_name", "label", "service", "service_name", "country_name")
-    PRICE_KEYS = ("price_usd", "price", "cost", "cost_price", "unit_price", "base_price", "supplier_price")
-    STOCK_KEYS = ("stock", "quantity", "available_stock", "count", "remaining", "qty", "inventory")
+    PRICE_KEYS = ("price_usd", "price", "cost", "cost_price", "unit_price", "base_price", "supplier_price", "price_per_1000_usd")
+    STOCK_KEYS = ("stock", "quantity", "available_stock", "available", "count", "remaining", "qty", "inventory")
     DESC_KEYS = ("description", "desc", "details", "info", "summary")
     IMAGE_KEYS = ("image", "image_url", "photo", "thumbnail", "picture", "img")
     CATEGORY_KEYS = ("category", "category_name", "group", "type", "section")
@@ -105,22 +105,22 @@ class GenericSupplierClient:
         if not isinstance(sms, dict) or not self._session:
             return []
         endpoint = (sms.get("endpoint") or "").strip()
-        list_action = (sms.get("list_action") or "").strip()
-        if not endpoint or not list_action:
-            return []
-        if endpoint.startswith("http"):
+        list_action = (sms.get("list_action") or "").strip() or "getServices"
+        # The catalog's endpoint value 404s; use the documented SMS path
+        # on the same host as the configured api_url.
+        origin = self.api_url.split("/Ayma/")[0] if "/Ayma/" in self.api_url else ""
+        if origin:
+            url = f"{origin}/Ayma/api_sms.php"
+        elif endpoint.startswith("http"):
             url = endpoint
-        elif endpoint.startswith("/"):
-            base = self.api_url.split("/Ayma/")[0] if "/Ayma/" in self.api_url else ""
-            url = f"{base}{endpoint}" if base else endpoint
         else:
-            url = endpoint
+            return []
         sep = "&" if "?" in url else "?"
         url = f"{url}{sep}action={list_action}"
         try:
             async with self._session.get(url) as resp:
                 if resp.status != 200:
-                    logger.warning("SMS list fetch failed: HTTP %s", resp.status)
+                    logger.warning("SMS list fetch failed: HTTP %s from %s", resp.status, url)
                     return []
                 data = await resp.json()
         except Exception as e:
@@ -229,7 +229,12 @@ class GenericSupplierClient:
     def _normalize(self, product: dict) -> dict:
         """Normalize field names to match the bot's expected schema."""
         price = self._first(product, self.PRICE_KEYS) or 0
-        stock = self._first(product, self.STOCK_KEYS) or 0
+        stock = self._first(product, self.STOCK_KEYS)
+        if stock is None:
+            # Service-type items (SMM, telegram_store) carry no stock
+            # field; they are sold on demand, not from inventory.
+            stock = 999999 if ("service_id" in product or "purchase_action" in product) else 0
+        stock = stock or 0
         # نسخة من البيانات الخام لإضافة معلومات إضافية
         raw_copy = dict(product)
 

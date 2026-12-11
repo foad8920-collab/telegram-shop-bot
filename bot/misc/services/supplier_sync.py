@@ -486,7 +486,10 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                 )
                 session.add(sp)
                 await session.flush()
-                events.append({"kind": "new", "name": name, "price_old": None, "price_new": selling_price, "stock_old": None, "stock_new": stock, "available_old": False, "available_new": is_available, "supplier_id": supplier_id, "product_id": sp.id})
+                # Only announce a new product when it can actually be
+                # bought; a 0-price / unavailable item is not a launch.
+                if selling_price is not None and selling_price > 0 and is_available:
+                    events.append({"kind": "new", "name": name, "price_old": None, "price_new": selling_price, "stock_old": None, "stock_new": stock, "available_old": False, "available_new": is_available, "supplier_id": supplier_id, "product_id": sp.id})
                 report["added"] += 1
 
         # Mark missing products as unavailable
