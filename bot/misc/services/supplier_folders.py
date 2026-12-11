@@ -13,9 +13,12 @@ are not transferred to the local list (show_in_local is False).
 """
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from sqlalchemy import func, select
+
+logger = logging.getLogger(__name__)
 
 from bot.database.models.main import SupplierFolder, SupplierProduct
 
@@ -168,4 +171,11 @@ async def folder_products(session, supplier_id: int, folder_id: int,
         .offset(page * per_page)
         .limit(per_page)
     )).scalars().all())
+    # v63 diagnostics: see handler Folder page diag. Log the clamped
+    # page/offset actually queried and the first product ids returned.
+    logger.info(
+        "Folder products diag: supplier=%s folder=%s page=%s "
+        "per_page=%s offset=%s total_pages=%s total=%s first_ids=%s",
+        supplier_id, folder_id, page, per_page, page * per_page,
+        total_pages, total, [p.id for p in products[:2]])
     return products, page, total_pages, total

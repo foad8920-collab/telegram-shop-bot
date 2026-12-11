@@ -93,12 +93,24 @@ async def build_folder_view(supplier_id: int, folder_id: int = 0,
         page_children, folder_page, folder_pages = paginate(
             children, folder_page, _FOLDERS_PER_PAGE)
 
+        # v63 fix: capture the requested page BEFORE the defaults line
+        # below resets product_page to 0. That reset overwrote the
+        # Next-button page, so folder_products always queried page 0
+        # and Telegram rejected the identical edit (not modified).
+        _requested_page = product_page
         products, product_page, product_pages, product_total = [], 0, 1, 0
         if folder_id:
             products, product_page, product_pages, product_total = \
                 await folder_products(
                     session, supplier_id, folder_id,
-                    product_page, _PRODS_PER_PAGE)
+                    _requested_page, _PRODS_PER_PAGE)
+            logger.info(
+                "Folder page diag: supplier=%s folder=%s "
+                "requested_page=%s returned_page=%s total_pages=%s "
+                "total=%s first_ids=%s",
+                supplier_id, folder_id, _requested_page, product_page,
+                product_pages, product_total,
+                [p.id for p in products[:2]])
 
     rows: list = []
 
