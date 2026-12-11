@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from bot.database.main import Database
 from bot.database.models.main import (
@@ -189,23 +189,144 @@ def _compute_selling_price(
     if max_price is not None and selling > max_price:
         selling = max_price
 
-    # Round
-    if round_to > 0:
-        steps = (selling / round_to).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-        selling = (steps * round_to)
+    # Sub-cent costs (SMM price-per-1000, SMS country prices) keep
+    # 6 decimals end to end: any cent rounding made them 0.00 / 0.01.
+    # The currency-difference markup still applies to them (they are
+    # under $5), just without the cent rounding.
+    _sub_cent = Decimal("0") < cost_price < Decimal("0.01")
 
-    selling = selling.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if not _sub_cent:
+        # Round
+        if round_to > 0:
+            steps = (selling / round_to).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            selling = (steps * round_to)
+
+        selling = selling.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     # Currency-difference markup (v26.8): for items under $5, add the
     # supplier's currency-difference percent to the official price itself,
     # so the displayed price is the price paid (no surprise at checkout).
     _diff = _to_decimal(currency_diff_percent, Decimal("0"))
     if _diff > 0 and selling < Decimal("5"):
-        selling = (selling * (Decimal("1") + _diff / Decimal("100"))).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        selling = selling * (Decimal("1") + _diff / Decimal("100"))
+        if not _sub_cent:
+            selling = selling.quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
 
+    if _sub_cent:
+        return selling.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
     return selling
+
+
+# ============================================================
+#  Folder schema (v57: logical separation for folder suppliers)
+# ============================================================
+
+_FOLDER_SCHEMA_READY = False
+
+_FOLDER_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS supplier_folders (
+        id BIGSERIAL PRIMARY KEY,
+        supplier_id BIGINT NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE,
+        parent_id BIGINT REFERENCES supplier_folders(id) ON DELETE CASCADE,
+        name VARCHAR(255) NOT NULL,
+        slug VARCHAR(255) NOT NULL,
+        path VARCHAR(500) NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        icon VARCHAR(50),
+        is_visible BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT uq_supplier_folders_supplier_path UNIQUE (supplier_id, path)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_supplier_folders_supplier_parent "
+    "ON supplier_folders (supplier_id, parent_id)",
+    "ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS folder_id "
+    "BIGINT REFERENCES supplier_folders(id) ON DELETE SET NULL",
+    "ALTER TABLE supplier_products ALTER COLUMN category TYPE VARCHAR(255)",
+    "ALTER TABLE supplier_products ALTER COLUMN cost_price TYPE NUMERIC(12,6)",
+    "ALTER TABLE supplier_products ALTER COLUMN selling_price TYPE NUMERIC(12,6)",
+    "ALTER TABLE supplier_products ALTER COLUMN manual_price TYPE NUMERIC(12,6)",
+    "CREATE INDEX IF NOT EXISTS idx_sp_folder ON supplier_products (folder_id)",
+    "CREATE INDEX IF NOT EXISTS idx_sp_supplier_folder "
+    "ON supplier_products (supplier_id, folder_id)",
+)
+
+
+async def _ensure_folder_schema() -> bool:
+    """Create/extend folder schema once per process. Never breaks sync.
+
+    Idempotent DDL with its own commit, run before products are
+    processed. Returns False (folders skipped, sync continues) if
+    the DDL fails for any reason.
+    """
+    global _FOLDER_SCHEMA_READY
+    if _FOLDER_SCHEMA_READY:
+        return True
+    try:
+        async with Database().session() as session:
+            for stmt in _FOLDER_DDL:
+                await session.execute(text(stmt))
+            await session.commit()
+    except Exception as e:
+        logger.warning("Folder schema ensure failed, folders skipped: %s", e)
+        return False
+    _FOLDER_SCHEMA_READY = True
+    logger.info("Folder schema ready (supplier_folders + folder_id)")
+    return True
+
+
+async def _ensure_folder_path(session, supplier_id, folder_path, cache):
+    """Upsert the folder chain for one product; return leaf folder id."""
+    if not isinstance(folder_path, (list, tuple)):
+        return None
+    names = [str(n).strip() for n in folder_path if str(n).strip()]
+    if not names:
+        return None
+    parent_id = None
+    parts = []
+    for name in names:
+        parts.append(name)
+        path = " / ".join(parts)
+        key = (supplier_id, path)
+        if key in cache:
+            parent_id = cache[key]
+            continue
+        row = await session.execute(
+            text(
+                "INSERT INTO supplier_folders "
+                "(supplier_id, parent_id, name, slug, path) "
+                "VALUES (:sid, :pid, :name, :slug, :path) "
+                "ON CONFLICT (supplier_id, path) DO UPDATE SET "
+                "name = EXCLUDED.name, parent_id = EXCLUDED.parent_id, "
+                "updated_at = now() "
+                "RETURNING id"
+            ),
+            {"sid": supplier_id, "pid": parent_id, "name": name,
+             "slug": path[:255], "path": path[:500]},
+        )
+        parent_id = row.scalar_one()
+        cache[key] = parent_id
+    return parent_id
+
+
+async def _assign_folder(session, product_id, folder_id) -> None:
+    """Write folder_id with raw SQL (not an ORM column yet)."""
+    if product_id is None or folder_id is None:
+        return
+    await session.execute(
+        text("UPDATE supplier_products SET folder_id = :fid WHERE id = :pid"),
+        {"fid": folder_id, "pid": product_id},
+    )
+
+
+def _is_quiet_raw(prod) -> bool:
+    """True when a stored product was synced with quiet=True."""
+    raw = getattr(prod, "raw_data", None)
+    return isinstance(raw, dict) and bool(raw.get("quiet"))
 
 
 # ============================================================
@@ -318,6 +439,10 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
         }
 
     # ---- Process products ----
+    _folder_schema_ok = await _ensure_folder_schema()
+    _sync_has_quiet = any(
+        isinstance(p, dict) and p.get("quiet") for p in products
+    )
     now = datetime.now(timezone.utc)
     was_failing = False
     detail_fetched_count = 0
@@ -334,6 +459,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
         }
 
         events = []
+        _folder_cache: dict = {}
         for product in products:
             ext_id_raw = product.get("id") or product.get("external_id")
             if ext_id_raw is None:
@@ -363,6 +489,12 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
             _old_stock = existing.stock if existing is not None else None
             _old_available = existing.is_available if existing is not None else None
             _old_visible = existing.is_visible if existing is not None else True
+            _quiet = bool(product.get("quiet"))
+            _folder_id = None
+            if _folder_schema_ok and product.get("folder_path"):
+                _folder_id = await _ensure_folder_path(
+                    session, supplier_id, product.get("folder_path"), _folder_cache,
+                )
 
             # ---- Manual price ----
             # Priority:
@@ -458,7 +590,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     existing.is_visible = True
                 existing.raw_data = product
                 existing.last_synced_at = now
-                if _old_visible is not False:
+                if _old_visible is not False and not _quiet:
                     _price_changed = _old_price is not None and _old_price != selling_price
                     _stock_out = _old_stock is not None and _old_stock > 0 and stock is not None and stock <= 0
                     _stock_back = _old_stock is not None and _old_stock <= 0 and stock is not None and stock > 0
@@ -468,6 +600,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     if _price_changed or _stock_out or _stock_back or _stock_crossed_low or _stock_up or _stock_down:
                         _kind = "out" if _stock_out else "back" if _stock_back else "price" if _price_changed else "low_stock" if _stock_crossed_low else "qty_up" if _stock_up else "qty_down"
                         events.append({"kind": _kind, "name": name, "price_old": _old_price, "price_new": selling_price, "stock_old": _old_stock, "stock_new": stock, "available_old": _old_available, "available_new": is_available, "supplier_id": supplier_id, "product_id": existing.id})
+                await _assign_folder(session, existing.id, _folder_id)
                 report["updated"] += 1
             else:
                 # Insert
@@ -492,8 +625,9 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                 await session.flush()
                 # Only announce a new product when it can actually be
                 # bought; a 0-price / unavailable item is not a launch.
-                if selling_price is not None and selling_price > 0 and is_available:
+                if selling_price is not None and selling_price > 0 and is_available and not _quiet:
                     events.append({"kind": "new", "name": name, "price_old": None, "price_new": selling_price, "stock_old": None, "stock_new": stock, "available_old": False, "available_new": is_available, "supplier_id": supplier_id, "product_id": sp.id})
+                await _assign_folder(session, sp.id, _folder_id)
                 report["added"] += 1
 
         # Mark missing products as unavailable and hide them: a product
@@ -509,7 +643,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     _removed_old_stock = prod.stock
                     prod.is_available = False
                     prod.stock = 0
-                    if prod.is_visible is not False:
+                    if prod.is_visible is not False and not _is_quiet_raw(prod) and not _sync_has_quiet:
                         events.append({"kind": "out", "name": prod.name, "price_old": prod.selling_price, "price_new": prod.selling_price, "stock_old": _removed_old_stock, "stock_new": 0, "available_old": True, "available_new": False, "supplier_id": prod.supplier_id, "product_id": prod.id})
                     report["removed"] += 1
                 prod.is_visible = False

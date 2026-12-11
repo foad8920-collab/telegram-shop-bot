@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any, Optional
 
 import aiohttp
@@ -103,32 +104,128 @@ class BotRiseClient:
         )
         return products
 
+    # SMM platform keywords: the catalog category is an opaque hash
+    # (7 values, no names), so each hash's platform is inferred by
+    # majority keyword hits across its service names.
+    _SMM_PLATFORMS = (
+        ("انستا", ("انستا", "انستغرام", "انستجرام", "instagram", "insta")),
+        ("واتساب", ("واتساب", "whatsapp")),
+        ("فيسبوك", ("فيسبوك", "facebook")),
+        ("تيكتوك", ("تيكتوك", "tiktok")),
+        ("تويتر", ("تويتر", "twitter")),
+        ("تيليجرام", ("تيليجرام", "تليجرام", "telegram")),
+        ("يوتيوب", ("يوتيوب", "youtube")),
+    )
+
+    _DIGITAL_APPS = (
+        "ChatGPT", "Claude", "Canva", "CapCut", "Adobe", "Notion",
+        "Grok", "Gemini", "Spotify", "YouTube", "Netflix", "Microsoft",
+        "Zoom", "Discord", "TikTok", "Telegram",
+    )
+
+    # Telegram store variants: kind -> (quote param, values, folder,
+    # name template). Prices always come from the supplier quote.
+    _STORE_VARIANTS = {
+        "stars": ("amount", (50, 100, 250, 500, 1000, 2500),
+                  "نجوم", "{v} نجمة"),
+        "premium": ("duration", (3, 6, 12),
+                    "بريميوم", "بريميوم {v} شهور"),
+        "ton": ("amount", (1, 5, 10), "TON", "{v} TON"),
+    }
+
+    @staticmethod
+    def _make_product(pid, name, price, stock, folder_path,
+                      description="", raw=None) -> dict:
+        """One normalized product with folder path + quiet flag.
+
+        quiet=True keeps thousands of folder products (SMS countries,
+        SMM services) out of the updates channel entirely.
+        """
+        return {
+            "id": pid,
+            "name": name,
+            "price": price,
+            "stock": stock,
+            "description": description,
+            "image_url": "",
+            "category": " / ".join(folder_path),
+            "folder_path": list(folder_path),
+            "quiet": True,
+            "emoji": "",
+            "raw": raw or {},
+        }
+
+    @classmethod
+    def _smm_platform_by_hash(cls, items: list) -> dict:
+        """Map each SMM category hash to its majority platform."""
+        votes: dict = {}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            cat = str(item.get("category") or "")
+            name = str(item.get("name") or "").lower()
+            bucket = votes.setdefault(cat, {})
+            for platform, keywords in cls._SMM_PLATFORMS:
+                if any(kw in name for kw in keywords):
+                    bucket[platform] = bucket.get(platform, 0) + 1
+        out = {}
+        for cat, bucket in votes.items():
+            if bucket:
+                out[cat] = max(bucket.items(), key=lambda kv: kv[1])[0]
+            else:
+                out[cat] = "خدمات أخرى"
+        return out
+
+    @staticmethod
+    def _clean_folder_name(raw: Any, fallback: str) -> str:
+        """Strip emoji/decoration from a supplier folder name."""
+        name = re.sub(r"[^\w\s\u0600-\u06FF-]", " ", str(raw or ""))
+        name = re.sub(r"\s+", " ", name).strip(" .-")
+        return name or fallback
+
+    @classmethod
+    def _digital_app(cls, name: str) -> Optional[str]:
+        low = name.lower()
+        for app in cls._DIGITAL_APPS:
+            if app.lower() in low:
+                return app
+        return None
+
     def _from_catalog(self, catalog: Any) -> list[dict]:
         out: list[dict] = []
         if not isinstance(catalog, dict):
             logger.warning("Bot Rise catalog is not an object: %s", type(catalog).__name__)
             return out
 
-        # --- Boost services ---
-        for item in catalog.get("smm") or []:
-            if not isinstance(item, dict):
-                continue
+        # --- Boost services: خدمات الرشق / {platform} ---
+        smm_items = [i for i in (catalog.get("smm") or []) if isinstance(i, dict)]
+        platform_by_hash = self._smm_platform_by_hash(smm_items)
+        for item in smm_items:
             sid = item.get("service_id")
             if sid is None:
                 continue
-            out.append({
-                "id": f"smm-{sid}",
-                "name": str(item.get("name") or f"خدمة رشق {sid}"),
-                "price": item.get("price_per_1000_usd") or 0,
-                "stock": 999999,  # service, sold on demand
-                "description": str(item.get("description") or ""),
-                "image_url": "",
-                "category": self._readable_category(item),
-                "emoji": "",
-                "raw": dict(item),
-            })
+            platform = platform_by_hash.get(
+                str(item.get("category") or ""), "خدمات أخرى",
+            )
+            desc = str(item.get("description") or "").strip()
+            limits = []
+            if item.get("min") is not None:
+                limits.append(f"الحد الأدنى: {item.get('min')}")
+            if item.get("max") is not None:
+                limits.append(f"الحد الأقصى: {item.get('max')}")
+            limits.append("السعر لكل 1000")
+            desc = (desc + "\n" if desc else "") + "، ".join(limits)
+            out.append(self._make_product(
+                f"smm-{sid}",
+                str(item.get("name") or f"خدمة رشق {sid}"),
+                item.get("price_per_1000_usd") or 0,
+                999999,  # service, sold on demand
+                ["خدمات الرشق", platform],
+                description=desc,
+                raw=dict(item),
+            ))
 
-        # --- Telegram accounts (one per country) ---
+        # --- Telegram accounts: حسابات تيليجرام جاهزة / {country} ---
         for item in catalog.get("telegram_accounts") or []:
             if not isinstance(item, dict):
                 continue
@@ -137,77 +234,114 @@ class BotRiseClient:
                 continue
             country = str(item.get("country_name") or code)
             available = item.get("available")
-            out.append({
-                "id": f"tg-{code}",
-                "name": f"حساب تليجرام - {country}",
-                "price": item.get("price_usd") or 0,
-                "stock": available if isinstance(available, int) else 0,
-                "description": "",
-                "image_url": "",
-                "category": "حسابات تليجرام",
-                "emoji": "",
-                "raw": dict(item),
-            })
+            out.append(self._make_product(
+                f"tg-{code}",
+                country,
+                item.get("price_usd") or 0,
+                available if isinstance(available, int) else 0,
+                ["حسابات تيليجرام جاهزة"],
+                description=f"حساب تيليجرام جاهز - {country}",
+                raw=dict(item),
+            ))
 
-        # --- Stars / Premium / TON (quote-based, no catalog price) ---
+        # --- Stars / Premium / TON variants (quote-priced) ---
         for item in catalog.get("telegram_store") or []:
             if not isinstance(item, dict):
                 continue
-            kind = item.get("kind") or item.get("product_id")
-            if kind is None:
+            kind = str(item.get("kind") or "").lower()
+            variant = self._STORE_VARIANTS.get(kind)
+            if variant is None:
                 continue
-            out.append({
-                "id": f"store-{kind}",
-                "name": str(item.get("name") or f"Telegram {kind}"),
-                "price": 0,
-                "stock": 999999,
-                "description": "",
-                "image_url": "",
-                "category": "نجوم وبريميوم",
-                "emoji": "",
-                "raw": dict(item),
-            })
+            param, values, folder, template = variant
+            for value in values:
+                raw = dict(item)
+                raw.update({"kind": kind, "quote_param": param,
+                            "quote_value": value})
+                out.append(self._make_product(
+                    f"store-{kind}-{value}",
+                    template.format(v=value),
+                    0,  # filled from the supplier quote
+                    999999,
+                    ["خدمات تيليجرام", folder],
+                    raw=raw,
+                ))
+
+        # --- Digital products: منتجات رقمية / {app} ---
+        for item in catalog.get("digital_products") or []:
+            if not isinstance(item, dict):
+                continue
+            pid = item.get("product_id")
+            if pid is None:
+                continue
+            name = str(item.get("name") or f"منتج رقمي {pid}")
+            app = self._digital_app(name)
+            folder_path = ["منتجات رقمية"] + ([app] if app else [])
+            stock = item.get("stock")
+            out.append(self._make_product(
+                f"digital-{pid}",
+                name,
+                item.get("price_usd") or 0,
+                stock if isinstance(stock, int) else 0,
+                folder_path,
+                description=str(item.get("description") or ""),
+                raw=dict(item),
+            ))
+
+        # --- Games: الألعاب / {game} ---
+        for item in catalog.get("games") or []:
+            if not isinstance(item, dict):
+                continue
+            sid = item.get("service_id")
+            if sid is None:
+                continue
+            game = self._clean_folder_name(
+                item.get("category_name") or item.get("category"), "ألعاب أخرى",
+            )
+            required = item.get("required_fields")
+            desc = ""
+            if isinstance(required, list) and required:
+                desc = "الحقول المطلوبة: " + "، ".join(str(r) for r in required)
+            out.append(self._make_product(
+                f"game-{sid}",
+                str(item.get("name") or f"خدمة لعبة {sid}"),
+                item.get("price_usd") or 0,
+                999999,  # charged on demand
+                ["الألعاب", game],
+                description=desc,
+                raw=dict(item),
+            ))
         return out
 
     # Seconds to keep retrying a partial SMS catalog before giving up
     # and preserving the platforms already stored.
     _SMS_RETRY_BUDGET = 120
 
-    # Default sizes quoted for Stars/Premium/TON: kind -> (param, value, label)
-    _STORE_DEFAULTS = {
-        "stars": ("amount", 100, "100 نجمة"),
-        "premium": ("duration", 3, "3 شهور"),
-        "ton": ("amount", 1, "1 TON"),
-    }
-
     async def _apply_store_quotes(self, products: list[dict]) -> None:
-        """Price Stars/Premium/TON from the supplier quote. Never breaks sync."""
+        """Price every Stars/Premium/TON variant from the supplier
+        quote. A failed variant keeps price 0 and stays quiet; it
+        never breaks the sync. Never a manual price."""
         if not self._quote_url or not self._session:
             return
         for product in products:
-            pid = str(product.get("id") or "")
-            if not pid.startswith("store-"):
+            raw = product.get("raw") or {}
+            kind = raw.get("kind")
+            param = raw.get("quote_param")
+            value = raw.get("quote_value")
+            if not kind or not param or value is None:
                 continue
-            kind = pid[len("store-"):]
-            default = self._STORE_DEFAULTS.get(kind.lower())
-            if not default:
-                continue
-            param, value, label = default
-            url = f"{self._quote_url}&kind={kind.lower()}&{param}={value}"
+            url = f"{self._quote_url}&kind={kind}&{param}={value}"
             try:
                 data = await self._get_json(url)
             except Exception as e:
-                logger.warning("Bot Rise quote failed for %s: %s", kind, e)
+                logger.warning("Bot Rise quote failed for %s: %s", product.get("id"), e)
                 continue
             price = self._quote_price(data)
             logger.info(
-                "Bot Rise quote %s %s=%s -> price=%s (structure: %s)",
-                kind, param, value, price, self._describe_sms(data),
+                "Bot Rise quote %s %s=%s -> price=%s",
+                kind, param, value, price,
             )
             if price and price > 0:
                 product["price"] = price
-                if label not in product["name"]:
-                    product["name"] = f"{product['name']} - {label}"
 
     @staticmethod
     def _quote_price(data: Any) -> float:
@@ -277,18 +411,84 @@ class BotRiseClient:
             )
             if not code:
                 continue
-            name = item.get("name") or item.get("service_name") or code
-            price, stock = self._sms_price_stock(item)
+            name = str(item.get("name") or item.get("service_name") or code)
+            countries = self._sms_countries(item)
+            if not countries:
+                # No per-country list: keep the legacy platform
+                # product so the platform does not vanish.
+                price, stock = self._sms_price_stock(item)
+                out.append(self._make_product(
+                    f"sms-{code}",
+                    f"رقم تفعيل {name}",
+                    price,
+                    stock if isinstance(stock, int) and stock > 0 else 999999,
+                    ["أرقام التفعيل"],
+                    raw=dict(item),
+                ))
+                continue
+            for entry in countries:
+                out.append(self._make_product(
+                    f"sms-{code}-{entry['code']}",
+                    entry["name"],
+                    entry["price"],
+                    entry["stock"],
+                    ["أرقام التفعيل", name],
+                    description=f"رقم تفعيل {name} - {entry['name']}",
+                    raw={
+                        "service_code": code,
+                        "service_name": name,
+                        "country": entry["raw"],
+                    },
+                ))
+        return out
+
+    @staticmethod
+    def _sms_countries(item: dict) -> list[dict]:
+        """Parse the per-country list of one SMS platform.
+
+        Field names vary, so parse tolerantly. Entries without a
+        country code are dropped; duplicate codes keep the first.
+        """
+        out: list[dict] = []
+        seen: set = set()
+        countries = item.get("countries")
+        if not isinstance(countries, list):
+            return out
+        for entry in countries:
+            if not isinstance(entry, dict):
+                continue
+            code = (
+                entry.get("code") or entry.get("country_code")
+                or entry.get("country") or entry.get("id")
+            )
+            if code is None or str(code).strip() == "":
+                continue
+            code = str(code).strip()
+            if code in seen:
+                continue
+            seen.add(code)
+            name = str(
+                entry.get("name") or entry.get("country_name") or code
+            )
+            price = 0
+            for key in ("price_usd", "price", "cost", "min_price", "amount"):
+                value = entry.get(key)
+                if isinstance(value, (int, float)) and value > 0:
+                    price = float(value)
+                    break
+            stock = None
+            for key in ("count", "stock", "available", "quantity"):
+                value = entry.get(key)
+                if isinstance(value, int) and value >= 0:
+                    stock = value
+                    break
             out.append({
-                "id": f"sms-{code}",
-                "name": f"رقم تفعيل {name}",
+                "code": code,
+                "name": name,
                 "price": price,
-                "stock": stock if isinstance(stock, int) and stock > 0 else 999999,
-                "description": "",
-                "image_url": "",
-                "category": "أرقام التفعيل",
-                "emoji": "",
-                "raw": dict(item),
+                # Unknown availability is not zero availability.
+                "stock": stock if stock is not None else 999999,
+                "raw": dict(entry),
             })
         return out
 

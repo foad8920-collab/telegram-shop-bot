@@ -780,11 +780,14 @@ class SupplierProduct(Database.BASE):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     image_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
-    category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    # v57: category holds the full folder path ("section / folder"),
+    # and prices keep 6 decimals so sub-cent costs (SMM per-1000,
+    # SMS countries) do not round to 0.00.
+    category: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
-    cost_price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
-    selling_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
-    manual_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
+    cost_price: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
+    selling_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 6), nullable=True)
+    manual_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 6), nullable=True)
     fixed_profit: Mapped[Decimal] = mapped_column(
         Numeric(10, 2), nullable=False, default=0, server_default='0',
     )
@@ -807,6 +810,47 @@ class SupplierProduct(Database.BASE):
 
     def __str__(self):
         return self.name or ""
+
+
+class SupplierFolder(Database.BASE):
+    """Folder tree for a supplier catalog (v57, Bot Rise first).
+
+    Logical separation only: products stay in supplier_products,
+    isolated by supplier_id, and each product points at its folder
+    through supplier_products.folder_id (created by DDL in the sync;
+    deliberately not an ORM column yet so shop queries keep working
+    before the first sync creates it).
+    """
+    __tablename__ = 'supplier_folders'
+    __table_args__ = (
+        UniqueConstraint('supplier_id', 'path', name='uq_supplier_folders_supplier_path'),
+        Index('idx_supplier_folders_supplier_parent', 'supplier_id', 'parent_id'),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    supplier_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey('suppliers.id', ondelete='CASCADE'), nullable=False,
+    )
+    parent_id: Mapped[Optional[int]] = mapped_column(
+        BigInteger, ForeignKey('supplier_folders.id', ondelete='CASCADE'), nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(255), nullable=False)
+    path: Mapped[str] = mapped_column(String(500), nullable=False)
+    sort_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default='0',
+    )
+    icon: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    is_visible: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default='true',
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+    def __str__(self):
+        return self.path or self.name or ""
 
 
 class SupplierPricingRule(Database.BASE):
