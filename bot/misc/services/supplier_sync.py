@@ -571,6 +571,15 @@ async def _fetch_products(supplier: Supplier) -> list[dict]:
         async with PandoraClient() as client:
             return await client.get_products()
 
+    # --- Bot Rise (dedicated client, DB-based key) ---
+    if "vnvccv.shop" in api_url or "bot rise" in name_lower:
+        from bot.misc.services.bot_rise import BotRiseClient, BotRiseError
+        try:
+            async with BotRiseClient(api_url, api_key) as client:
+                return await client.get_products()
+        except BotRiseError as e:
+            raise ValueError(f"Bot Rise supplier failed: {e}") from e
+
     # --- Generic fallback ---
     from bot.misc.services.generic_supplier import (
         GenericSupplierClient,
