@@ -188,6 +188,93 @@ class BotRiseClient:
         name = re.sub(r"\s+", " ", name).strip(" .-")
         return name or fallback
 
+    # Arabic country name -> ISO alpha-2, for flagging Telegram-account
+    # products: the supplier sends country_name with NO flag for
+    # telegram_accounts (unlike SMS entries, whose name carries one),
+    # and its country_code is not guaranteed ISO alpha-2.
+    _COUNTRY_AR = {
+        "AE": "الإمارات|الامارات|الإمارات العربية المتحدة", "AF": "أفغانستان|افغانستان", "AL": "ألبانيا|البانيا", "AM": "أرمينيا|ارمينيا",
+        "AO": "أنغولا|انغولا", "AR": "الأرجنتين|الارجنتين", "AT": "النمسا", "AU": "أستراليا|استراليا",
+        "AZ": "أذربيجان|اذربيجان", "BA": "البوسنة والهرسك|البوسنة", "BD": "بنغلاديش|بنجلاديش", "BE": "بلجيكا",
+        "BF": "بوركينا فاسو", "BG": "بلغاريا", "BH": "البحرين", "BI": "بوروندي",
+        "BJ": "بنين", "BN": "بروناي", "BO": "بوليفيا", "BR": "البرازيل",
+        "BT": "بوتان", "BW": "بوتسوانا", "BY": "بيلاروسيا|روسيا البيضاء", "CA": "كندا",
+        "CD": "الكونغو الديمقراطية|الكونغو - كينشاسا|كينشاسا", "CF": "أفريقيا الوسطى|افريقيا الوسطى|جمهورية أفريقيا الوسطى", "CG": "الكونغو|الكونغو - برازافيل|برازافيل", "CH": "سويسرا",
+        "CI": "ساحل العاج|كوت ديفوار", "CL": "تشيلي", "CM": "الكاميرون", "CN": "الصين",
+        "CO": "كولومبيا", "CR": "كوستاريكا", "CU": "كوبا", "CV": "الرأس الأخضر|الراس الاخضر",
+        "CY": "قبرص", "CZ": "التشيك|جمهورية التشيك", "DE": "ألمانيا|المانيا", "DJ": "جيبوتي",
+        "DK": "الدنمارك", "DO": "جمهورية الدومينيكان|الدومينيكان", "DZ": "الجزائر", "EC": "الإكوادور|الاكوادور",
+        "EE": "إستونيا|استونيا", "EG": "مصر", "ER": "إريتريا|اريتريا", "ES": "إسبانيا|اسبانيا",
+        "ET": "إثيوبيا|اثيوبيا", "FI": "فنلندا", "FJ": "فيجي", "FM": "ميكرونيزيا",
+        "FR": "فرنسا", "GA": "الغابون|الجابون", "GB": "المملكة المتحدة|بريطانيا", "GE": "جورجيا",
+        "GH": "غانا", "GM": "غامبيا", "GN": "غينيا", "GQ": "غينيا الاستوائية",
+        "GR": "اليونان", "GT": "غواتيمالا", "GW": "غينيا بيساو", "GY": "غيانا",
+        "HK": "هونغ كونغ|هونج كونج", "HN": "هندوراس", "HR": "كرواتيا", "HT": "هايتي",
+        "HU": "المجر", "ID": "إندونيسيا|اندونيسيا", "IE": "أيرلندا|ايرلندا", "IL": "إسرائيل|اسرائيل",
+        "IN": "الهند", "IQ": "العراق", "IR": "إيران|ايران", "IS": "آيسلندا|ايسلندا",
+        "IT": "إيطاليا|ايطاليا", "JM": "جامايكا", "JO": "الأردن|الاردن", "JP": "اليابان",
+        "KE": "كينيا", "KG": "قيرغيزستان|قرغيزستان", "KH": "كمبوديا", "KI": "كيريباتي",
+        "KM": "جزر القمر", "KP": "كوريا الشمالية", "KR": "كوريا الجنوبية|كوريا", "KW": "الكويت",
+        "KZ": "كازاخستان", "LA": "لاوس", "LB": "لبنان", "LK": "سريلانكا|سري لانكا",
+        "LR": "ليبيريا", "LS": "ليسوتو", "LT": "ليتوانيا", "LU": "لوكسمبورغ",
+        "LV": "لاتفيا", "LY": "ليبيا", "MA": "المغرب", "MD": "مولدوفا",
+        "ME": "الجبل الأسود|الجبل الاسود", "MG": "مدغشقر", "MH": "جزر مارشال", "MK": "مقدونيا الشمالية|مقدونيا",
+        "ML": "مالي", "MM": "ميانمار|بورما", "MN": "منغوليا", "MR": "موريتانيا",
+        "MT": "مالطا", "MU": "موريشيوس", "MV": "المالديف", "MW": "مالاوي",
+        "MX": "المكسيك", "MY": "ماليزيا", "MZ": "موزمبيق", "NA": "ناميبيا",
+        "NE": "النيجر", "NG": "نيجيريا", "NI": "نيكاراغوا", "NL": "هولندا",
+        "NO": "النرويج", "NP": "نيبال", "NR": "ناورو", "NZ": "نيوزيلندا",
+        "OM": "عمان|سلطنة عمان|عُمان", "PA": "بنما", "PE": "بيرو", "PG": "بابوا غينيا الجديدة",
+        "PH": "الفلبين", "PK": "باكستان", "PL": "بولندا", "PS": "فلسطين",
+        "PT": "البرتغال", "PW": "بالاو", "PY": "باراغواي|باراجواي", "QA": "قطر",
+        "RO": "رومانيا", "RS": "صربيا", "RU": "روسيا", "RW": "رواندا",
+        "SA": "السعودية|المملكة العربية السعودية", "SB": "جزر سليمان", "SC": "سيشل", "SD": "السودان",
+        "SE": "السويد", "SG": "سنغافورة", "SI": "سلوفينيا", "SK": "سلوفاكيا",
+        "SL": "سيراليون", "SN": "السنغال", "SO": "الصومال", "SR": "سورينام",
+        "SS": "جنوب السودان", "ST": "ساو تومي وبرينسيب", "SV": "السلفادور", "SY": "سوريا|سورية",
+        "SZ": "إسواتيني|سوازيلاند", "TD": "تشاد", "TG": "توغو|توجو", "TH": "تايلاند",
+        "TJ": "طاجيكستان", "TL": "تيمور الشرقية", "TM": "تركمانستان", "TN": "تونس",
+        "TO": "تونغا", "TR": "تركيا", "TT": "ترينيداد وتوباغو", "TV": "توفالو",
+        "TW": "تايوان", "TZ": "تنزانيا", "UA": "أوكرانيا|اوكرانيا", "UG": "أوغندا|اوغندا",
+        "US": "الولايات المتحدة|أمريكا|امريكا|الولايات المتحدة الأمريكية", "UY": "أوروغواي|اوروغواي", "UZ": "أوزبكستان|اوزبكستان", "VE": "فنزويلا",
+        "VN": "فيتنام", "VU": "فانواتو", "WS": "ساموا", "YE": "اليمن",
+        "ZA": "جنوب أفريقيا|جنوب افريقيا", "ZM": "زامبيا", "ZW": "زيمبابوي",
+    }
+
+    @classmethod
+    def _flag_emoji(cls, code: Any, country: str) -> str:
+        """Flag emoji for a country, '' when it cannot be known safely.
+
+        Order: an ISO alpha-2 country_code, then the Arabic country
+        name (full, without parenthetical, inside parenthetical, or
+        either side of ' - '). A name that already carries a flag, an
+        unknown name, and a bare numeric code all return '' rather
+        than risk a wrong flag.
+        """
+        name = str(country or "").strip()
+        if any("\U0001F1E6" <= ch <= "\U0001F1FF" for ch in name):
+            return ""
+        alpha = str(code or "").strip().upper()
+        if len(alpha) != 2 or not alpha.isalpha():
+            alpha = ""
+            candidates = [name]
+            if "(" in name:
+                candidates.append(name.split("(")[0].strip())
+                candidates.append(name.split("(", 1)[1].rstrip(")").strip())
+            if " - " in name:
+                candidates.extend(p.strip() for p in name.split(" - "))
+            by_name = {}
+            for iso, variants in cls._COUNTRY_AR.items():
+                for variant in variants.split("|"):
+                    by_name.setdefault(variant, iso)
+            for cand in candidates:
+                if cand in by_name:
+                    alpha = by_name[cand]
+                    break
+        if not alpha:
+            return ""
+        return "".join(chr(0x1F1E6 + ord(ch) - ord("A")) for ch in alpha)
+
     @classmethod
     def _digital_app(cls, name: str) -> Optional[str]:
         low = name.lower()
@@ -239,14 +326,16 @@ class BotRiseClient:
             if not code:
                 continue
             country = str(item.get("country_name") or code)
+            flag = self._flag_emoji(code, country)
+            display = f"{flag} {country}" if flag else country
             available = item.get("available")
             out.append(self._make_product(
                 f"tg-{code}",
-                country,
+                display,
                 item.get("price_usd") or 0,
                 available if isinstance(available, int) else 0,
                 ["حسابات تيليجرام جاهزة"],
-                description=f"حساب تيليجرام جاهز - {country}",
+                description=f"حساب تيليجرام جاهز - {display}",
                 raw=dict(item),
             ))
 
