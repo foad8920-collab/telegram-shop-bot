@@ -588,6 +588,20 @@ async def supplier_product_detail_handler(call: CallbackQuery, state: FSMContext
     desc = (prod.description or "").strip()
     if len(desc) > 500:
         desc = desc[:500] + "..."
+    # v69: boost services may take minutes to 24h; say so in the bot
+    # detail only (site description stays as synced).
+    if str(getattr(prod, "external_id", "") or "").startswith("smm-"):
+        notice = (
+            "⏳ Important: your order usually starts within minutes, "
+            "but completion may take up to 24 hours depending on load. "
+            "Please do not repeat the order for the same link while it "
+            "is being processed."
+            if get_current_locale() == "en" else
+            "⏳ ملاحظة مهمة: يبدأ تنفيذ الطلب عادة خلال دقائق، وقد "
+            "يستغرق اكتماله حتى 24 ساعة حسب ضغط الطلبات وحالة "
+            "الخدمة. يرجى عدم تكرار الطلب على نفس الرابط أثناء التنفيذ."
+        )
+        desc = (desc + "\n\n" if desc else "") + notice
 
     lines = [
         f" <b>{name}</b>",
