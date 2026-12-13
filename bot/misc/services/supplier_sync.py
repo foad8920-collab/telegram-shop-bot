@@ -637,7 +637,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     _stock_down = _old_stock is not None and stock is not None and stock < _old_stock
                     if _price_changed or _stock_out or _stock_back or _stock_crossed_low or _stock_up or _stock_down:
                         _kind = "out" if _stock_out else "back" if _stock_back else "price" if _price_changed else "low_stock" if _stock_crossed_low else "qty_up" if _stock_up else "qty_down"
-                        events.append({"kind": _kind, "name": name, "price_old": _old_price, "price_new": selling_price, "stock_old": _old_stock, "stock_new": stock, "available_old": _old_available, "available_new": is_available, "supplier_id": supplier_id, "product_id": existing.id})
+                        events.append({"kind": _kind, "name": name, "category": category, "price_old": _old_price, "price_new": selling_price, "stock_old": _old_stock, "stock_new": stock, "available_old": _old_available, "available_new": is_available, "supplier_id": supplier_id, "product_id": existing.id})
                 await _assign_folder(session, existing.id, _folder_id)
                 report["updated"] += 1
             else:
@@ -665,7 +665,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                 # Only announce a new product when it can actually be
                 # bought; a 0-price / unavailable item is not a launch.
                 if selling_price is not None and selling_price > 0 and is_available:
-                    events.append({"kind": "new", "name": name, "price_old": None, "price_new": selling_price, "stock_old": None, "stock_new": stock, "available_old": False, "available_new": is_available, "supplier_id": supplier_id, "product_id": sp.id})
+                    events.append({"kind": "new", "name": name, "category": category, "price_old": None, "price_new": selling_price, "stock_old": None, "stock_new": stock, "available_old": False, "available_new": is_available, "supplier_id": supplier_id, "product_id": sp.id})
                 await _assign_folder(session, sp.id, _folder_id)
                 report["added"] += 1
 
@@ -683,7 +683,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     prod.is_available = False
                     prod.stock = 0
                     if prod.is_visible is not False:
-                        events.append({"kind": "out", "name": prod.name, "price_old": prod.selling_price, "price_new": prod.selling_price, "stock_old": _removed_old_stock, "stock_new": 0, "available_old": True, "available_new": False, "supplier_id": prod.supplier_id, "product_id": prod.id})
+                        events.append({"kind": "out", "name": prod.name, "category": prod.category, "price_old": prod.selling_price, "price_new": prod.selling_price, "stock_old": _removed_old_stock, "stock_new": 0, "available_old": True, "available_new": False, "supplier_id": prod.supplier_id, "product_id": prod.id})
                     report["removed"] += 1
                 prod.is_visible = False
 
@@ -704,9 +704,11 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
 
     if events:
         try:
-            from bot.misc.services.updates_channel import send_update as _send_update, format_supplier_update as _format_update, product_updates_keyboard as _buy_keyboard
+            from bot.misc.services.updates_channel import send_update as _send_update, format_supplier_update as _format_update, product_updates_keyboard as _buy_keyboard, should_publish_supplier_event as _should_publish
             if bot is not None:
                 for _ev in events:
+                    if not await _should_publish(_ev):
+                        continue
                     try:
                         await _send_update(bot, await _format_update(_ev), reply_markup=_buy_keyboard(_ev.get("supplier_id"), _ev.get("product_id")), notify=_ev)
                         await asyncio.sleep(3 if supplier_id == 8 else 5)
@@ -717,6 +719,8 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                 from bot.misc import EnvKeys as _EnvKeys
                 async with _Bot(token=_EnvKeys.TOKEN) as _tmp_bot:
                     for _ev in events:
+                        if not await _should_publish(_ev):
+                            continue
                         try:
                             await _send_update(_tmp_bot, await _format_update(_ev), reply_markup=_buy_keyboard(_ev.get("supplier_id"), _ev.get("product_id")), notify=_ev)
                             await asyncio.sleep(3 if supplier_id == 8 else 5)

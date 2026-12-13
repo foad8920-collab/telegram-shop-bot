@@ -14,7 +14,7 @@ from sqladmin.filters import (
 from sqladmin.authentication import AuthenticationBackend
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.routing import Route
@@ -1206,6 +1206,162 @@ async def stackvault_pricing_page(request: Request):
     )
 
 
+# ============================================================
+#  v76: التحكم بقناة التحديثات (updates channel control)
+#  One page: per-supplier master switch, per-event-kind switches and
+#  per-top-folder switches. Settings table is created by idempotent
+#  DDL on first use (same pattern as site_notifications); a missing
+#  row means enabled, so nothing changes until the admin toggles.
+# ============================================================
+
+_UPDATES_CONTROL_DDL = (
+    "CREATE TABLE IF NOT EXISTS updates_channel_control ("
+    "supplier_id BIGINT NOT NULL, "
+    "folder_path VARCHAR(500) NOT NULL DEFAULT '', "
+    "kind VARCHAR(30) NOT NULL DEFAULT '', "
+    "enabled BOOLEAN NOT NULL DEFAULT TRUE, "
+    "updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+    "PRIMARY KEY (supplier_id, folder_path, kind))",
+)
+_UPDATES_KIND_LABELS = (
+    ("new", "منتج جديد"),
+    ("price", "تغير السعر"),
+    ("qty_up", "إضافة كمية"),
+    ("qty_down", "نقص كمية / قرب النفاد"),
+    ("out", "نفاد"),
+    ("back", "عودة للمخزون"),
+)
+
+
+async def _updates_control_ensure(session) -> None:
+    for stmt in _UPDATES_CONTROL_DDL:
+        await session.execute(text(stmt))
+
+
+def _toggle_form(supplier_id, folder_path, kind, enabled, label) -> str:
+    state = "مشغّل ✅" if enabled else "موقوف ⛔"
+    color = "#1a7f37" if enabled else "#b42318"
+    return (
+        '<form method="post" style="display:inline-block;margin:2px">'
+        f'<input type="hidden" name="supplier_id" value="{int(supplier_id)}">'
+        f'<input type="hidden" name="folder_path" value="{escape(folder_path)}">'
+        f'<input type="hidden" name="kind" value="{escape(kind)}">'
+        f'<input type="hidden" name="enabled" value="{0 if enabled else 1}">'
+        f'<button type="submit" style="min-height:40px;padding:6px 12px;'
+        f'border-radius:8px;border:1px solid {color};color:{color};'
+        f'background:transparent;cursor:pointer;font-size:14px">'
+        f'{escape(label)}: {state}</button></form>'
+    )
+
+
+async def updates_control_page(request: Request):
+    """التحكم بقناة التحديثات: supplier / event-kind / folder switches."""
+    if not request.session.get("authenticated"):
+        return RedirectResponse(url="/admin/login", status_code=303)
+    success = None
+    error = None
+    if request.method == "POST":
+        try:
+            form = await request.form()
+            sid = int(str(form.get("supplier_id") or "0"))
+            folder_path = str(form.get("folder_path") or "")[:500]
+            kind = str(form.get("kind") or "")[:30]
+            enabled = str(form.get("enabled") or "1") == "1"
+            async with Database().session() as session:
+                await _updates_control_ensure(session)
+                await session.execute(text(
+                    "INSERT INTO updates_channel_control "
+                    "(supplier_id, folder_path, kind, enabled, updated_at) "
+                    "VALUES (:sid, :fp, :kind, :en, now()) "
+                    "ON CONFLICT (supplier_id, folder_path, kind) "
+                    "DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now()"
+                ), {"sid": sid, "fp": folder_path, "kind": kind, "en": enabled})
+                await session.commit()
+            success = "تم الحفظ. يسري الإعداد من المزامنة القادمة مباشرة بلا إعادة تشغيل."
+        except Exception:
+            logger.exception("Updates control save failed")
+            error = "تعذر حفظ الإعداد."
+    suppliers = []
+    folders = {}
+    settings = {}
+    try:
+        async with Database().session() as session:
+            await _updates_control_ensure(session)
+            await session.commit()
+            rows = (await session.execute(text(
+                "SELECT id, name, display_name FROM suppliers ORDER BY sort_order, id"
+            ))).all()
+            suppliers = [(int(r[0]), (r[2] or r[1] or "")) for r in rows]
+            try:
+                frows = (await session.execute(text(
+                    "SELECT supplier_id, name, path FROM supplier_folders "
+                    "WHERE parent_id IS NULL ORDER BY supplier_id, sort_order, name"
+                ))).all()
+                for sid, fname, fpath in frows:
+                    folders.setdefault(int(sid), []).append((fname, fpath))
+            except Exception:
+                folders = {}
+            srows = (await session.execute(text(
+                "SELECT supplier_id, folder_path, kind, enabled "
+                "FROM updates_channel_control"
+            ))).all()
+            for sid, fp, kind, en in srows:
+                settings[(int(sid), fp or "", kind or "")] = bool(en)
+    except Exception:
+        logger.exception("Updates control load failed")
+        error = error or "تعذر تحميل الإعدادات."
+    parts = [
+        '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<title>التحكم بقناة التحديثات</title></head>'
+        '<body style="font-family:sans-serif;margin:16px;line-height:1.7">'
+        '<h2>📣 التحكم بقناة التحديثات</h2>'
+        '<p>كل مفتاح يبدّل فوراً عند الضغط عليه. الافتراضي: كل شيء مشغّل. '
+        'إيقاف مجلد يوقف منشورات منتجاته فقط، وإيقاف نوع حدث يوقفه عند '
+        'هذا المورد فقط. منشورات الشراء وإعلاناتك اليدوية لا تتأثر.</p>'
+        '<p><a href="/admin">رجوع للوحة التحكم</a></p>'
+    ]
+    if success:
+        parts.append(f'<p style="color:#1a7f37"><b>{escape(success)}</b></p>')
+    if error:
+        parts.append(f'<p style="color:#b42318"><b>{escape(error)}</b></p>')
+    for sid, sname in suppliers:
+        parts.append(
+            '<div style="border:1px solid #8884;border-radius:12px;'
+            'padding:12px;margin:12px 0">'
+            f'<h3 style="margin:4px 0">{escape(sname)} '
+            f'<small>(مورد {sid})</small></h3>'
+        )
+        parts.append(_toggle_form(
+            sid, "", "", settings.get((sid, "", ""), True),
+            "النشر في القناة"))
+        parts.append('<div>أنواع الأحداث:<br>')
+        for kind, label in _UPDATES_KIND_LABELS:
+            parts.append(_toggle_form(
+                sid, "", kind, settings.get((sid, "", kind), True), label))
+        parts.append('</div>')
+        sup_folders = folders.get(sid) or []
+        if sup_folders:
+            parts.append('<div>المجلدات الرئيسية:<br>')
+            for fname, fpath in sup_folders:
+                parts.append(_toggle_form(
+                    sid, fpath, "",
+                    settings.get((sid, fpath, ""), True), fname))
+            parts.append('</div>')
+        parts.append('</div>')
+    parts.append('</body></html>')
+    return HTMLResponse("".join(parts))
+
+
+class UpdatesControlView(BaseView):
+    name = "التحكم بقناة التحديثات"
+    icon = "fa-solid fa-bullhorn"
+
+    @expose("/updates-control", methods=["GET", "POST"])
+    async def updates_control(self, request: Request):
+        return await updates_control_page(request)
+
+
 class StackVaultPricingView(BaseView):
     name = "تسعير StackVault"
     icon = "fa-solid fa-tags"
@@ -2309,6 +2465,7 @@ def create_admin_app(bot: Any = None) -> Starlette:
     admin.add_view(AuditLogAdmin)
     admin.add_view(PromoCodeAdmin)
     admin.add_view(SupplierView)
+    admin.add_view(UpdatesControlView)
     admin.add_view(SupplierProductAdmin)
     admin.add_view(SupplierProductsBrowserView)
     admin.add_view(SupplierPricingRuleAdmin)

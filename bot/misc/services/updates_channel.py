@@ -16,6 +16,123 @@ from bot.misc import EnvKeys
 
 logger = logging.getLogger(__name__)
 
+# ---------------------------------------------------------------------------
+# v76: updates-channel control (per supplier / event kind / folder).
+# Settings live in one small table created by idempotent DDL on first use
+# (same pattern as site_notifications above). No row = enabled, so the
+# default behaviour is exactly as before until the admin toggles a switch
+# on the "التحكم بقناة التحديثات" panel page. Purchase posts and manual
+# admin announcements never pass through this gate.
+# ---------------------------------------------------------------------------
+
+_CONTROL_DDL = [
+    "CREATE TABLE IF NOT EXISTS updates_channel_control ("
+    "supplier_id BIGINT NOT NULL, "
+    "folder_path VARCHAR(500) NOT NULL DEFAULT '', "
+    "kind VARCHAR(30) NOT NULL DEFAULT '', "
+    "enabled BOOLEAN NOT NULL DEFAULT TRUE, "
+    "updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+    "PRIMARY KEY (supplier_id, folder_path, kind))",
+]
+_CONTROL_ENSURED = False
+_CONTROL_CACHE = {"at": 0.0, "settings": {}}
+_CONTROL_KINDS = ("new", "price", "qty_up", "qty_down", "out", "back", "low_stock")
+
+
+def _control_allows(settings, supplier_id, kind, category) -> bool:
+    """Pure decision helper (no I/O) so it can be unit-tested on its own.
+
+    settings maps (supplier_id, folder_path, kind) -> enabled bool.
+    '' folder_path + '' kind is the supplier master switch; '' folder_path
+    + kind is an event-kind switch; folder_path + '' kind is a folder
+    switch matching that folder or any folder under it. Missing = enabled.
+    """
+    try:
+        sid = int(supplier_id)
+    except (TypeError, ValueError):
+        return True
+    if settings.get((sid, "", ""), True) is False:
+        return False
+    kind = str(kind or "")
+    if kind == "low_stock":
+        kind = "qty_down"
+    if kind and settings.get((sid, "", kind), True) is False:
+        return False
+    parts = [p.strip() for p in str(category or "").split("/") if p.strip()]
+    for i in range(1, len(parts) + 1):
+        if settings.get((sid, " / ".join(parts[:i]), ""), True) is False:
+            return False
+    return True
+
+
+async def _load_control_settings() -> dict:
+    """Load control settings with a short cache. Fails open ({})."""
+    global _CONTROL_ENSURED
+    import time as _time
+    now = _time.monotonic()
+    if now - _CONTROL_CACHE["at"] < 20:
+        return _CONTROL_CACHE["settings"]
+    settings = {}
+    try:
+        from bot.database.main import Database as _DB
+        async with _DB().session() as session:
+            if not _CONTROL_ENSURED:
+                for _stmt in _CONTROL_DDL:
+                    await session.execute(_sa_text(_stmt))
+                await session.commit()
+                _CONTROL_ENSURED = True
+            rows = (await session.execute(_sa_text(
+                "SELECT supplier_id, folder_path, kind, enabled "
+                "FROM updates_channel_control"
+            ))).all()
+        for sid, folder_path, kind, enabled in rows:
+            settings[(int(sid), folder_path or "", kind or "")] = bool(enabled)
+    except Exception as e:
+        logger.warning("Updates control load failed (publishing as before): %s", e)
+        return {}
+    _CONTROL_CACHE["at"] = now
+    _CONTROL_CACHE["settings"] = settings
+    return settings
+
+
+async def should_publish_supplier_event(ev) -> bool:
+    """True unless the admin disabled this supplier/kind/folder. Never raises."""
+    try:
+        if not isinstance(ev, dict) or ev.get("supplier_id") is None:
+            return True
+        settings = await _load_control_settings()
+        return _control_allows(
+            settings, ev.get("supplier_id"), ev.get("kind"), ev.get("category"))
+    except Exception:
+        return True
+
+
+def _event_title(name, category):
+    """(arabic, english) product title including the folder path.
+
+    «امريكا - سيرفر 2» under «أرقام التفعيل / WhatsApp / امريكا» becomes
+    «أرقام التفعيل / WhatsApp - امريكا - سيرفر 2» instead of the bare,
+    meaningless product name alone.
+    """
+    raw_name = str(name or "منتج").strip()
+    parts = [p.strip() for p in str(category or "").split("/") if p.strip()]
+    if parts and parts[-1] and parts[-1] in raw_name:
+        parts = parts[:-1]
+    if not parts:
+        return raw_name, raw_name
+    title_ar = " / ".join(parts) + " - " + raw_name
+    _en_map = {
+        "أرقام التفعيل": "Activation numbers",
+        "زيادة متابعين ومشاهدات": "Followers & views",
+        "الألعاب": "Games",
+        "حسابات تيليجرام جاهزة": "Ready Telegram accounts",
+        "منتجات رقمية": "Digital products",
+        "نجوم وبريميوم": "Stars & Premium",
+    }
+    title_en = " / ".join(_en_map.get(p, p) for p in parts) + " - " + raw_name
+    return title_ar, title_en
+
+
 
 def parse_updates_channel_username() -> str | None:
     """Extract the updates channel username from UPDATES_CHANNEL_URL."""
@@ -49,6 +166,10 @@ async def send_update(bot, text: str, reply_markup=None, notify=None) -> bool:
 
     When ``notify`` is given, the post is also recorded for the site ticker.
     """
+    if isinstance(notify, dict) and notify.get("supplier_id") is not None:
+        if not await should_publish_supplier_event(notify):
+            logger.info("Updates post suppressed by channel control: %s", notify.get("kind"))
+            return False
     chat_id = updates_chat_id()
     if chat_id is None:
         logger.warning("Updates channel is not configured; skipping post")
@@ -150,8 +271,9 @@ async def format_supplier_update(ev: dict) -> str:
         else:
             header_ar = "\U0001F504 <b>تعديل في المنتج</b>"
             header_en = "\U0001F504 <b>Product Updated</b>"
-    lines_ar = [header_ar, f"\U0001F3F7\U0000FE0F <b>{name}</b>"]
-    lines_en = [header_en, f"\U0001F3F7\U0000FE0F <b>{name}</b>"]
+    _title_ar, _title_en = _event_title(ev.get("name"), ev.get("category"))
+    lines_ar = [header_ar, f"\U0001F3F7\U0000FE0F <b>{_html.escape(_title_ar, quote=False)}</b>"]
+    lines_en = [header_en, f"\U0001F3F7\U0000FE0F <b>{_html.escape(_title_en, quote=False)}</b>"]
     _display = ""
     try:
         _sid = ev.get("supplier_id")
