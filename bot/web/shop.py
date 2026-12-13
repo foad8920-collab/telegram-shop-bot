@@ -954,6 +954,8 @@ async def shop_local_detail(request: Request):
                 "fav_key": f"local:{sub.id}",
                 "share_url": str(request.url),
             }
+            item["summary"] = _product_summary(
+                "", description, delivery_label=item["delivery"])
             item["buy"] = _local_buy_info(sub, rates, qty)
             item["methods"] = await _wallet_methods(session)
             auth = await _auth_with_balance(session, auth, rates)
@@ -1005,6 +1007,8 @@ async def shop_supplier_detail(request: Request):
             _fid = getattr(prod, "folder_id", None)
             item["back_url"] = (
                 f"/shop/folders/{supplier_id}/{_fid}" if _fid else None)
+            item["summary"] = _product_summary(
+                getattr(prod, "external_id", ""), description)
             item["buy"] = _supplier_buy_info(prod, rates)
             item["methods"] = await _wallet_methods(session)
             auth = await _auth_with_balance(session, auth, rates)
@@ -2889,11 +2893,93 @@ def _local_buy_info(sub, rates, qty):
     return {
         "url": f"/shop/buy/local/{sub.id}",
         "max_qty": qty,
+        "min_qty": 1,
+        "default_qty": 1,
+        "is_smm": False,
         "unit_usd": str(unit_usd),
         "unit_sar": str(unit_sar),
         "unit_yer": str(unit_yer),
         "delivery_type": (sub.delivery_type or "codes").lower(),
     }
+
+
+def _smm_min_qty(prod):
+    """Minimum order quantity for an SMM service from raw_data (v75)."""
+    raw = getattr(prod, "raw_data", None)
+    seen = [raw]
+    if isinstance(raw, dict):
+        seen += [raw.get("raw"), raw.get("service"), raw.get("item")]
+    for src in seen:
+        if not isinstance(src, dict):
+            continue
+        for key in ("min", "min_quantity", "minimum", "min_qty"):
+            try:
+                value = int(float(str(src.get(key)).strip()))
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value
+    return 10
+
+
+def _clean_target_url(value):
+    """SMM target link from the buy form; plain text, capped (v75)."""
+    return str(value or "").strip()[:500]
+
+
+def _target_admin_lines(target_url):
+    if not target_url:
+        return []
+    return [f"رابط الهدف: <code>{html.escape(target_url)}</code>"]
+
+
+_SMS_SAFETY_LINES = (
+    "لا تراسل من الرقم إلا بعد مرور 24 ساعة على تفعيله.",
+    "لا تدخل أي مجموعات إلا بعد 8 أيام.",
+    "تجنب الإرسال بكثرة وإرسال الصور والفيديوهات في البداية.",
+    "فعّل التحقق بخطوتين وضع رقماً سرياً خاصاً بك.",
+    "تجنب وضع صورة شخصية لمدة 5 أيام.",
+    "لا تنقل الرقم إلى واتساب آخر خلال أول 24 ساعة.",
+    "لا ترسل لأي رقم غير مسجل في هاتفك.",
+)
+
+
+def _product_summary(external_id, description, delivery_label=None):
+    """Arabic buy summary shown above the buy card (v75).
+
+    Warranty wording for activation numbers is the user's approved
+    clause: warranty covers activation/code delivery only.
+    """
+    ext = str(external_id or "")
+    desc_low = str(description or "").lower()
+    summary = {"lines": [], "warning": None, "instructions": []}
+    if ext.startswith("sms-"):
+        summary["lines"] = [
+            "ماذا تستلم: رقماً وكود تفعيل لمرة واحدة.",
+            "زمن التسليم: بعد تأكيد الدفع ومراجعة الطلب.",
+            "ما نحتاجه منك: لا شيء قبل الشراء؛ استخدم الرقم بعد التفعيل حسب التعليمات أسفل هذا الملخص.",
+            "الضمان: الضمان فقط لتفعيل الرقم واستلام الكود؛ بمجرد وصول الكود إليك يُحتسب الرقم مُسلَّماً وتُخصم قيمته، ولا يشمل الضمان بقاء الرقم أو حمايته من الحظر أو السحب لاحقاً.",
+        ]
+        summary["instructions"] = list(_SMS_SAFETY_LINES) + [
+            "إخلاء المسؤولية: دورنا وسيط بين المورد والمشتري، ولا نستطيع استرداد الرقم أو رفع شكوى عنه إن حُظر أو سُحب لاحقاً، لأن ذلك من شركة واتساب نفسها. اتباع التعليمات أعلاه يحافظ على رقمك بشكل صحيح.",
+        ]
+    elif ext.startswith("smm-"):
+        summary["lines"] = [
+            "ماذا تستلم: تنفيذ خدمة الزيادة على الرابط الذي تدخله عند الشراء.",
+            "زمن التسليم: يبدأ التنفيذ عادة خلال دقائق، وقد يستغرق اكتماله حتى 24 ساعة.",
+            "ما نحتاجه منك: رابط الحساب أو المنشور المستهدف، وكمية لا تقل عن الحد الأدنى للخدمة.",
+            "الضمان: يُنفَّذ الطلب على الرابط المدخل؛ تأكد من صحة الرابط وأنه عام قبل الشراء، ولا تكرر الطلب على نفس الرابط أثناء التنفيذ.",
+        ]
+    else:
+        summary["lines"] = [
+            "ماذا تستلم: " + (f"اشتراكاً بطريقة التسليم: {delivery_label}." if delivery_label else "المنتج كما هو موصوف في عرض المنتج أسفل هذا الملخص."),
+            "زمن التسليم: بعد تأكيد الدفع ومراجعة الطلب.",
+            "ما نحتاجه منك: أي بيانات يطلبها منك المشرف بعد الشراء لإتمام التفعيل.",
+            "الضمان: حسب مدة الضمان وشروط التفعيل المذكورة في وصف المنتج.",
+        ]
+        if any(k in desc_low for k in ("warranty", "guarantee", "ضمان", "card required", "requires card", "momo", "بطاقة")):
+            summary["warning"] = "⚠️ راجع مدة الضمان وشروط التفعيل في الوصف قبل الشراء؛ قد يكون الضمان قصيراً أو التفعيل مشروطاً ببطاقة أو وسيلة دفع."
+    return summary
 
 
 def _supplier_buy_info(prod, rates):
@@ -2904,9 +2990,14 @@ def _supplier_buy_info(prod, rates):
     if not prod.is_available or (not prod.is_unlimited and stock <= 0):
         return None
     prices = convert_price(prod.selling_price, rates)
+    _is_smm = str(getattr(prod, "external_id", "") or "").startswith("smm-")
+    _min_qty = _smm_min_qty(prod) if _is_smm else 1
     return {
         "url": f"/shop/buy/supplier/{prod.supplier_id}/{prod.id}",
-        "max_qty": 999 if prod.is_unlimited else stock,
+        "max_qty": 999999 if _is_smm else (999 if prod.is_unlimited else stock),
+        "min_qty": _min_qty,
+        "default_qty": _min_qty,
+        "is_smm": _is_smm,
         "unit_usd": str(Decimal(str(prod.selling_price))),
         "unit_sar": str(prices["sar"]),
         "unit_yer": str(int(prices["yer"])),
@@ -3135,8 +3226,10 @@ async def shop_buy_supplier(request: Request):
         body = await request.body()
         data = parse_qs(body.decode("utf-8", "replace"))
         qty = int((data.get("qty") or ["1"])[0])
+        target_url = _clean_target_url((data.get("target_url") or [""])[0])
     except (TypeError, ValueError):
         qty = 0
+        target_url = ""
     rates = await get_currency_rates()
     detail_url = f"/shop/product/supplier/{supplier_id}/{product_id}"
 
@@ -3179,6 +3272,10 @@ async def shop_buy_supplier(request: Request):
                 selling_price=unit,
                 profit=(unit - Decimal(str(product.cost_price or 0))) * qty,
                 status="pending",
+                response_data={
+                    "payment_method": "balance",
+                    "target_url": target_url,
+                },
             )
             session.add(order)
             await session.commit()
@@ -3217,6 +3314,7 @@ async def shop_buy_supplier(request: Request):
         f"المعرّف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
         f"الاجمالي: <b>${total:.2f}</b>",
+        *_target_admin_lines(target_url),
         "طريقة الدفع: <b>رصيد الموقع</b>",
         "====================",
         supplier_note,
@@ -3496,6 +3594,7 @@ async def shop_buy_supplier_txid(request: Request):
         qty = int((data.get("qty") or ["1"])[0])
         method_id = int((data.get("method_id") or ["0"])[0])
         txid = (data.get("txid") or [""])[0].strip()
+        target_url = _clean_target_url((data.get("target_url") or [""])[0])
     except (TypeError, ValueError):
         return _buy_redirect(f"/shop/product/supplier/{supplier_id}/{product_id}?err=invalid_qty")
     rates = await get_currency_rates()
@@ -3595,6 +3694,7 @@ async def shop_buy_supplier_txid(request: Request):
                     "txid": txid,
                     "verified_amount": str(received_2dp),
                     "total": str(total),
+                    "target_url": target_url,
                 },
             )
             session.add(order)
@@ -3633,6 +3733,7 @@ async def shop_buy_supplier_txid(request: Request):
         f"المعرّف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
         f"الاجمالي: <b>${total:.2f}</b>",
+        *_target_admin_lines(target_url),
         f"طريقة الدفع: <b>{pm_name}</b> (تحقق تلقائي - TxID: <code>{txid}</code>)",
         "====================",
         supplier_note,
@@ -3813,6 +3914,7 @@ async def shop_buy_supplier_photo(request: Request):
         payload = await request.json()
         method_id = int(payload.get("method_id") or 0)
         qty = int(payload.get("qty") or 1)
+        target_url = _clean_target_url(payload.get("target_url"))
         image_b64 = str(payload.get("image") or "")
         filename = str(payload.get("filename") or "receipt.jpg")[:80]
     except Exception:
@@ -3895,6 +3997,7 @@ async def shop_buy_supplier_photo(request: Request):
                     "payment_method_name": pm_name,
                     "payment_proof_file_id": file_id,
                     "total": str(total),
+                    "target_url": target_url,
                 },
             )
             session.add(order)
@@ -3923,6 +4026,7 @@ async def shop_buy_supplier_photo(request: Request):
         f"المعرف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
         f"الاجمالي: <b>{total:.2f}$</b>",
+        *_target_admin_lines(target_url),
         f"طريقة الدفع: <b>{pm_name}</b> (تحويل يدوي - بانتظار مراجعة السند)",
         "====================",
         supplier_note,

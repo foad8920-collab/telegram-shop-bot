@@ -22,6 +22,23 @@
     {% if item.delivery %}<span class="tag">{{ item.delivery }}</span>{% endif %}
   </p>
   {% if item.last_synced %}<p class="synced">آخر تحديث: {{ item.last_synced }}</p>{% elif item.kind == 'supplier' %}<p class="synced">آخر تحديث: لم تتم المزامنة بعد</p>{% endif %}
+  {% if item.summary %}
+  <section class="prod-summary">
+    <h2>ملخص الشراء</h2>
+    <ul>
+      {% for line in item.summary.lines %}<li>{{ line }}</li>{% endfor %}
+    </ul>
+    {% if item.summary.warning %}<p class="summary-warning">{{ item.summary.warning }}</p>{% endif %}
+    {% if item.summary.instructions %}
+    <details>
+      <summary>⚠️ تعليمات سلامة الرقم من الحظر أو السحب</summary>
+      <ol>
+        {% for line in item.summary.instructions %}<li>{{ line }}</li>{% endfor %}
+      </ol>
+    </details>
+    {% endif %}
+  </section>
+  {% endif %}
   <section class="desc-section">
     <div class="desc-head">
       <h2>عرض المنتج</h2>
@@ -86,8 +103,13 @@
     </div>
     <div class="pay-panel" id="panel-balance">
     <form method="post" action="{{ item.buy.url }}" class="wallet-form" id="buy-form">
+      {% if item.buy.is_smm %}<label>رابط الحساب أو المنشور المستهدف
+        <input type="text" name="target_url" class="target-url-input" placeholder="الصق رابط الحساب أو المنشور هنا" required>
+      </label>
+      <p class="sub">السعر لكل 1000، والحد الأدنى للكمية {{ item.buy.min_qty }}.</p>
+      {% endif %}
       <label>الكمية
-        <input type="number" name="qty" id="buy-qty" value="1" min="1" max="{{ item.buy.max_qty }}" required>
+        <input type="number" name="qty" id="buy-qty" value="{{ item.buy.default_qty }}" min="{{ item.buy.min_qty }}" max="{{ item.buy.max_qty }}" required>
       </label>
       <p class="buy-total">الإجمالي: <b id="buy-total"></b></p>
       <p class="buy-balance">رصيدك: {{ auth.balance.usd if auth.balance else "—" }} — <a href="/shop/wallet">اشحن رصيدك</a></p>
@@ -122,8 +144,13 @@
       {% endfor %}
       <form method="post" action="{{ item.buy.url }}/txid" class="wallet-form">
         <input type="hidden" name="method_id" value="{{ m.id }}">
+        {% if item.buy.is_smm %}<label>رابط الحساب أو المنشور المستهدف
+          <input type="text" name="target_url" class="target-url-input" placeholder="الصق رابط الحساب أو المنشور هنا" required>
+        </label>
+        <p class="sub">السعر لكل 1000، والحد الأدنى للكمية {{ item.buy.min_qty }}.</p>
+        {% endif %}
         <label>الكمية
-          <input type="number" name="qty" class="txid-qty" value="1" min="1" max="{{ item.buy.max_qty }}" required>
+          <input type="number" name="qty" class="txid-qty" value="{{ item.buy.default_qty }}" min="{{ item.buy.min_qty }}" max="{{ item.buy.max_qty }}" required>
         </label>
         <p class="buy-total">الإجمالي: <b class="txid-total" data-usd="{{ item.buy.unit_usd }}" data-sar="{{ item.buy.unit_sar }}" data-yer="{{ item.buy.unit_yer }}"></b></p>
         <label>رقم العملية (TxID)
@@ -141,8 +168,13 @@
       {% if row.label %}<p class="copy-label">{{ row.label }}</p>{% endif %}
       {% if row.value %}<p class="copy-row"><code>{{ row.value }}</code> <button type="button" class="btn ghost copy-btn" data-copy="{{ row.value }}" data-mon="نسخ حساب الدفع">📋 نسخ الرقم</button></p>{% endif %}
       {% endfor %}
+      {% if item.buy.is_smm %}<label>رابط الحساب أو المنشور المستهدف
+        <input type="text" name="target_url" class="target-url-input" placeholder="الصق رابط الحساب أو المنشور هنا" required>
+      </label>
+      <p class="sub">السعر لكل 1000، والحد الأدنى للكمية {{ item.buy.min_qty }}.</p>
+      {% endif %}
       <label>الكمية
-        <input type="number" class="photo-qty" value="1" min="1" max="{{ item.buy.max_qty }}" required>
+        <input type="number" class="photo-qty" value="{{ item.buy.default_qty }}" min="{{ item.buy.min_qty }}" max="{{ item.buy.max_qty }}" required>
       </label>
       <p class="buy-total">الإجمالي: <b class="photo-total" data-yer="{{ item.buy.unit_yer }}" data-sar="{{ item.buy.unit_sar }}" data-usd="{{ item.buy.unit_usd }}"></b></p>
       <label class="upload-label">📎 اختر صورة السند
@@ -194,7 +226,10 @@
             var panel = btn.closest(".pay-panel");
             var file = panel.querySelector(".photo-file").files[0];
             var qty = panel.querySelector(".photo-qty").value || "1";
+            var targetEl = panel.querySelector(".target-url-input");
+            var targetUrl = targetEl ? targetEl.value.trim() : "";
             var err = panel.querySelector(".photo-error");
+            if (targetEl && !targetUrl) { err.textContent = "أدخل رابط الحساب أو المنشور المستهدف أولاً."; err.hidden = false; return; }
             if (!file) { err.textContent = "اختر صورة السند أولاً."; err.hidden = false; return; }
             var reader = new FileReader();
             reader.onload = function () {
@@ -202,7 +237,7 @@
               fetch(btn.getAttribute("data-url"), {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({method_id: parseInt(btn.getAttribute("data-method"), 10), qty: parseInt(qty, 10), image: b64, filename: file.name})
+                body: JSON.stringify({method_id: parseInt(btn.getAttribute("data-method"), 10), qty: parseInt(qty, 10), target_url: targetUrl, image: b64, filename: file.name})
               }).then(function (r) { return r.json(); }).then(function (d) {
                 if (d.ok) { window.location.href = "/shop/orders?bought=" + d.kind + ":" + d.order_id; }
                 else { err.textContent = d.error || "تعذّر إرسال السند."; err.hidden = false; }
