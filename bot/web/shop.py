@@ -203,6 +203,16 @@ def _supplier_prices(selling_price, rates):
     if not _sellable_price(selling_price):
         return {"usd": None, "sar": None, "yer": None}
     try:
+        # v72: sub-cent unit prices (SMM per-1000 services) would
+        # display as $0.00; show the per-1000 price instead.
+        if Decimal(str(selling_price)) < Decimal("0.01"):
+            prices = convert_price(
+                Decimal(str(selling_price)) * 1000, rates)
+            return {
+                "usd": f"${prices['usd']} لكل 1000",
+                "sar": f"{prices['sar']} ريال سعودي لكل 1000",
+                "yer": f"{prices['yer']} ريال يمني لكل 1000",
+            }
         prices = convert_price(selling_price, rates)
         return {
             "usd": f"${prices['usd']}",
@@ -1128,6 +1138,33 @@ async def _help_img(request: Request):
         return Response(status_code=404)
     return FileResponse(path, media_type=media[ext])
 
+async def _wallet_img(request: Request):
+    """Serve a wallet logo from bot/web/static/wallets/<slug>.png.
+
+    v72 visual recognition in pay panels. Only exact image names are
+    served; a missing logo is a 404 and the template hides the img,
+    leaving the colored name badge.
+    """
+    name = request.path_params.get("name") or ""
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    media = {"png": "image/png", "jpg": "image/jpeg",
+             "jpeg": "image/jpeg", "webp": "image/webp"}
+    if (
+        not name
+        or "/" in name
+        or "\\" in name
+        or name.startswith(".")
+        or ext not in media
+    ):
+        return Response(status_code=404)
+    base_dir = os.path.realpath(
+        os.path.join(os.path.dirname(__file__), "static", "wallets"))
+    path = os.path.realpath(os.path.join(base_dir, name))
+    if not path.startswith(base_dir + os.sep) or not os.path.exists(path):
+        return Response(status_code=404)
+    return FileResponse(path, media_type=media[ext])
+
+
 # --- Shop login (Telegram Login Widget) -------------------------------------
 # The widget (base.html) redirects here with the Telegram user data.
 # Verification follows core.telegram.org/widgets/login: the data-check-string
@@ -1899,12 +1936,53 @@ async def _wallet_methods(session):
             hint = "الصق ايدي عملية بينانس (رقم طويل من تفاصيل التحويل)"
         elif kind == "tron_usdt":
             hint = "الصق رقم عملية ترون (64 حرفاً)"
+        # v72: a copy row for EVERY account number in the panel
+        # (e.g. Kuraimi has 3 accounts), label kept from its line.
+        _rest = account_info_rest_lines(m.account_info or "", value)
+        _rows = []
+        _seen = set()
+        if value:
+            _rows.append({"label": "", "value": value})
+            _seen.add(value)
+        for _line in _rest:
+            _nums = re.findall(
+                r"T[1-9A-HJ-NP-Za-km-z]{33}|\d{6,}", _line)
+            if not _nums:
+                _rows.append({"label": _line, "value": ""})
+                continue
+            _label = re.sub(
+                r"T[1-9A-HJ-NP-Za-km-z]{33}|\d{6,}", "", _line)
+            _label = _label.strip(" :：-–—")
+            for _num in _nums:
+                if _num in _seen:
+                    continue
+                _seen.add(_num)
+                _rows.append({"label": _label, "value": _num})
+        # v72: wallet logo slug for visual recognition in the panel.
+        _nm = (m.name or "").lower()
+        _slug = "wallet"
+        for _keys, _s in (
+            (("جيب", "jeeb"), "jeeb"),
+            (("كريمي", "kuraimi"), "kuraimi"),
+            (("فلوسك", "floosak"), "floosak"),
+            (("ون كاش", "ونكاش", "onecash", "one cash"), "onecash"),
+            (("موبايل موني", "mobile money", "mobilemoney"),
+             "mobilemoney"),
+            (("بينانس", "بايننس", "binance"), "binance"),
+            (("usdt", "ترون", "tron"), "usdt"),
+        ):
+            if any(_k in _nm for _k in _keys):
+                _slug = _s
+                break
         out.append({
             "id": m.id,
             "name": m.name,
             "kind": kind,
             "copyable": value,
-            "rest_lines": account_info_rest_lines(m.account_info or "", value),
+            "rest_lines": _rest,
+            "copy_rows": _rows,
+            "slug": _slug,
+            "initial": (m.name or "؟").strip()[:1] or "؟",
             "txid_hint": hint,
         })
     return out
@@ -4096,6 +4174,7 @@ shop_routes = [
           methods=["GET", "HEAD"]),
     Route("/favicon.ico", _favicon, methods=["GET", "HEAD"]),
     Route("/help-img/{name}", _help_img, methods=["GET", "HEAD"]),
+    Route("/wallet-img/{name}", _wallet_img, methods=["GET", "HEAD"]),
     Route("/shop/auth/telegram", shop_auth_telegram, methods=["GET"]),
     Route("/shop/auth/logout", shop_auth_logout, methods=["GET"]),
     Route("/shop/login", shop_login, methods=["GET", "HEAD"]),

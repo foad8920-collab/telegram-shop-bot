@@ -34,15 +34,15 @@
   </div>
   {% for m in methods %}
   <div class="pay-panel" id="panel-topup-m{{ m.id }}"{% if not loop.first %} hidden{% endif %}>
-    <h3>{{ m.name }}</h3>
+    <div class="wallet-head"><img class="wallet-logo" src="/wallet-img/{{ m.slug }}.png" alt="{{ m.name }}" loading="lazy" onerror="this.style.display='none'"><span class="wallet-badge"><span class="wallet-initial">{{ m.initial }}</span>{{ m.name }}</span></div>
     {% if m.kind == 'photo' %}
     <p class="sub">الدفع بالريال اليمني عبر المحفظة كون المحافظ تحسب الدولار بسعر 530 ريال للدولار الواحد</p>
     {% endif %}
-    {% if m.copyable %}
     <p>حوّل إلى هذا الرقم/العنوان:</p>
-    <p class="copy-row"><code>{{ m.copyable }}</code> <button type="button" class="btn ghost copy-btn" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الشحن">📋 نسخ الرقم</button></p>
-    {% endif %}
-    {% for line in m.rest_lines %}<p class="sub">{{ line }}</p>{% endfor %}
+    {% for row in m.copy_rows %}
+    {% if row.label %}<p class="copy-label">{{ row.label }}</p>{% endif %}
+    {% if row.value %}<p class="copy-row"><code>{{ row.value }}</code> <button type="button" class="btn ghost copy-btn" data-copy="{{ row.value }}" data-mon="نسخ حساب الشحن">📋 نسخ الرقم</button></p>{% endif %}
+    {% endfor %}
     {% if m.kind != 'photo' %}
     <form method="post" action="/shop/wallet/topup-txid" class="wallet-form">
       <input type="hidden" name="method_id" value="{{ m.id }}">
@@ -68,8 +68,11 @@
           <option value="SAR">ريال سعودي</option>
           <option value="USD">دولار</option>
         </select>
-        <input type="file" name="receipt" accept="image/*" required>
       </div>
+      <label class="upload-label">📎 اختر صورة السند
+        <input type="file" name="receipt" class="upload-input" accept="image/*" required>
+      </label>
+      <span class="photo-filename sub">لم تُختر صورة بعد</span>
       <p class="actions"><button class="btn btn-block" type="submit">إرسال السند</button></p>
       <p class="sub photo-status"></p>
       <p class="sub">صورة واحدة (JPG أو PNG) حتى 5 ميجا. بلا حد أدنى، وبحد أقصى 10000$ للعملية الواحدة.</p>
@@ -110,6 +113,12 @@
 <p class="empty">لا طلبات شحن بعد.</p>
 {% endif %}
 <script>
+document.querySelectorAll('.photo-form input[type=file]').forEach(function(inp){
+  inp.addEventListener('change', function(){
+    var nameEl = inp.closest('.photo-form').querySelector('.photo-filename');
+    if(nameEl) nameEl.textContent = inp.files[0] ? ('📷 ' + inp.files[0].name) : 'لم تُختر صورة بعد';
+  });
+});
 document.querySelectorAll('.photo-form').forEach(function(f){
   f.addEventListener('submit', function(e){
     e.preventDefault();

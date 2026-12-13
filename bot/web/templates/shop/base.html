@@ -222,6 +222,16 @@ body.favs-only .card:not(.fav-on){display:none}
 .copy-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
 .copy-row code{flex:1 1 200px;min-width:0;overflow-wrap:anywhere;word-break:break-all;direction:ltr;unicode-bidi:isolate;background:rgba(47,140,255,.10);border:1px solid var(--card-border);border-radius:8px;padding:10px 12px;font-size:15px}
 .copy-btn{min-height:44px;padding:10px 20px;font-size:15px}
+/* v72: wallet badge + clear receipt upload (mobile-first, dark-first) */
+.wallet-head{display:flex;align-items:center;gap:12px;margin:0 0 8px}
+.wallet-logo{width:52px;height:52px;object-fit:contain;border-radius:12px;background:rgba(255,255,255,.92);padding:4px;flex:0 0 auto}
+.wallet-badge{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:6px 14px;border-radius:999px;background:rgba(47,140,255,.14);border:1px solid var(--card-border);font-weight:700;font-size:16px}
+.wallet-initial{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:#2f8cff;color:#fff;font-weight:800;flex:0 0 auto}
+.copy-label{margin:12px 0 2px;font-weight:600}
+.upload-label{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;margin:14px 0 6px;padding:12px 18px;border:2px dashed var(--card-border);border-radius:12px;background:rgba(47,140,255,.08);font-size:16px;font-weight:700;cursor:pointer;text-align:center}
+.upload-label:active{background:rgba(47,140,255,.18)}
+.upload-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.photo-filename{display:block;margin:0 0 14px;font-size:14px;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
