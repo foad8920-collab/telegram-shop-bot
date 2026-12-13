@@ -122,7 +122,7 @@
         var usd = parseFloat("{{ item.buy.unit_usd }}");
         var sar = parseFloat("{{ item.buy.unit_sar }}");
         var yer = parseFloat("{{ item.buy.unit_yer }}");
-        function fmt(n) { return (Math.round(n * 100) / 100).toLocaleString("en-US"); }
+        function fmt(n) { return parseFloat(n.toFixed(4)).toLocaleString("en-US", {maximumFractionDigits: 4}); }
         function upd() {
           var n = parseInt(q.value, 10);
           if (!n || n < 1) n = 1;
@@ -194,7 +194,7 @@
           btns.forEach(function (b) { b.classList.toggle("active", b.getAttribute("data-panel") === id); });
         }
         btns.forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-panel")); }); });
-        function fmt(n) { return (Math.round(n * 100) / 100).toLocaleString("en-US"); }
+        function fmt(n) { return parseFloat(n.toFixed(4)).toLocaleString("en-US", {maximumFractionDigits: 4}); }
         document.querySelectorAll(".txid-qty").forEach(function (q) {
           var t = q.closest(".pay-panel").querySelector(".txid-total");
           var usd = parseFloat(t.getAttribute("data-usd"));

@@ -372,21 +372,29 @@ def _rank_search_cards(cards, tokens):
     """
     query = " ".join(tokens)
 
-    def key(card):
+    def rel_of(card):
         name = _normalize_ar(card.get("name"))
         if name.startswith(query):
-            rel = 0
-        elif any(w.startswith(t)
-                 for w in name.split() for t in tokens):
-            rel = 1
-        elif all(t in name for t in tokens):
-            rel = 2
-        else:
-            rel = 3
-        out = card.get("stock", {}).get("state") == "out"
-        return (1 if out else 0, rel)
+            return 0
+        if any(w.startswith(t)
+               for w in name.split() for t in tokens):
+            return 1
+        if all(t in name for t in tokens):
+            return 2
+        return 3
 
-    return sorted(cards, key=key)
+    def key(card):
+        # v77: name relevance outranks availability, so a
+        # description-only match never sits above a name match.
+        out = card.get("stock", {}).get("state") == "out"
+        return (rel_of(card), 1 if out else 0)
+
+    ranked = sorted(cards, key=key)
+    # v77: with enough name matches, description-only results are
+    # noise (Gemini search pulling Coursera/APPLE TV); drop them.
+    if sum(1 for c in ranked if rel_of(c) < 3) >= 3:
+        ranked = [c for c in ranked if rel_of(c) < 3]
+    return ranked
 
 
 def _not_found(request, message):
@@ -1188,17 +1196,31 @@ async def shop_folders(request: Request):
             folder_cards = _merged_folder_cards(
                 child_folders, subtree, supplier_id)
             product_cards, pagination = [], None
-            if current is not None:
+            # v77: search covers the whole subtree (root search covers
+            # every folder, and a folder-name match like واتساب pulls
+            # that folder's products); plain browsing stays direct.
+            _name_matched = False
+            if folder_q:
+                _search_ids, _name_matched = _folder_search_ids(
+                    folders, folder_q,
+                    sibling_ids if current is not None else [])
+            elif current is not None:
+                _search_ids = sibling_ids or folder_id
+            else:
+                _search_ids = None
+            if _search_ids:
                 prods, p0, pages, total = await folder_products(
-                    session, supplier_id, sibling_ids or folder_id,
-                    page - 1, PAGE_SIZE, q=folder_q)
+                    session, supplier_id, _search_ids,
+                    page - 1, PAGE_SIZE,
+                    q="" if _name_matched else folder_q)
                 product_cards = [
                     _folder_product_card(p, rates, supplier_name)
                     for p in prods
                     if _sellable_price(p.selling_price)
                 ]
                 if total > 0:
-                    base = f"/shop/folders/{supplier_id}/{folder_id}"
+                    base = root_url + (
+                        f"/{folder_id}" if folder_id else "")
                     _qs = f"&q={quote(folder_q)}" if folder_q else ""
                     pagination = {
                         "page": p0 + 1, "pages": pages, "total": total,
@@ -2982,6 +3004,93 @@ def _product_summary(external_id, description, delivery_label=None):
     return summary
 
 
+def _is_smm_product(prod):
+    """True for Bot Rise boost services (external_id smm-*)."""
+    return str(getattr(prod, "external_id", "") or "").startswith("smm-")
+
+
+def _supplier_unit_price(prod):
+    """Per-single-unit selling price (v77).
+
+    SMM selling_price is stored PER 1000 (bot_rise price_per_1000_usd
+    with margin applied in sync), so one follower/view costs
+    selling_price / 1000. Every other product sells per piece.
+    """
+    price = Decimal(str(prod.selling_price))
+    return price / Decimal(1000) if _is_smm_product(prod) else price
+
+
+def _supplier_cost_unit(prod):
+    """Per-single-unit cost price; SMM cost is also stored per 1000."""
+    cost = Decimal(str(getattr(prod, "cost_price", None) or 0))
+    return cost / Decimal(1000) if _is_smm_product(prod) else cost
+
+
+def _supplier_order_total(prod, qty):
+    """(unit_price, total) for a supplier order (v77).
+
+    SMM totals keep sub-cent precision ($0.42/1000 x 100 = $0.042);
+    other products keep the historical cent rounding.
+    """
+    unit = _supplier_unit_price(prod)
+    quantum = (
+        Decimal("0.000001") if _is_smm_product(prod) else Decimal("0.01"))
+    total = (unit * qty).quantize(quantum, rounding=ROUND_HALF_UP)
+    return unit, total
+
+
+_FOLDER_SEARCH_ALIASES = {
+    "واتساب": "whatsapp",
+    "تيليجرام": "telegram",
+    "انستجرام": "instagram",
+    "فيسبوك": "facebook",
+    "تيك توك": "tiktok",
+    "يوتيوب": "youtube",
+}
+
+
+def _subtree_folder_ids(folders, root_ids):
+    """root_ids plus every descendant folder id (v77)."""
+    children = {}
+    for f in folders:
+        children.setdefault(f.parent_id, []).append(f.id)
+    out, seen, stack = [], set(), list(root_ids)
+    while stack:
+        fid = stack.pop()
+        if fid in seen:
+            continue
+        seen.add(fid)
+        out.append(fid)
+        stack.extend(children.get(fid, []))
+    return out
+
+
+def _folder_search_ids(folders, query, current_ids):
+    """(folder ids, folder_name_matched) for a folder search (v77).
+
+    Searching inside a folder covers its whole subtree; searching
+    at the supplier root covers every folder. A query matching a
+    folder name (واتساب -> WhatsApp folder) narrows to that
+    folder's subtree and the caller must drop the product-name
+    filter, since product names rarely repeat the platform name.
+    """
+    if current_ids:
+        scope = _subtree_folder_ids(folders, current_ids)
+    else:
+        scope = [f.id for f in folders]
+    q = _normalize_ar(query)
+    alias = _FOLDER_SEARCH_ALIASES.get(q)
+    matched = [
+        f.id for f in folders
+        if q and (q in _normalize_ar(f.name)
+                  or (alias and alias in _normalize_ar(f.name)))
+    ]
+    if matched:
+        keep = set(_subtree_folder_ids(folders, matched))
+        return [fid for fid in scope if fid in keep], True
+    return scope, False
+
+
 def _supplier_buy_info(prod, rates):
     """Buy-card data for a supplier product, or None when not purchasable."""
     if not _sellable_price(prod.selling_price):
@@ -2990,17 +3099,22 @@ def _supplier_buy_info(prod, rates):
     if not prod.is_available or (not prod.is_unlimited and stock <= 0):
         return None
     prices = convert_price(prod.selling_price, rates)
-    _is_smm = str(getattr(prod, "external_id", "") or "").startswith("smm-")
+    _is_smm = _is_smm_product(prod)
     _min_qty = _smm_min_qty(prod) if _is_smm else 1
+    # v77: SMM selling_price is per 1000; the buy card multiplies the
+    # unit price by qty, so hand it the per-single-unit price in all
+    # three currencies (divide the per-1000 conversion, never convert
+    # the sub-cent unit, which would round to $0.00).
+    _div = Decimal(1000) if _is_smm else Decimal(1)
     return {
         "url": f"/shop/buy/supplier/{prod.supplier_id}/{prod.id}",
         "max_qty": 999999 if _is_smm else (999 if prod.is_unlimited else stock),
         "min_qty": _min_qty,
         "default_qty": _min_qty,
         "is_smm": _is_smm,
-        "unit_usd": str(Decimal(str(prod.selling_price))),
-        "unit_sar": str(prices["sar"]),
-        "unit_yer": str(int(prices["yer"])),
+        "unit_usd": str(Decimal(str(prod.selling_price)) / _div),
+        "unit_sar": str(Decimal(str(prices["sar"])) / _div),
+        "unit_yer": str(Decimal(int(prices["yer"])) / _div),
         "delivery_type": None,
     }
 
@@ -3252,8 +3366,7 @@ async def shop_buy_supplier(request: Request):
                 return _fail("not_found")
             if not _sellable_price(product.selling_price):
                 return _fail("not_found")
-            unit = Decimal(str(product.selling_price))
-            total = (unit * qty).quantize(Decimal("0.01"))
+            unit, total = _supplier_order_total(product, qty)
             balance = Decimal(str(user.balance or 0))
             if balance < total:
                 return _fail("insufficient")
@@ -3270,7 +3383,7 @@ async def shop_buy_supplier(request: Request):
                 quantity=qty,
                 cost_price=product.cost_price,
                 selling_price=unit,
-                profit=(unit - Decimal(str(product.cost_price or 0))) * qty,
+                profit=(unit - _supplier_cost_unit(product)) * qty,
                 status="pending",
                 response_data={
                     "payment_method": "balance",
@@ -3626,8 +3739,7 @@ async def shop_buy_supplier_txid(request: Request):
             kind = classify_txid_method(pm.name or "")
             if not kind:
                 return _fail("failed")
-            unit = Decimal(str(product.selling_price))
-            total = (unit * qty).quantize(Decimal("0.01"))
+            unit, total = _supplier_order_total(product, qty)
             if not product.is_unlimited and int(product.stock or 0) < qty:
                 return _fail("out_of_stock")
             pm_name = str(pm.name)
@@ -3685,7 +3797,10 @@ async def shop_buy_supplier_txid(request: Request):
                 quantity=qty,
                 cost_price=cost_price,
                 selling_price=unit,
-                profit=(unit - Decimal(str(cost_price or 0))) * qty,
+                profit=(unit - Decimal(str(cost_price or 0))
+                        / (Decimal(1000)
+                           if product_external_id.startswith("smm-")
+                           else Decimal(1))) * qty,
                 status="pending",
                 response_data={
                     "payment_method": "txid",
@@ -3947,12 +4062,14 @@ async def shop_buy_supplier_photo(request: Request):
                 return JSONResponse({"ok": False, "error": "طريقة الدفع غير موجودة."}, status_code=400)
             if classify_txid_method(pm.name or ""):
                 return JSONResponse({"ok": False, "error": "هذه الطريقة تُدفع برقم العملية (TxID) لا بصورة."}, status_code=400)
-            unit = Decimal(str(product.selling_price))
-            total = (unit * qty).quantize(Decimal("0.01"))
+            unit, total = _supplier_order_total(product, qty)
             if not product.is_unlimited and int(product.stock or 0) < qty:
                 return JSONResponse({"ok": False, "error": "الكمية المطلوبة لم تعد متوفرة."}, status_code=400)
-            prices = convert_price(unit, rates)
-            total_yer = int(prices["yer"]) * qty
+            prices = convert_price(product.selling_price, rates)
+            _div = Decimal(1000) if _is_smm_product(product) else Decimal(1)
+            total_yer = int(
+                (Decimal(int(prices["yer"])) * qty / _div).quantize(
+                    Decimal("1"), rounding=ROUND_CEILING))
             pm_name = str(pm.name)
             product_name = str(product.name)
             product_external_id = str(getattr(product, "external_id", "") or "")
@@ -3989,7 +4106,10 @@ async def shop_buy_supplier_photo(request: Request):
                 quantity=qty,
                 cost_price=cost_price,
                 selling_price=unit,
-                profit=(unit - Decimal(str(cost_price or 0))) * qty,
+                profit=(unit - Decimal(str(cost_price or 0))
+                        / (Decimal(1000)
+                           if product_external_id.startswith("smm-")
+                           else Decimal(1))) * qty,
                 status="pending",
                 response_data={
                     "payment_method": "wallet",
