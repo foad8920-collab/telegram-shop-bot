@@ -40,6 +40,11 @@ a{color:inherit;text-decoration:none}
 .crumbs .here{color:var(--text);font-weight:700;padding:4px 6px}
 h1{font-size:1.45rem;margin:10px 0 2px}
 .sub{color:var(--muted);margin:0 0 16px}
+.folder-search{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
+.folder-search input{flex:1 1 220px;min-height:48px;padding:10px 14px;
+  border-radius:12px;border:1px solid var(--border);
+  background:var(--surface);color:var(--text);font-size:1rem}
+.folder-search .btn{min-height:48px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:12px}
 .card{display:flex;flex-direction:column;gap:8px;background:var(--surface);
   border:1px solid var(--border);border-radius:16px;padding:16px 14px;
@@ -116,6 +121,13 @@ h1{font-size:1.45rem;margin:10px 0 2px}
   <h1>{{ heading }}</h1>
   <p class="sub">{{ subheading }}</p>
 
+  <form class="folder-search" method="get" action="{{ search_url }}">
+    <input type="search" name="q" value="{{ folder_q }}"
+      placeholder="ابحث في هذا القسم بالاسم..." aria-label="بحث في القسم">
+    <button class="btn btn-accent" type="submit">بحث</button>
+    {% if folder_q %}<a class="btn" href="{{ search_url }}">مسح البحث</a>{% endif %}
+  </form>
+
   {% if parent_url %}
     <p><a class="btn" href="{{ parent_url }}">رجوع للأقسام الأعلى</a></p>
   {% endif %}
@@ -153,7 +165,7 @@ h1{font-size:1.45rem;margin:10px 0 2px}
   {% endif %}
 
   {% if not folder_cards and not product_cards %}
-    <div class="empty">لا توجد أقسام أو منتجات ظاهرة هنا حالياً.</div>
+    <div class="empty">{% if folder_q %}لا نتائج لـ«{{ folder_q }}» في هذا القسم.{% else %}لا توجد أقسام أو منتجات ظاهرة هنا حالياً.{% endif %}</div>
   {% endif %}
 
   {% if pagination and pagination.pages > 1 %}

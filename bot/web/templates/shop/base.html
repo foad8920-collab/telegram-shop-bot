@@ -442,5 +442,28 @@ body.favs-only .card:not(.fav-on){display:none}
   onScroll();
 })();
 </script>
+<script>
+// v74: never show a broken-image icon. A failed product image
+// (supplier URL dead, logo missing) is replaced by the letter
+// badge the card had before images; detail image just hides.
+document.addEventListener("error", function (e) {
+  var img = e.target;
+  if (!img || img.tagName !== "IMG") return;
+  if (img.classList.contains("thumb") ||
+      img.classList.contains("prod-thumb")) {
+    var card = img.closest(".card, .prod-row, a, li, article");
+    var nameEl = card ? card.querySelector(
+      ".card-name, .prod-name, .name") : null;
+    var letter = ((nameEl ? nameEl.textContent : img.alt) || "?")
+      .trim().charAt(0) || "?";
+    var span = document.createElement("span");
+    span.className = img.className + " thumb-text prod-thumb-text";
+    span.textContent = letter;
+    img.replaceWith(span);
+  } else if (img.classList.contains("detail-img")) {
+    img.style.display = "none";
+  }
+}, true);
+</script>
 </body>
 </html>

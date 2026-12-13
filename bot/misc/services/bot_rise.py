@@ -620,8 +620,12 @@ class BotRiseClient:
                 used_ids: set = set()
                 for rank, entry in enumerate(offers, 1):
                     server = entry.get("server")
+                    # v74: display label is the supplier server
+                    # number, else the price rank. The raw server
+                    # hash stays only in the pid slug and raw data
+                    # (for ordering later), never in the name.
                     label = (
-                        f"سيرفر {server}" if server else f"عرض {rank}"
+                        f"سيرفر {entry.get('server_number') or rank}"
                     )
                     slug = self._sms_offer_slug(server) or str(rank)
                     pid = f"sms-{code}-{ccode}-{slug}"
@@ -644,6 +648,8 @@ class BotRiseClient:
                             "country": entry["raw"],
                             "tier_rank": rank,
                             "server": server,
+                            "server_number": entry.get(
+                                "server_number"),
                         },
                     ))
         logger.info(
@@ -892,10 +898,25 @@ class BotRiseClient:
                     and str(raw_id).strip() not in ("", code)
                 ):
                     server = str(raw_id).strip()
+            # v74: supplier server number for display naming;
+            # server_id itself is an opaque hash (srv_...) and
+            # must never reach the product name.
+            server_number = None
+            for key in ("server_number", "server_no",
+                        "server_index"):
+                value = entry.get(key)
+                try:
+                    num = int(str(value).strip())
+                except (TypeError, ValueError):
+                    continue
+                if num > 0:
+                    server_number = num
+                    break
             out.append({
                 "code": code,
                 "name": name,
                 "server": server,
+                "server_number": server_number,
                 "price": price,
                 # Unknown availability is not zero availability.
                 "stock": stock if stock is not None else 999999,

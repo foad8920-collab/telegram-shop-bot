@@ -146,18 +146,35 @@ async def load_tree(session, supplier_id: int) -> tuple:
     return folders, subtree_counts(folders, direct), direct
 
 
-async def folder_products(session, supplier_id: int, folder_id: int,
-                          page: int, per_page: int) -> tuple:
-    """(products page, page, total_pages, total) for one folder."""
-    base_where = (
+async def folder_products(session, supplier_id: int, folder_id,
+                          page: int, per_page: int,
+                          q: str = "") -> tuple:
+    """(products page, page, total_pages, total) for one folder.
+
+    v74: folder_id may be one id or a list of ids (same-name
+    duplicate folders merged in display), and q filters product
+    names inside the folder. Counts stay exact for both.
+    """
+    folder_ids = (
+        list(folder_id)
+        if isinstance(folder_id, (list, tuple, set))
+        else [folder_id]
+    )
+    base_where = [
         SupplierProduct.supplier_id == supplier_id,
-        SupplierProduct.folder_id == folder_id,
+        SupplierProduct.folder_id.in_(folder_ids),
         SupplierProduct.is_visible == True,  # noqa: E712
         SupplierProduct.show_in_local == False,  # noqa: E712
         # v73: zero-price products are hidden on the site (v71), so
         # they must not inflate the folder pagination total either.
         SupplierProduct.selling_price > 0,
-    )
+    ]
+    q = (q or "").strip()
+    if q:
+        like = "%" + q.replace("\\", "\\\\").replace(
+            "%", "\\%").replace("_", "\\_") + "%"
+        base_where.append(
+            SupplierProduct.name.ilike(like, escape="\\"))
     total = int((await session.execute(
         select(func.count(SupplierProduct.id)).where(*base_where)
     )).scalar() or 0)

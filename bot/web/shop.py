@@ -282,11 +282,21 @@ _BRANDS = (
 
 
 def _brand_img_url(name):
-    """Local brand logo URL for a product name, or None."""
+    """Local brand logo URL for a product name, or None.
+
+    v74: only return the URL when the logo file actually exists
+    in bot/web/static/brands/. Before, a missing logo 404ed and
+    cards showed a broken-image icon instead of the letter
+    badge. No file -> None -> letter badge, as before v73; a
+    supplier image arriving later by sync still shows at once.
+    """
     low = (name or "").lower()
     for keys, slug in _BRANDS:
         if any(k in low for k in keys):
-            return f"/brand-img/{slug}.png"
+            path = os.path.join(
+                os.path.dirname(__file__), "static", "brands",
+                slug + ".png")
+            return f"/brand-img/{slug}.png" if os.path.exists(path) else None
     return None
 
 
@@ -350,6 +360,33 @@ def _sort_cards(cards, sort):
                     reverse=(sort == "price_desc"))
         return priced + unpriced
     return cards
+
+
+def _rank_search_cards(cards, tokens):
+    """v74: search order = available first, then name relevance.
+
+    Relevance: name starts with the query, then a name word starts
+    with a token, then the name contains all tokens, then a
+    description-only match. Stable, so the previous order breaks
+    ties. Explicit user sort never reaches here.
+    """
+    query = " ".join(tokens)
+
+    def key(card):
+        name = _normalize_ar(card.get("name"))
+        if name.startswith(query):
+            rel = 0
+        elif any(w.startswith(t)
+                 for w in name.split() for t in tokens):
+            rel = 1
+        elif all(t in name for t in tokens):
+            rel = 2
+        else:
+            rel = 3
+        out = card.get("stock", {}).get("state") == "out"
+        return (1 if out else 0, rel)
+
+    return sorted(cards, key=key)
 
 
 def _not_found(request, message):
@@ -755,6 +792,8 @@ async def shop_catalog(request: Request):
                     ]
                 if available_only:
                     cards = [c for c in cards if c["stock"]["state"] != "out"]
+                if tokens and not sort:
+                    cards = _rank_search_cards(cards, tokens)
                 cards = _sort_cards(cards, sort)
                 total = len(cards)
                 pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
@@ -1053,6 +1092,31 @@ def _folder_breadcrumb(chain, supplier_id):
     ]
 
 
+def _merged_folder_cards(child_folders, subtree, supplier_id):
+    """v74: one card per folder name among siblings.
+
+    Same-name duplicate folders (e.g. السعودية twice under
+    WhatsApp) merge into one card: counts add up and the card
+    opens the largest duplicate, whose page unions the products
+    and children of every same-name sibling. No data is deleted.
+    """
+    groups = {}
+    order = []
+    for f in child_folders:
+        key = _normalize_ar(f.name)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(f)
+    cards = []
+    for key in order:
+        group = groups[key]
+        rep = max(group, key=lambda f: subtree.get(f.id, 0))
+        total = sum(subtree.get(f.id, 0) for f in group)
+        cards.append(_folder_card(rep, total, supplier_id))
+    return cards
+
+
 async def shop_folders(request: Request):
     """Folder navigation cards + product cards for one supplier."""
     try:
@@ -1064,6 +1128,7 @@ async def shop_folders(request: Request):
         page = max(1, int(request.query_params.get("page") or "1"))
     except ValueError:
         page = 1
+    folder_q = (request.query_params.get("q") or "").strip()[:50]
     rates = await get_currency_rates()
     auth = _shop_auth(request)
     root_url = f"/shop/folders/{supplier_id}"
@@ -1090,18 +1155,39 @@ async def shop_folders(request: Request):
             current = by_id.get(folder_id) if folder_id else None
             if folder_id and current is None:
                 return RedirectResponse(url=root_url, status_code=302)
-            child_folders = [
-                f for f in children_of(folders, folder_id or None)
-                if subtree.get(f.id, 0) > 0
-            ]
-            folder_cards = [
-                _folder_card(f, subtree.get(f.id, 0), supplier_id)
-                for f in child_folders
-            ]
+            # v74: same-name sibling folders are one logical
+            # folder: children and products union across all of
+            # them, and the card list shows the name once.
+            if current is not None:
+                sibling_ids = [
+                    f.id for f in folders
+                    if f.parent_id == current.parent_id
+                    and _normalize_ar(f.name)
+                    == _normalize_ar(current.name)
+                ] or [folder_id]
+            else:
+                sibling_ids = []
+            child_folders = []
+            _seen_child = set()
+            for _pid in (sibling_ids or [None]):
+                for f in children_of(folders, _pid):
+                    if (f.id not in _seen_child
+                            and subtree.get(f.id, 0) > 0):
+                        _seen_child.add(f.id)
+                        child_folders.append(f)
+            if folder_q:
+                _qn = _normalize_ar(folder_q)
+                child_folders = [
+                    f for f in child_folders
+                    if _qn in _normalize_ar(f.name)
+                ]
+            folder_cards = _merged_folder_cards(
+                child_folders, subtree, supplier_id)
             product_cards, pagination = [], None
             if current is not None:
                 prods, p0, pages, total = await folder_products(
-                    session, supplier_id, folder_id, page - 1, PAGE_SIZE)
+                    session, supplier_id, sibling_ids or folder_id,
+                    page - 1, PAGE_SIZE, q=folder_q)
                 product_cards = [
                     _folder_product_card(p, rates, supplier_name)
                     for p in prods
@@ -1109,12 +1195,14 @@ async def shop_folders(request: Request):
                 ]
                 if total > 0:
                     base = f"/shop/folders/{supplier_id}/{folder_id}"
+                    _qs = f"&q={quote(folder_q)}" if folder_q else ""
                     pagination = {
                         "page": p0 + 1, "pages": pages, "total": total,
-                        "prev_url": f"{base}?page={p0}" if p0 > 0 else None,
+                        "prev_url": (
+                            f"{base}?page={p0}{_qs}" if p0 > 0 else None),
                         "next_url": (
-                            f"{base}?page={p0 + 2}" if p0 + 1 < pages
-                            else None),
+                            f"{base}?page={p0 + 2}{_qs}"
+                            if p0 + 1 < pages else None),
                     }
             chain = ancestors_of(folders, folder_id) if current else []
             auth = await _auth_with_balance(session, auth, rates)
@@ -1140,6 +1228,9 @@ async def shop_folders(request: Request):
          "folder_cards": folder_cards, "product_cards": product_cards,
          "breadcrumb": _folder_breadcrumb(chain, supplier_id),
          "parent_url": parent_url, "root_url": root_url,
+         "folder_q": folder_q,
+         "search_url": root_url + (
+             f"/{folder_id}" if folder_id else ""),
          "all_products_url": all_products_url,
          "pagination": pagination, "auth": auth, **ui},
     )
