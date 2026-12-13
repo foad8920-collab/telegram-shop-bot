@@ -30,8 +30,8 @@
     </ul>
     {% if item.summary.warning %}<p class="summary-warning">{{ item.summary.warning }}</p>{% endif %}
     {% if item.summary.instructions %}
-    <details>
-      <summary>⚠️ تعليمات سلامة الرقم من الحظر أو السحب</summary>
+    <details class="safety-details">
+      <summary><span class="safety-title">⚠️ تعليمات سلامة الرقم من الحظر أو السحب</span><span class="safety-hint"><span class="hint-show">اضغط للعرض</span><span class="hint-hide">اضغط للإخفاء</span><span class="safety-chevron" aria-hidden="true">▾</span></span></summary>
       <ol>
         {% for line in item.summary.instructions %}<li>{{ line }}</li>{% endfor %}
       </ol>
