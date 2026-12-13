@@ -180,13 +180,27 @@ def _local_prices(sub, rates):
         return {"usd": f"${sub.price}", "sar": None, "yer": None}
 
 
+def _sellable_price(value):
+    """v71: True only for a real positive selling price.
+
+    Zero/None/negative supplier prices are data gaps, not offers: they
+    must not display as $0.00 nor be buyable from the site.
+    """
+    if value is None:
+        return False
+    try:
+        return Decimal(str(value)) > 0
+    except (InvalidOperation, ValueError):
+        return False
+
+
 def _supplier_prices(selling_price, rates):
     """Mirror supplier_products.py:510,530. None selling_price -> unavailable.
 
     The bot detail shows $0 for None (format_price_arabic_async(... or 0));
     the catalog shows 'unavailable' instead -- $0 would mislead a buyer.
     """
-    if selling_price is None:
+    if not _sellable_price(selling_price):
         return {"usd": None, "sar": None, "yer": None}
     try:
         prices = convert_price(selling_price, rates)
@@ -643,6 +657,7 @@ async def shop_catalog(request: Request):
                         .where(
                             SupplierProduct.show_in_local == True,  # noqa: E712
                             SupplierProduct.is_visible == True,  # noqa: E712
+                            SupplierProduct.selling_price > 0,
                         )
                         .order_by(SupplierProduct.id)
                         .limit(_SEARCH_LIMIT)
@@ -661,6 +676,7 @@ async def shop_catalog(request: Request):
                         .where(
                             SupplierProduct.is_visible == True,  # noqa: E712
                             SupplierProduct.show_in_local == False,  # noqa: E712
+                            SupplierProduct.selling_price > 0,
                         )
                         .order_by(
                             SupplierProduct.supplier_id,
@@ -718,6 +734,7 @@ async def shop_catalog(request: Request):
                     .where(
                         SupplierProduct.show_in_local == True,  # noqa: E712
                         SupplierProduct.is_visible == True,  # noqa: E712
+                        SupplierProduct.selling_price > 0,
                     )
                     .order_by(SupplierProduct.id)
                     .limit(_GROUP_LIMIT)
@@ -740,6 +757,7 @@ async def shop_catalog(request: Request):
                             SupplierProduct.supplier_id == sup["id"],
                             SupplierProduct.is_visible == True,  # noqa: E712
                             SupplierProduct.show_in_local == False,  # noqa: E712
+                            SupplierProduct.selling_price > 0,
                         )
                         .order_by(
                             SupplierProduct.is_available.desc(),
@@ -1036,6 +1054,7 @@ async def shop_folders(request: Request):
                 product_cards = [
                     _folder_product_card(p, rates, supplier_name)
                     for p in prods
+                    if _sellable_price(p.selling_price)
                 ]
                 if total > 0:
                     base = f"/shop/folders/{supplier_id}/{folder_id}"
@@ -1866,6 +1885,15 @@ async def _wallet_methods(session):
     for m in rows:
         kind = classify_txid_method(m.name or "") or "photo"
         value = copyable_account_value(m.name or "", m.account_info or "")
+        if not value:
+            # v71 display-only fallback: if the extractor found nothing,
+            # surface the wallet ID / address from the account text so
+            # the copy button still appears. Payment logic untouched.
+            _info = m.account_info or ""
+            _m = re.search(r"T[1-9A-HJ-NP-Za-km-z]{33}", _info)
+            if _m is None:
+                _m = re.search(r"\d{6,}", _info)
+            value = _m.group(0) if _m else value
         hint = ""
         if kind == "binance_pay":
             hint = "الصق ايدي عملية بينانس (رقم طويل من تفاصيل التحويل)"
@@ -2634,7 +2662,7 @@ def _local_buy_info(sub, rates, qty):
 
 def _supplier_buy_info(prod, rates):
     """Buy-card data for a supplier product, or None when not purchasable."""
-    if prod.selling_price is None:
+    if not _sellable_price(prod.selling_price):
         return None
     stock = int(prod.stock or 0)
     if not prod.is_available or (not prod.is_unlimited and stock <= 0):
@@ -2893,7 +2921,7 @@ async def shop_buy_supplier(request: Request):
             )).scalar_one_or_none()
             if product is None or product.supplier_id != supplier_id or not product.is_visible:
                 return _fail("not_found")
-            if product.selling_price is None:
+            if not _sellable_price(product.selling_price):
                 return _fail("not_found")
             unit = Decimal(str(product.selling_price))
             total = (unit * qty).quantize(Decimal("0.01"))
@@ -3255,7 +3283,7 @@ async def shop_buy_supplier_txid(request: Request):
             )).scalar_one_or_none()
             if product is None or product.supplier_id != supplier_id or not product.is_visible:
                 return _fail("not_found")
-            if product.selling_price is None:
+            if not _sellable_price(product.selling_price):
                 return _fail("not_found")
             pm = await session.get(PaymentMethod, method_id)
             if pm is None or not pm.is_active:
@@ -3574,7 +3602,7 @@ async def shop_buy_supplier_photo(request: Request):
             )).scalar_one_or_none()
             if product is None or product.supplier_id != supplier_id or not product.is_visible:
                 return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
-            if product.selling_price is None:
+            if not _sellable_price(product.selling_price):
                 return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
             pm = await session.get(PaymentMethod, method_id)
             if pm is None or not pm.is_active:

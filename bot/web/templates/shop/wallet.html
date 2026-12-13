@@ -39,7 +39,8 @@
     <p class="sub">الدفع بالريال اليمني عبر المحفظة كون المحافظ تحسب الدولار بسعر 530 ريال للدولار الواحد</p>
     {% endif %}
     {% if m.copyable %}
-    <p>الحساب:<br><code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الشحن">نسخ</button></p>
+    <p>حوّل إلى هذا الرقم/العنوان:</p>
+    <p class="copy-row"><code>{{ m.copyable }}</code> <button type="button" class="btn ghost copy-btn" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الشحن">📋 نسخ الرقم</button></p>
     {% endif %}
     {% for line in m.rest_lines %}<p class="sub">{{ line }}</p>{% endfor %}
     {% if m.kind != 'photo' %}

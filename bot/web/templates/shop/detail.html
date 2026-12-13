@@ -69,6 +69,14 @@
   {% if item.buy %}
   <section class="card buy-card">
     <h2>الشراء من الموقع</h2>
+    <div class="buy-steps">
+      <p><b>طريقة الشراء بثلاث خطوات:</b></p>
+      <ol>
+        <li>اختر المنتج والكمية وطريقة الدفع.</li>
+        <li>ادفع بمحفظة يمنية أو Binance أو USDT أو من رصيدك في الموقع.</li>
+        <li>ارفع صورة السند أو الصق رقم العملية (TxID)، وسنتحقق من الدفع ونسلمك طلبك.</li>
+      </ol>
+    </div>
     {% if auth %}
     <div class="pay-methods">
       <button type="button" class="btn ghost pay-method active" data-panel="panel-balance" data-mon="اختيار طريقة دفع" data-mon-target="رصيد الموقع">💰 رصيد الموقع</button>
@@ -108,7 +116,8 @@
     <div class="pay-panel" id="panel-m{{ m.id }}" hidden>
       <h3>{{ m.name }}</h3>
       {% if m.copyable %}
-      <p>حوّل إلى: <code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الدفع">نسخ</button></p>
+      <p>حوّل إلى هذا الرقم/العنوان:</p>
+      <p class="copy-row"><code>{{ m.copyable }}</code> <button type="button" class="btn ghost copy-btn" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الدفع">📋 نسخ الرقم</button></p>
       {% endif %}
       {% for line in m.rest_lines %}
       <p>{{ line }}</p>
@@ -130,7 +139,8 @@
       <h3>{{ m.name }}</h3>
       <p class="sub">الدفع بالريال اليمني عبر المحفظة كون المحافظ تحسب الدولار بسعر 530 ريال للدولار الواحد</p>
       {% if m.copyable %}
-      <p>حوّل إلى: <code>{{ m.copyable }}</code> <button type="button" class="btn ghost" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الدفع">نسخ</button></p>
+      <p>حوّل إلى رقم المحفظة هذا:</p>
+      <p class="copy-row"><code>{{ m.copyable }}</code> <button type="button" class="btn ghost copy-btn" data-copy="{{ m.copyable }}" data-mon="نسخ حساب الدفع">📋 نسخ الرقم</button></p>
       {% endif %}
       {% for line in m.rest_lines %}
       <p>{{ line }}</p>
