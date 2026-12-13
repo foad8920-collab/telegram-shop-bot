@@ -300,16 +300,121 @@ def _brand_img_url(name):
     return None
 
 
+_SRV_HASH_RE = re.compile(r"\s*\bsrv_[0-9a-fA-F]{8,}\b")
+_SRV_LABEL_RE = re.compile(
+    r"^(.*?)\s*-\s*سيرفر(?:\s+(?:\d+|srv_[0-9a-fA-F]{8,}))?\s*$")
+_SRV_TOKEN_RE = re.compile(r"سيرفر(?:\s+(?:\d+|srv_[0-9a-fA-F]{8,}))")
+
+
+def _display_product_name(name):
+    """Display name with any legacy srv_<hash> server id removed.
+
+    v79: old activation-number rows still carry names like
+    'SA السعودية - سيرفر srv_a0e27647...' until a full SMS sync
+    rewrites them, and SMS syncs are chronically partial. Used
+    where no sibling context exists (ticker, orders, wallet);
+    cards/detail get a real unique number from
+    _renumber_server_cards instead. A name without the hash
+    pattern is returned exactly as-is.
+    """
+    text = str(name or "")
+    if not _SRV_HASH_RE.search(text):
+        return text
+    cleaned = _SRV_HASH_RE.sub("", text)
+    cleaned = re.sub(r"(\s*-\s*){2,}", " - ", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    cleaned = cleaned.strip().strip("-").strip()
+    return cleaned or text.strip()
+
+
+def _sms_group_key(external_id, category, prefix):
+    """Group key for one platform+country server family.
+
+    external_id is sms-<service>-<country>-<server slug>, so its
+    first three parts identify the family even when duplicate
+    same-name folders split the products. Category+prefix is the
+    fallback for unexpected id shapes.
+    """
+    parts = str(external_id or "").split("-")
+    if len(parts) >= 3 and parts[0] == "sms" and parts[1] and parts[2]:
+        return ("sms", parts[1], parts[2])
+    return ("cat", str(category or ""), str(prefix or ""))
+
+
+async def _renumber_server_cards(session, cards):
+    """Give activation-number cards unique server numbers.
+
+    v79: inside each platform+country group, servers are numbered
+    1, 2, 3... by selling price ascending (id breaks ties),
+    overriding both the supplier server_number (which repeats
+    across offers, hence several 'سيرفر 1' in Saudi Arabia at
+    different prices) and legacy hash names. The rank is computed
+    over every visible sellable sibling in the DB, not just the
+    current page, so folder pagination, search results and the
+    single-product page all show the same number. Stored names,
+    ids and the purchase flow are untouched; non-SMS cards and
+    SMS cards without a server label pass through unchanged.
+    """
+    targets = []
+    for card in cards or []:
+        ext = str(card.get("_external_id") or "")
+        if not ext.startswith("sms-"):
+            continue
+        match = _SRV_LABEL_RE.match(str(card.get("name") or ""))
+        if match:
+            targets.append((card, match.group(1).strip()))
+    if not targets:
+        return cards
+    supplier_ids = sorted({c.get("supplier_id") for c, _p in targets
+                           if c.get("supplier_id") is not None})
+    if not supplier_ids:
+        return cards
+    rows = (await session.execute(
+        select(SupplierProduct)
+        .where(
+            SupplierProduct.supplier_id.in_(supplier_ids),
+            SupplierProduct.is_visible == True,  # noqa: E712
+            SupplierProduct.selling_price > 0,
+            SupplierProduct.external_id.like("sms-%"),
+        )
+        .order_by(SupplierProduct.selling_price.asc(),
+                  SupplierProduct.id.asc())
+    )).scalars().all()
+    ranks = {}
+    counters = {}
+    for row in rows:
+        match = _SRV_LABEL_RE.match(str(row.name or ""))
+        if not match:
+            continue
+        key = (row.supplier_id,) + _sms_group_key(
+            row.external_id, row.category, match.group(1).strip())
+        counters[key] = counters.get(key, 0) + 1
+        ranks[row.id] = counters[key]
+    for card, prefix in targets:
+        rank = ranks.get(card.get("id"))
+        if not rank:
+            card["name"] = _display_product_name(card.get("name"))
+            continue
+        card["name"] = f"{prefix} - سيرفر {rank}"
+        for field in ("description", "description_full"):
+            text = card.get(field)
+            if isinstance(text, str) and text:
+                card[field] = _SRV_TOKEN_RE.sub(
+                    f"سيرفر {rank}", text, count=1)
+    return cards
+
+
 def _supplier_card(prod, rates, supplier_name):
     return {
         "kind": "supplier",
         "id": prod.id,
         "supplier_id": prod.supplier_id,
         "supplier_name": supplier_name,
-        "name": prod.name,
+        "name": _display_product_name(prod.name),
+        "_external_id": getattr(prod, "external_id", "") or "",
         "category": prod.category or "",
-        "description": _shorten(prod.description, 160),
-        "description_full": prod.description or "",
+        "description": _shorten(_display_product_name(prod.description), 160),
+        "description_full": _display_product_name(prod.description or ""),
         "image_url": (
             prod.image_url
             if isinstance(prod.image_url, str) and prod.image_url.startswith("http")
@@ -472,7 +577,7 @@ def _ticker_item_from_row(kind, title, supplier_id, product_id, is_local, create
     if kind not in _TICKER_KINDS:
         kind = "text"
     svg, label, ico_class = _TICKER_KINDS[kind]
-    title = str(title or "منتج").strip()
+    title = _display_product_name(str(title or "منتج").strip()) or "منتج"
     ago = _ago_ar(created_at)
     if kind == "text":
         sub = f"إعلان من الإدارة • {ago}" if ago else "إعلان من الإدارة"
@@ -791,6 +896,9 @@ async def shop_catalog(request: Request):
                         cards.append(_supplier_card(
                             prod, rates, supplier_names.get(prod.supplier_id)))
 
+                # v79: unique server numbers before search/sort so
+                # names match what folder and detail pages show.
+                await _renumber_server_cards(session, cards)
                 # Smart Arabic search runs in Python (SQL LIKE cannot
                 # normalize alef/hamza/teh-marbuta/diacritics).
                 if tokens:
@@ -845,6 +953,7 @@ async def shop_catalog(request: Request):
                     _supplier_card(p, rates, supplier_names.get(p.supplier_id))
                     for p in (await session.execute(moved_q)).scalars().all()
                 ]
+                await _renumber_server_cards(session, combined)
                 has_more_local = len(combined) > PAGE_SIZE
                 local_items = combined[:PAGE_SIZE]
 
@@ -865,12 +974,15 @@ async def shop_catalog(request: Request):
                     )
                     prods = (await session.execute(prod_q)).scalars().all()
                     if prods:
+                        _group_cards = [
+                            _supplier_card(p, rates, sup["name"])
+                            for p in prods[:PAGE_SIZE]
+                        ]
+                        await _renumber_server_cards(
+                            session, _group_cards)
                         supplier_groups.append({
                             "supplier": sup,
-                            "products": [
-                                _supplier_card(p, rates, sup["name"])
-                                for p in prods[:PAGE_SIZE]
-                            ],
+                            "products": _group_cards,
                             "has_more": len(prods) > PAGE_SIZE,
                         })
             auth = await _auth_with_balance(session, auth, rates)
@@ -1009,7 +1121,12 @@ async def shop_supplier_detail(request: Request):
                 description = (description + "\n\n" if description else "") + _notice
             is_visible = bool(prod.is_visible)
             item = _supplier_card(prod, rates, supplier_name)
-            item["description"] = description or "لا يوجد وصف."
+            item["description"] = (
+                _display_product_name(description) or "لا يوجد وصف.")
+            item["description_full"] = item["description"]
+            # v79: same unique server number as the folder page,
+            # ranked among all siblings in the DB.
+            await _renumber_server_cards(session, [item])
             item["description_html"] = _linkify_html(item["description"])
             item["share_url"] = str(request.url)
             _fid = getattr(prod, "folder_id", None)
@@ -1218,6 +1335,9 @@ async def shop_folders(request: Request):
                     for p in prods
                     if _sellable_price(p.selling_price)
                 ]
+                # v79: unique server numbers across the whole
+                # country group, stable across folder pages.
+                await _renumber_server_cards(session, product_cards)
                 if total > 0:
                     base = root_url + (
                         f"/{folder_id}" if folder_id else "")
@@ -2214,7 +2334,8 @@ async def _wallet_context(request, message=None, error=None):
                 select(SupplierProduct).where(
                     SupplierProduct.id.in_([o.product_id for o in supplier_orders]))
             )).scalars().all()
-            prod_names = {p.id: p.name for p in prows}
+            prod_names = {p.id: _display_product_name(p.name)
+                          for p in prows}
         verified = (await session.execute(
             select(VerifiedTransaction).where(
                 VerifiedTransaction.user_id == tid,
@@ -4370,7 +4491,8 @@ async def shop_orders(request: Request):
                 _sup_cls = "waiting"
             orders.append({
                 "kind": "supplier", "id": o.id,
-                "name": p.name if p is not None else "منتج مورد",
+                "name": (_display_product_name(p.name)
+                         if p is not None else "منتج مورد"),
                 "supplier_name": (s.display_name or s.name) if s is not None else "",
                 "quantity": o.quantity,
                 "total": f"${total:.2f}",
