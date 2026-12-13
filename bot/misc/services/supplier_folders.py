@@ -154,6 +154,9 @@ async def folder_products(session, supplier_id: int, folder_id: int,
         SupplierProduct.folder_id == folder_id,
         SupplierProduct.is_visible == True,  # noqa: E712
         SupplierProduct.show_in_local == False,  # noqa: E712
+        # v73: zero-price products are hidden on the site (v71), so
+        # they must not inflate the folder pagination total either.
+        SupplierProduct.selling_price > 0,
     )
     total = int((await session.execute(
         select(func.count(SupplierProduct.id)).where(*base_where)

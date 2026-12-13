@@ -64,6 +64,10 @@ class BotRiseClient:
         # True when the last SMS catalog stayed partial after retries;
         # the sync then preserves existing sms-* products.
         self.sms_partial = False
+        # v73: prefixes of catalog sections that returned empty while
+        # the rest of the catalog was large; the sync preserves their
+        # existing products instead of hiding them (games, 2026-12-13).
+        self.empty_sections: tuple = ()
 
     async def __aenter__(self) -> "BotRiseClient":
         headers = {"Accept": "application/json"}
@@ -98,6 +102,35 @@ class BotRiseClient:
             "Bot Rise catalog structure: %s",
             self._describe_catalog(catalog),
         )
+        # v73: a whole section returning empty while the catalog is
+        # otherwise large is a supplier glitch, not a delisting:
+        # preserve that section's existing products this sync.
+        self.empty_sections = ()
+        if isinstance(catalog, dict):
+            _sections = (
+                ("games", "game-"),
+                ("smm", "smm-"),
+                ("telegram_accounts", "tg-"),
+                ("digital_products", "digital-"),
+                ("telegram_store", "store-"),
+            )
+            _total = sum(
+                len(catalog.get(k) or []) for k, _p in _sections
+                if isinstance(catalog.get(k), list)
+            )
+            if _total >= 100:
+                _empty = tuple(
+                    prefix for key, prefix in _sections
+                    if isinstance(catalog.get(key), list)
+                    and len(catalog.get(key)) == 0
+                )
+                if _empty:
+                    self.empty_sections = _empty
+                    logger.warning(
+                        "Bot Rise empty section(s) %s with catalog "
+                        "total %d; preserving existing products",
+                        _empty, _total,
+                    )
         products = self._from_catalog(catalog)
         await self._apply_store_quotes(products)
         sms = await self._sms_products()
@@ -138,7 +171,20 @@ class BotRiseClient:
     }
 
     @staticmethod
-    def _make_product(pid, name, price, stock, folder_path,
+    def _image_from_raw(raw) -> str:
+        """v73: first http(s) image/icon URL in a raw catalog item."""
+        if not isinstance(raw, dict):
+            return ""
+        for key in ("image_url", "image", "photo", "thumbnail",
+                    "picture", "img", "icon_url", "logo_url", "icon"):
+            value = raw.get(key)
+            if isinstance(value, str) and value.startswith(
+                    ("http://", "https://")):
+                return value.strip()
+        return ""
+
+    @classmethod
+    def _make_product(cls, pid, name, price, stock, folder_path,
                       description="", raw=None) -> dict:
         """One normalized product with folder path + quiet flag.
 
@@ -152,7 +198,7 @@ class BotRiseClient:
             "price": price,
             "stock": stock,
             "description": description,
-            "image_url": "",
+            "image_url": cls._image_from_raw(raw),
             "category": " / ".join(folder_path),
             "folder_path": list(folder_path),
             "quiet": False,

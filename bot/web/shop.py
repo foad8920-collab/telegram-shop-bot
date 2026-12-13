@@ -249,6 +249,47 @@ def _local_stock(qty):
             "ribbon": ribbon, "stock_text": f"المتوفر {qty}"}
 
 
+# v73: brand logo fallback by product name when the supplier has no
+# image. Logos live in bot/web/static/brands/<slug>.png and are served
+# by _brand_img; a missing file 404s and templates hide the img,
+# leaving the letter badge. No external fetching.
+_BRANDS = (
+    (("gemini", "جيميني"), "gemini"),
+    (("chatgpt", "openai", "شات جي بي تي"), "chatgpt"),
+    (("claude", "كلود"), "claude"),
+    (("capcut", "كاب كات", "كابكت"), "capcut"),
+    (("canva", "كانفا"), "canva"),
+    (("spotify", "سبوتيفاي"), "spotify"),
+    (("youtube", "يوتيوب"), "youtube"),
+    (("telegram", "تيليجرام", "تليجرام"), "telegram"),
+    (("tiktok", "تيك توك", "تيكتوك"), "tiktok"),
+    (("whatsapp", "واتساب"), "whatsapp"),
+    (("pubg", "ببجي"), "pubg"),
+    (("free fire", "freefire", "فري فاير"), "freefire"),
+    (("adobe", "أدوبي"), "adobe"),
+    (("microsoft", "مايكروسوفت", "office", "أوفيس"), "microsoft"),
+    (("discord", "ديسكورد"), "discord"),
+    (("zoom", "زووم"), "zoom"),
+    (("instagram", "انستجرام", "انستغرام", "انستا"), "instagram"),
+    (("facebook", "فيسبوك", "فيس بوك"), "facebook"),
+    (("google", "جوجل", "gmail", "جيميل"), "google"),
+    (("apple", "آبل", "ابل", "iphone", "آيفون"), "apple"),
+    (("amazon", "أمازون", "امازون"), "amazon"),
+    (("steam", "ستيم"), "steam"),
+    (("playstation", "بلايستيشن", "ps5", "ps4"), "playstation"),
+    (("xbox", "إكس بوكس", "اكس بوكس"), "xbox"),
+)
+
+
+def _brand_img_url(name):
+    """Local brand logo URL for a product name, or None."""
+    low = (name or "").lower()
+    for keys, slug in _BRANDS:
+        if any(k in low for k in keys):
+            return f"/brand-img/{slug}.png"
+    return None
+
+
 def _supplier_card(prod, rates, supplier_name):
     return {
         "kind": "supplier",
@@ -262,7 +303,7 @@ def _supplier_card(prod, rates, supplier_name):
         "image_url": (
             prod.image_url
             if isinstance(prod.image_url, str) and prod.image_url.startswith("http")
-            else None
+            else _brand_img_url(prod.name)
         ),
         "prices": _supplier_prices(prod.selling_price, rates),
         "usd_value": prod.selling_price,
@@ -284,7 +325,7 @@ def _local_card(sub, rates):
         "category": sub.category or "عام",
         "description": _shorten(sub.description, 160),
         "description_full": sub.description or "",
-        "image_url": None,
+        "image_url": _brand_img_url(sub.name),
         "supplier_name": None,
         "prices": _local_prices(sub, rates),
         "usd_value": sub.price,
@@ -862,7 +903,7 @@ async def shop_local_detail(request: Request):
                 "kind": "local", "id": sub.id, "name": sub.name,
                 "category": sub.category or "عام", "description": description,
                 "description_html": _linkify_html(description),
-                "supplier_name": None, "image_url": None,
+                "supplier_name": None, "image_url": _brand_img_url(sub.name),
                 "delivery_type": sub.delivery_type,
                 "delivery": _DELIVERY_LABELS.get(
                     (sub.delivery_type or "codes").lower(), "أكواد"),
@@ -1159,6 +1200,32 @@ async def _wallet_img(request: Request):
         return Response(status_code=404)
     base_dir = os.path.realpath(
         os.path.join(os.path.dirname(__file__), "static", "wallets"))
+    path = os.path.realpath(os.path.join(base_dir, name))
+    if not path.startswith(base_dir + os.sep) or not os.path.exists(path):
+        return Response(status_code=404)
+    return FileResponse(path, media_type=media[ext])
+
+
+async def _brand_img(request: Request):
+    """Serve a brand logo from bot/web/static/brands/<slug>.png.
+
+    v73 fallback product image by brand name. A missing logo is a
+    404 and the template hides the img, leaving the letter badge.
+    """
+    name = request.path_params.get("name") or ""
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    media = {"png": "image/png", "jpg": "image/jpeg",
+             "jpeg": "image/jpeg", "webp": "image/webp"}
+    if (
+        not name
+        or "/" in name
+        or "\\" in name
+        or name.startswith(".")
+        or ext not in media
+    ):
+        return Response(status_code=404)
+    base_dir = os.path.realpath(
+        os.path.join(os.path.dirname(__file__), "static", "brands"))
     path = os.path.realpath(os.path.join(base_dir, name))
     if not path.startswith(base_dir + os.sep) or not os.path.exists(path):
         return Response(status_code=404)
@@ -4175,6 +4242,7 @@ shop_routes = [
     Route("/favicon.ico", _favicon, methods=["GET", "HEAD"]),
     Route("/help-img/{name}", _help_img, methods=["GET", "HEAD"]),
     Route("/wallet-img/{name}", _wallet_img, methods=["GET", "HEAD"]),
+    Route("/brand-img/{name}", _brand_img, methods=["GET", "HEAD"]),
     Route("/shop/auth/telegram", shop_auth_telegram, methods=["GET"]),
     Route("/shop/auth/logout", shop_auth_logout, methods=["GET"]),
     Route("/shop/login", shop_login, methods=["GET", "HEAD"]),

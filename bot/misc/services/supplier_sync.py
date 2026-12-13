@@ -34,6 +34,29 @@ def _to_decimal(value: Any, default: Decimal = Decimal("0")) -> Decimal:
         return default
 
 
+def _extract_image_url(product: dict) -> Optional[str]:
+    """v73: supplier product image URL, or None.
+
+    Checks the normalized dict then its raw payload. Only http(s)
+    URLs count; anything else (emoji, icon names, relative paths)
+    is ignored so a bad value never replaces a good stored image.
+    """
+    if not isinstance(product, dict):
+        return None
+    sources = [product]
+    raw = product.get("raw") or product.get("raw_data")
+    if isinstance(raw, dict):
+        sources.append(raw)
+    for src in sources:
+        for key in ("image_url", "image", "photo", "thumbnail",
+                    "picture", "img", "icon_url", "logo_url"):
+            value = src.get(key)
+            if isinstance(value, str) and value.startswith(
+                    ("http://", "https://")):
+                return value.strip()[:500]
+    return None
+
+
 def _extract_category(product: dict) -> Optional[str]:
     """Extract a category name from various formats."""
     cat = product.get("category")
@@ -582,6 +605,11 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                             logger.warning("StackVault detail fetching stopped for this sync due to rate limit")
             if existing is not None:
                 # Update
+                # v73: keep the supplier image; never erase a stored
+                # image when a later sync omits it.
+                _img = _extract_image_url(product)
+                if _img:
+                    existing.image_url = _img
                 existing.name = name
                 if description:
                     existing.description = str(description)
@@ -619,6 +647,7 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                     external_id=ext_id,
                     name=name,
                     description=str(description) if description else None,
+                    image_url=_extract_image_url(product),
                     category=category,
                     cost_price=cost_price,
                     selling_price=selling_price,
@@ -734,7 +763,15 @@ async def _fetch_products(supplier: Supplier) -> list[dict]:
                 products = await client.get_products()
                 # Partial SMS catalog: keep the activation numbers we
                 # already have instead of deleting the missing ones.
-                preserve = ("sms-",) if getattr(client, "sms_partial", False) else ()
+                # v73: preserve sms-* on a partial SMS catalog, plus
+                # any whole catalog section that suddenly returned
+                # empty (e.g. games len=0 on 2026-12-13) so its
+                # products are not hidden by a supplier glitch.
+                preserve = tuple(
+                    (("sms-",) if getattr(client, "sms_partial", False)
+                     else ())
+                    + tuple(getattr(client, "empty_sections", ()) or ())
+                )
                 return products, preserve
         except BotRiseError as e:
             raise ValueError(f"Bot Rise supplier failed: {e}") from e
