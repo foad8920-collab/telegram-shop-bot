@@ -7,6 +7,9 @@ from functools import wraps
 from bot.logger_mesh import logger
 
 _REDIS_DOWN = (RedisError, ConnectionError, TimeoutError, OSError)
+# v81: cache ops get a hard ceiling; a hung Redis degrades to a DB read
+# within 2s instead of stalling the request/button that triggered it.
+_CACHE_OP_TIMEOUT = 2.0
 
 
 class CacheManager:
@@ -51,7 +54,8 @@ class CacheManager:
             return None
         try:
             # Redis returns bytes
-            value = await self.redis.get(key)
+            value = await asyncio.wait_for(
+                self.redis.get(key), _CACHE_OP_TIMEOUT)
 
             if value is None:
                 self.misses += 1
@@ -170,7 +174,7 @@ class CacheManager:
     async def check_health(self) -> bool:
         """Ping Redis and restore healthy status if connection is back."""
         try:
-            await self.redis.ping()
+            await asyncio.wait_for(self.redis.ping(), _CACHE_OP_TIMEOUT)
             was_unhealthy = not self._healthy
             if was_unhealthy:
                 logger.info("Redis connection restored, re-enabling cache")

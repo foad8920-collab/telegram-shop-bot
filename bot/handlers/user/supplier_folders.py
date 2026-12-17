@@ -272,6 +272,11 @@ def register_folder_handlers(router) -> None:
                 supplier_id, folder_id, folder_page, product_page,
                 len(text), len(kb.inline_keyboard))
         except TelegramBadRequest as exc:
+            if "message is not modified" in str(exc):
+                # Same view re-pressed: expected, stay quiet (v81).
+                logger.debug("Folder view unchanged: supplier=%s folder=%s",
+                             supplier_id, folder_id)
+                return
             logger.warning(
                 "Folder view edit failed: supplier=%s folder=%s "
                 "folder_page=%s product_page=%s text_len=%s rows=%s "
