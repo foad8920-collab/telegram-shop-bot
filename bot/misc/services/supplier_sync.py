@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -18,6 +19,10 @@ from bot.database.models.main import (
 
 
 logger = logging.getLogger(__name__)
+
+# v82: one supplier sync at a time process-wide; overlapping heavy
+# syncs OOM the 512MB Render instance (live 2026-12-17).
+_SYNC_LOCK = asyncio.Lock()
 
 
 # ============================================================
@@ -367,6 +372,15 @@ def _is_quiet_raw(prod) -> bool:
 # ============================================================
 
 async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> dict:
+    async with _SYNC_LOCK:
+        try:
+            return await _sync_supplier_locked(
+                supplier_id, manual=manual, bot=bot)
+        finally:
+            gc.collect()
+
+
+async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=None) -> dict:
     """Sync all products of a supplier from its external API.
 
     Returns a report dict with keys:
@@ -669,6 +683,8 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                 await _assign_folder(session, sp.id, _folder_id)
                 report["added"] += 1
 
+        del products
+        gc.collect()
         # Mark missing products as unavailable and hide them: a product
         # the supplier no longer lists must disappear, not linger as
         # out-of-stock forever. Products still listed with zero stock
@@ -728,6 +744,8 @@ async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> 
                             logger.warning("Updates post failed: %s", _pe)
         except Exception as _e:
             logger.warning("Updates posting failed: %s", _e)
+    del events
+    gc.collect()
     report["status"] = "success"
     await _record_sync_success(supplier_id, report)
     logger.info("Supplier %s sync done: %s", supplier_id, report)

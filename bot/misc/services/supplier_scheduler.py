@@ -48,9 +48,11 @@ class SupplierSyncScheduler:
 
     async def _run(self) -> None:
         """Main loop."""
-        # Wait a bit at startup so bot can fully boot
+        # v82: wait 5 minutes at startup so the shop fully boots and
+        # stabilizes before the first heavy sync (512MB Render OOM
+        # live 2026-12-17 when sync fired right after startup).
         try:
-            await asyncio.wait_for(self._stop_event.wait(), timeout=30)
+            await asyncio.wait_for(self._stop_event.wait(), timeout=300)
             return
         except asyncio.TimeoutError:
             pass

@@ -26,6 +26,7 @@ but never stored and never appeared in the store.
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import re
 from typing import Any, Optional
@@ -98,10 +99,6 @@ class BotRiseClient:
         if not self._catalog_url:
             raise BotRiseError("API URL is empty")
         catalog = await self._get_json(self._catalog_url)
-        logger.info(
-            "Bot Rise catalog structure: %s",
-            self._describe_catalog(catalog),
-        )
         # v73: a whole section returning empty while the catalog is
         # otherwise large is a supplier glitch, not a delisting:
         # preserve that section's existing products this sync.
@@ -132,6 +129,8 @@ class BotRiseClient:
                         _empty, _total,
                     )
         products = self._from_catalog(catalog)
+        del catalog
+        gc.collect()
         await self._apply_store_quotes(products)
         sms = await self._sms_products()
         products.extend(sms)
@@ -455,7 +454,7 @@ class BotRiseClient:
 
     # Seconds to keep retrying a partial SMS catalog before giving up
     # and preserving the platforms already stored.
-    _SMS_RETRY_BUDGET = 120
+    _SMS_RETRY_BUDGET = 45  # v82: was 120; shorter partial retry, existing preserved
 
     async def _apply_store_quotes(self, products: list[dict]) -> None:
         """Price every Stars/Premium/TON variant from the supplier
@@ -477,7 +476,7 @@ class BotRiseClient:
                 logger.warning("Bot Rise quote failed for %s: %s", product.get("id"), e)
                 continue
             price = self._quote_price(data)
-            logger.info(
+            logger.debug(
                 "Bot Rise quote %s %s=%s -> price=%s",
                 kind, param, value, price,
             )
@@ -552,10 +551,11 @@ class BotRiseClient:
             )
 
         services = list(merged.values())
+        del merged, data
+        gc.collect()
         logger.info(
-            "Bot Rise SMS returned %d services after union merge "
-            "(structure: %s)",
-            len(services), self._describe_sms(data),
+            "Bot Rise SMS returned %d services after union merge",
+            len(services),
         )
         # Embedded country lists are truncated too (live: first
         # service carried 6 countries), so fetch each platform's
@@ -652,6 +652,8 @@ class BotRiseClient:
                                 "server_number"),
                         },
                     ))
+        del services, countries_by_code
+        gc.collect()
         logger.info(
             "Bot Rise SMS summary: %d services merged, countries via "
             "getCountries=%d embedded=%d, %d SMS products, partial=%s",
@@ -760,7 +762,7 @@ class BotRiseClient:
         fetched = 0
         embedded = 0
         if self._sms_countries_url and services:
-            semaphore = asyncio.Semaphore(5)
+            semaphore = asyncio.Semaphore(2)  # v82: was 5; fewer parallel payloads in RAM
 
             async def _one(item: dict):
                 code = self._sms_service_code(item)
@@ -779,49 +781,6 @@ class BotRiseClient:
                         )
                         return (str(code), None)
                 entries = self._sms_country_entries(payload)
-                svc_name = str(
-                    item.get("name") or item.get("service_name") or ""
-                )
-                if (
-                    str(code).lower() in ("wa", "whatsapp", "ws")
-                    or "whatsapp" in svc_name.lower()
-                    or "واتساب" in svc_name
-                ):
-                    eg = [
-                        e for e in entries
-                        if str(
-                            e.get("country_code") or e.get("code")
-                            or e.get("country") or ""
-                        ).upper() == "EG"
-                    ][:10]
-                    logger.info(
-                        "Bot Rise SMS diag WhatsApp getCountries "
-                        "entries=%d EG=%d %s",
-                        len(entries), len(eg),
-                        [
-                            {
-                                "keys": sorted(e.keys()),
-                                "price": (
-                                    e.get("price_usd")
-                                    or e.get("price")
-                                ),
-                                "stock": (
-                                    e.get("available")
-                                    if e.get("available") is not None
-                                    else e.get("stock")
-                                ),
-                                "server": (
-                                    e.get("server_id")
-                                    or e.get("server")
-                                    or e.get("provider_id")
-                                    or e.get("provider")
-                                    or e.get("offer_id")
-                                    or e.get("id")
-                                ),
-                            }
-                            for e in eg
-                        ],
-                    )
                 parsed = self._sms_countries({"countries": entries})
                 return (str(code), parsed or None)
 
