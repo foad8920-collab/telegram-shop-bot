@@ -422,6 +422,48 @@ async def _dedupe_sms_first(supplier_id: int) -> int:
         return 0
 
 
+async def _purge_hidden_sms(supplier_id: int) -> int:
+    """v85: permanently delete hidden sms-* duplicates, batched.
+
+    v83/v84 hid the accumulated duplicates (folder counter fell
+    33680 -> 323 live on 2026-12-17), but the rows still exist,
+    so the admin product list still shows ~34489 items. Deleting
+    the hidden rows outright is safe: they are invisible to
+    customers, and any row with ANY linked order (any status)
+    is kept forever. Visible rows and non-SMS sections are
+    never touched. One bounded batch per sync (2000 rows) in
+    its own committed transaction keeps memory and lock time
+    tiny on the 512MB instance; the admin count falls each
+    sync until only real products remain. Failure never
+    breaks the sync.
+    """
+    _sql = (
+        "DELETE FROM supplier_products WHERE id IN ("
+        "SELECT p.id FROM supplier_products p "
+        "WHERE p.supplier_id = :sid "
+        "AND p.external_id LIKE 'sms-%' "
+        "AND p.is_visible = false "
+        "AND NOT EXISTS ("
+        "SELECT 1 FROM supplier_orders o "
+        "WHERE o.product_id = p.id) "
+        "ORDER BY p.id LIMIT 2000)"
+    )
+    try:
+        async with Database().session() as _s:
+            _res = await _s.execute(text(_sql), {"sid": supplier_id})
+            await _s.commit()
+        _deleted = _res.rowcount or 0
+        if _deleted:
+            logger.info(
+                "v85 SMS purge: deleted %d hidden duplicate "
+                "activation-number rows", _deleted)
+        gc.collect()
+        return _deleted
+    except Exception as _e:
+        logger.warning("v85 SMS purge skipped: %s", _e)
+        return 0
+
+
 async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> dict:
     async with _SYNC_LOCK:
         try:
@@ -451,6 +493,10 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
     # is hidden even if this sync later dies on memory.
     if supplier_id == 8:
         report["removed"] += await _dedupe_sms_first(supplier_id)
+        # v85: permanently purge one bounded batch of the
+        # hidden sms-* duplicates (no linked order), so
+        # the admin list shrinks to real products only.
+        await _purge_hidden_sms(supplier_id)
 
     # ---- Load supplier ----
     await ensure_supplier_currency_diff_column()
