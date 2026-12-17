@@ -627,8 +627,15 @@ class BotRiseClient:
                     label = (
                         f"سيرفر {entry.get('server_number') or rank}"
                     )
-                    slug = self._sms_offer_slug(server) or str(rank)
-                    pid = f"sms-{code}-{ccode}-{slug}"
+                    # v83: stable identity by price rank. The
+                    # supplier server_id hash rotates between
+                    # syncs, so using it in the pid created a new
+                    # product every sync (33680 accumulated) while
+                    # partial-sync preservation kept every old row
+                    # visible. Rank is bounded by the offer count
+                    # of this country, so rows update in place.
+                    # The hash stays in raw data only.
+                    pid = f"sms-{code}-{ccode}-srv{rank}"
                     if pid in used_ids:
                         pid = f"{pid}-{rank}"
                     used_ids.add(pid)
@@ -652,12 +659,13 @@ class BotRiseClient:
                                 "server_number"),
                         },
                     ))
+        _svc_n = len(services)
         del services, countries_by_code
         gc.collect()
         logger.info(
             "Bot Rise SMS summary: %d services merged, countries via "
             "getCountries=%d embedded=%d, %d SMS products, partial=%s",
-            len(services), fetched_n, embedded_n, len(out),
+            _svc_n, fetched_n, embedded_n, len(out),
             self.sms_partial,
         )
         return out

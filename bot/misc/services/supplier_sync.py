@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
 
-from sqlalchemy import select, text, update
+from sqlalchemy import or_, select, text, update
 
 from bot.database.main import Database
 from bot.database.models.main import (
@@ -497,9 +497,25 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
     seen_external_ids: set[str] = set()
 
     async with Database().session() as session:
-        # Preload existing products for this supplier
+        # Preload existing products for this supplier.
+        # v83: hidden sms-* duplicates (tens of thousands after the
+        # rotating-hash accumulation) are not loaded into memory;
+        # visible rows, incoming ids (revive path) and every
+        # non-SMS row still are.
+        _incoming_ids = {
+            str(p.get("id") or p.get("external_id"))
+            for p in products
+            if isinstance(p, dict) and (p.get("id") or p.get("external_id"))
+        }
         existing_rows = (await session.execute(
-            select(SupplierProduct).where(SupplierProduct.supplier_id == supplier_id)
+            select(SupplierProduct).where(
+                SupplierProduct.supplier_id == supplier_id,
+                or_(
+                    SupplierProduct.is_visible == True,  # noqa: E712
+                    SupplierProduct.external_id.in_(_incoming_ids),
+                    ~SupplierProduct.external_id.like("sms-%"),
+                ),
+            )
         )).scalars().all()
         existing_by_ext: dict[str, SupplierProduct] = {
             str(p.external_id): p for p in existing_rows
@@ -702,6 +718,74 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                         events.append({"kind": "out", "name": prod.name, "category": prod.category, "price_old": prod.selling_price, "price_new": prod.selling_price, "stock_old": _removed_old_stock, "stock_new": 0, "available_old": True, "available_new": False, "supplier_id": prod.supplier_id, "product_id": prod.id})
                     report["removed"] += 1
                 prod.is_visible = False
+
+        # v83: hide accumulated sms-* duplicates. Identity used to
+        # embed the supplier's rotating server hash, so every sync
+        # added ~240 new rows and partial-sync preservation kept
+        # all old ones visible (33680 in the folder). Keep, per
+        # service+country, as many newest rows as this sync saw
+        # (12 for groups absent from a partial sync); hide the
+        # rest. Hide only, never delete; rows with an active
+        # order are protected; non-SMS sections are untouched.
+        if supplier_id == 8:
+            _seen_groups: dict = {}
+            for _ext in seen_external_ids:
+                _parts = _ext.split("-")
+                if len(_parts) >= 3 and _parts[0] == "sms" and len(_parts[2]) == 2:
+                    _grp = f"{_parts[1]}-{_parts[2]}"
+                    _seen_groups[_grp] = _seen_groups.get(_grp, 0) + 1
+            if _seen_groups:
+                _vals = ", ".join(
+                    f"(:g{i}, :k{i})" for i in range(len(_seen_groups))
+                )
+                _params: dict = {"sid": supplier_id}
+                for _i, (_grp, _keep) in enumerate(
+                    sorted(_seen_groups.items())
+                ):
+                    _params[f"g{_i}"] = _grp
+                    _params[f"k{_i}"] = _keep
+                _dedupe_sql = (
+                    "WITH seen(grp, keep_n) AS (VALUES " + _vals + "), "
+                    "ranked AS ("
+                    "SELECT sp.id, COALESCE(s.keep_n, 12) AS keep_n, "
+                    "ROW_NUMBER() OVER (PARTITION BY sp.grp "
+                    "ORDER BY sp.last_synced_at DESC NULLS LAST, "
+                    "sp.id DESC) AS rn FROM ("
+                    "SELECT *, COALESCE("
+                    "substring(external_id from "
+                    "'^sms-([^-]+-[A-Za-z][A-Za-z])'), "
+                    "substring(external_id from '^sms-([^-]+)')"
+                    ") AS grp FROM supplier_products "
+                    "WHERE supplier_id = :sid "
+                    "AND external_id LIKE 'sms-%' AND is_visible"
+                    ") sp LEFT JOIN seen s ON s.grp = sp.grp "
+                    "WHERE sp.grp IS NOT NULL) "
+                    "UPDATE supplier_products p "
+                    "SET is_visible = false, is_available = false "
+                    "FROM ranked r WHERE p.id = r.id "
+                    "AND r.rn > r.keep_n AND NOT EXISTS ("
+                    "SELECT 1 FROM supplier_orders o "
+                    "WHERE o.product_id = p.id AND lower("
+                    "coalesce(o.status, 'pending')) NOT IN "
+                    "('completed', 'rejected', 'cancelled', "
+                    "'canceled', 'failed', 'delivered', 'refunded'))"
+                )
+                try:
+                    async with session.begin_nested():
+                        _res = await session.execute(
+                            text(_dedupe_sql), _params
+                        )
+                    if _res.rowcount:
+                        logger.info(
+                            "v83 SMS dedupe: hid %d duplicate "
+                            "activation-number rows",
+                            _res.rowcount,
+                        )
+                        report["removed"] += _res.rowcount
+                except Exception as _dedupe_error:
+                    logger.warning(
+                        "v83 SMS dedupe skipped: %s", _dedupe_error
+                    )
 
         # Update supplier.last_sync_*
         supplier = await session.get(Supplier, supplier_id)
