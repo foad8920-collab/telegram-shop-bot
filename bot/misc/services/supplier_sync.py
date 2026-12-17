@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
 
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import and_, or_, select, text, update
 
 from bot.database.main import Database
 from bot.database.models.main import (
@@ -371,6 +371,57 @@ def _is_quiet_raw(prod) -> bool:
 #  Main sync
 # ============================================================
 
+async def _dedupe_sms_first(supplier_id: int) -> int:
+    """v84: hide accumulated sms-* duplicates BEFORE the sync.
+
+    v83 deduped at the end of the sync, but live on 2026-12-17
+    the 512MB instance OOM-died during the write phase (the
+    preload alone held all 33680 visible rows), so the cleanup
+    never ran and the folder counter stayed 33680. Running the
+    same hide-only SQL first, in its own committed transaction,
+    cleans the accumulation even if the sync dies afterwards.
+    Keeps the 12 newest rows per service+country; rows with an
+    active order are protected; failure never breaks the sync.
+    """
+    _sql = (
+        "WITH ranked AS ("
+        "SELECT sp.id, ROW_NUMBER() OVER (PARTITION BY sp.grp "
+        "ORDER BY sp.last_synced_at DESC NULLS LAST, "
+        "sp.id DESC) AS rn FROM ("
+        "SELECT *, COALESCE("
+        "substring(external_id from "
+        "'^sms-([^-]+-[A-Za-z][A-Za-z])'), "
+        "substring(external_id from '^sms-([^-]+)')"
+        ") AS grp FROM supplier_products "
+        "WHERE supplier_id = :sid "
+        "AND external_id LIKE 'sms-%' AND is_visible"
+        ") sp WHERE sp.grp IS NOT NULL) "
+        "UPDATE supplier_products p "
+        "SET is_visible = false, is_available = false "
+        "FROM ranked r WHERE p.id = r.id AND r.rn > 12 "
+        "AND NOT EXISTS ("
+        "SELECT 1 FROM supplier_orders o "
+        "WHERE o.product_id = p.id AND lower("
+        "coalesce(o.status, 'pending')) NOT IN "
+        "('completed', 'rejected', 'cancelled', "
+        "'canceled', 'failed', 'delivered', 'refunded'))"
+    )
+    try:
+        async with Database().session() as _s:
+            _res = await _s.execute(text(_sql), {"sid": supplier_id})
+            await _s.commit()
+        _hid = _res.rowcount or 0
+        if _hid:
+            logger.info(
+                "v84 SMS dedupe-first: hid %d duplicate "
+                "activation-number rows before sync", _hid)
+        gc.collect()
+        return _hid
+    except Exception as _e:
+        logger.warning("v84 SMS dedupe-first skipped: %s", _e)
+        return 0
+
+
 async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> dict:
     async with _SYNC_LOCK:
         try:
@@ -394,6 +445,12 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
         "total": 0,
         "error": None,
     }
+
+    # v84: clean sms-* duplicates first (supplier 8), in
+    # its own committed transaction, so the accumulation
+    # is hidden even if this sync later dies on memory.
+    if supplier_id == 8:
+        report["removed"] += await _dedupe_sms_first(supplier_id)
 
     # ---- Load supplier ----
     await ensure_supplier_currency_diff_column()
@@ -498,10 +555,14 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
 
     async with Database().session() as session:
         # Preload existing products for this supplier.
-        # v83: hidden sms-* duplicates (tens of thousands after the
-        # rotating-hash accumulation) are not loaded into memory;
-        # visible rows, incoming ids (revive path) and every
-        # non-SMS row still are.
+        # v84: visible sms-* rows are NOT preloaded either -
+        # live 2026-12-17 that was all 33680 accumulated rows
+        # with raw_data, and the write phase OOM-died on the
+        # 512MB instance before v83's end-of-sync dedupe ran.
+        # Only incoming ids (update/revive path) and visible
+        # non-SMS rows (missing-marking below) are loaded;
+        # stale sms-* rows are hidden by dedupe-first and by
+        # the end-of-sync dedupe, never by this loop.
         _incoming_ids = {
             str(p.get("id") or p.get("external_id"))
             for p in products
@@ -511,9 +572,11 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
             select(SupplierProduct).where(
                 SupplierProduct.supplier_id == supplier_id,
                 or_(
-                    SupplierProduct.is_visible == True,  # noqa: E712
                     SupplierProduct.external_id.in_(_incoming_ids),
-                    ~SupplierProduct.external_id.like("sms-%"),
+                    and_(
+                        SupplierProduct.is_visible == True,  # noqa: E712
+                        ~SupplierProduct.external_id.like("sms-%"),
+                    ),
                 ),
             )
         )).scalars().all()
@@ -522,8 +585,18 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
         }
 
         events = []
+        # v84: processed ORM rows are flushed and expunged
+        # in batches of 200 so the identity map (with each
+        # row's raw_data) does not grow for the whole sync.
+        _processed_objs: list = []
         _folder_cache: dict = {}
         for product in products:
+            if len(_processed_objs) >= 200:
+                await session.flush()
+                for _done_obj in _processed_objs:
+                    session.expunge(_done_obj)
+                _processed_objs.clear()
+                gc.collect()
             ext_id_raw = product.get("id") or product.get("external_id")
             if ext_id_raw is None:
                 continue
@@ -670,6 +743,8 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                         events.append({"kind": _kind, "name": name, "category": category, "price_old": _old_price, "price_new": selling_price, "stock_old": _old_stock, "stock_new": stock, "available_old": _old_available, "available_new": is_available, "supplier_id": supplier_id, "product_id": existing.id})
                 await _assign_folder(session, existing.id, _folder_id)
                 report["updated"] += 1
+                _processed_objs.append(existing)
+                existing_by_ext.pop(ext_id, None)
             else:
                 # Insert
                 sp = SupplierProduct(
@@ -698,7 +773,13 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                     events.append({"kind": "new", "name": name, "category": category, "price_old": None, "price_new": selling_price, "stock_old": None, "stock_new": stock, "available_old": False, "available_new": is_available, "supplier_id": supplier_id, "product_id": sp.id})
                 await _assign_folder(session, sp.id, _folder_id)
                 report["added"] += 1
+                _processed_objs.append(sp)
 
+        if _processed_objs:
+            await session.flush()
+            for _done_obj in _processed_objs:
+                session.expunge(_done_obj)
+            _processed_objs.clear()
         del products
         gc.collect()
         # Mark missing products as unavailable and hide them: a product
@@ -802,6 +883,13 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
     if was_failing:
         await _restore_supplier_products(supplier_id, bot)
 
+    # v84: cap channel events; a backlog sync must not post
+    # (or hold) thousands of update messages.
+    if len(events) > 400:
+        logger.info(
+            "v84: capping supplier %s channel events "
+            "%d -> 400", supplier_id, len(events))
+        events = events[:400]
     if events:
         try:
             from bot.misc.services.updates_channel import send_update as _send_update, format_supplier_update as _format_update, product_updates_keyboard as _buy_keyboard, should_publish_supplier_event as _should_publish
