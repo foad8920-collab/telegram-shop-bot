@@ -1,7 +1,7 @@
 {% extends "shop/base.html" %}
 {% block content %}
 <style>
-.set-form input[type=text],.set-form textarea{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px;margin-bottom:8px}
+.set-form input[type=text],.set-form textarea,.set-form select{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px;margin-bottom:8px}
 [data-theme="light"] .set-form input[type=text],[data-theme="light"] .set-form textarea{background:#fff}
 .set-form label{display:block;margin:10px 0 6px;color:var(--muted);font-size:14px}
 .set-form .row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
@@ -17,9 +17,19 @@
 <form class="set-form" method="post" action="/shop/settings/save">
 <div class="set-sec">
 <h2>الصيانة</h2>
-<label><input type="checkbox" name="maintenance_enabled" value="1"{% if settings.maintenance_mode == "1" %} checked{% endif %}> إيقاف الموقع للصيانة</label>
-<label for="maintenance_message">رسالة الصيانة</label>
-<textarea id="maintenance_message" name="maintenance_message" rows="2">{{ settings.maintenance_message }}</textarea>
+<label><input type="checkbox" name="maintenance_enabled" value="1"{% if settings.maintenance_mode == "1" %} checked{% endif %}> إيقاف الموقع والبوت للصيانة ومنع الشراء والشحن</label>
+<label for="maintenance_preset">نص جاهز لرسالة الصيانة</label>
+<select id="maintenance_preset" name="maintenance_preset" onchange="maintPreset(this)">
+{% for key, label, text in maintenance_presets %}
+<option value="{{ key }}"{% if settings.maintenance_preset == key %} selected{% endif %}>{{ label }}</option>
+{% endfor %}
+</select>
+<label for="maintenance_message">رسالة الصيانة (تظهر للعملاء في الموقع والبوت، وعدّلها بحرية عند اختيار نص مخصص)</label>
+<textarea id="maintenance_message" name="maintenance_message" rows="3">{{ settings.maintenance_message }}</textarea>
+<script>
+var MAINT_PRESETS = {{ maintenance_presets | tojson }};
+function maintPreset(s){for(var i=0;i<MAINT_PRESETS.length;i++){if(MAINT_PRESETS[i][0]===s.value&&MAINT_PRESETS[i][2]){document.getElementById('maintenance_message').value=MAINT_PRESETS[i][2];}}}
+</script>
 </div>
 <div class="set-sec">
 <h2>شريط الإعلان</h2>

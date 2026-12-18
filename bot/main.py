@@ -59,6 +59,79 @@ def _setup_rate_limiting(dp: Dispatcher, auth_middleware: AuthenticationMiddlewa
     return setup_rate_limiting(dp, RateLimitConfig(), auth_middleware=auth_middleware)
 
 
+# --- v86 maintenance mode (bot): same site_settings as the shop ---
+_MAINT_CACHE = {"at": -100.0, "on": False, "msg": ""}
+_MAINT_DEFAULT = "الخدمة متوقفة مؤقتاً للصيانة — نعود قريباً بإذن الله."
+
+
+def _maint_admin_ids():
+    ids = set()
+    for attr in ("ADMINS", "ADMIN_ID", "OWNER_ID"):
+        raw = getattr(EnvKeys, attr, None)
+        if not raw:
+            continue
+        items = raw if isinstance(raw, (list, tuple, set)) else str(raw).split(",")
+        for x in items:
+            try:
+                ids.add(int(str(x).strip()))
+            except (ValueError, TypeError):
+                pass
+    return ids
+
+
+async def _maintenance_state():
+    import time as _time
+    now = _time.monotonic()
+    if now - _MAINT_CACHE["at"] < 15:
+        return _MAINT_CACHE["on"], _MAINT_CACHE["msg"]
+    try:
+        from sqlalchemy import text as _sql_text
+        async with _Database().session() as session:
+            rows = (await session.execute(_sql_text(
+                "SELECT name, value FROM site_settings "
+                "WHERE name IN ('maintenance_mode', 'maintenance_message')"
+            ))).all()
+        d = {r[0]: (r[1] or "") for r in rows}
+        _MAINT_CACHE.update(
+            at=now, on=d.get("maintenance_mode") == "1",
+            msg=(d.get("maintenance_message") or "").strip() or _MAINT_DEFAULT)
+    except Exception:
+        _MAINT_CACHE["at"] = now  # fail-open; retry after the cache window
+        return False, ""
+    return _MAINT_CACHE["on"], _MAINT_CACHE["msg"]
+
+
+class MaintenanceMiddleware:
+    """During maintenance: customers get the chosen message, buying and
+    top-up never reach handlers; admins pass through to manage."""
+
+    async def __call__(self, handler, event, data):
+        user = getattr(event, "from_user", None)
+        if user is not None and user.id in _maint_admin_ids():
+            return await handler(event, data)
+        on, msg = await _maintenance_state()
+        if not on:
+            return await handler(event, data)
+        if hasattr(event, "data") and hasattr(event, "message"):
+            try:
+                await event.answer("الخدمة متوقفة مؤقتاً", show_alert=True)
+            except Exception:
+                pass
+            try:
+                if event.message and event.message.chat.type == "private":
+                    await event.message.answer(msg)
+            except Exception:
+                pass
+            return None
+        chat = getattr(event, "chat", None)
+        if chat is not None and chat.type == "private":
+            try:
+                await event.answer(msg)
+            except Exception:
+                pass
+        return None
+
+
 def _register_middlewares(
         dp: Dispatcher,
         i18n_middleware: I18nMiddleware,
@@ -87,6 +160,11 @@ def _register_middlewares(
     activity_logger = ActivityLoggerMiddleware()
     dp.message.middleware(activity_logger)
     dp.callback_query.middleware(activity_logger)
+
+    # v86 maintenance gate: outer, so /start and every button are covered
+    _maint_mw = MaintenanceMiddleware()
+    dp.message.outer_middleware(_maint_mw)
+    dp.callback_query.outer_middleware(_maint_mw)
 
     logging.info("Security, i18n, and activity logger middlewares initialized")
 

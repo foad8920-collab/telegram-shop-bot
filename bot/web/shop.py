@@ -1854,6 +1854,7 @@ async def _site_settings_dict(session):
     rows = (await session.execute(
         text("SELECT name, value FROM site_settings"))).all()
     d = {"maintenance_mode": "0", "maintenance_message": "",
+         "maintenance_preset": "custom",
          "announcement_text": "", "ticker_enabled": "1",
          "visitor_total": "0", "visitor_today": "0",
          "visitor_today_date": "", "visitor_show": "0"}
@@ -1919,14 +1920,52 @@ async def _site_ui_ctx(session):
             "visitor_total": settings.get("visitor_total", "0")}
 
 
+MAINTENANCE_PRESETS = [
+    ("health", "ظرف صحي طارئ", "أخوتنا الكرام، نعتذر عن إيقاف الخدمة مؤقتاً لظرف صحي طارئ يمر به صاحب المنصة، ولن نستطيع الرد على الرسائل أو تنفيذ الطلبات خلال هذه الفترة. نسألكم الدعاء له بالشفاء العاجل، ونعود إليكم بإذن الله فور تحسّن حالته. شكراً لتفهّمكم."),
+    ("short", "صيانة قصيرة", "المتجر متوقف مؤقتاً لصيانة قصيرة، ونعود خلال ساعات بإذن الله. شكراً لصبركم."),
+    ("prices", "تحديث أسعار ومنتجات", "نحدّث الأسعار والمنتجات حالياً، والشراء متوقف مؤقتاً حتى اكتمال التحديث. نعود قريباً بإذن الله."),
+    ("vacation", "إجازة مؤقتة", "المنصة في إجازة مؤقتة، والشراء والردود متوقفة حتى عودتنا. شكراً لتفهّمكم."),
+    ("custom", "نص مخصص (اكتبه بنفسك)", ""),
+]
+_MAINTENANCE_PRESET_TEXT = {k: t for k, _label, t in MAINTENANCE_PRESETS if t}
+_MAINTENANCE_DEFAULT = "الموقع متوقف مؤقتاً للصيانة — نعود قريباً."
+
+
+def _maintenance_text(settings):
+    preset = (settings.get("maintenance_preset") or "custom").strip()
+    if preset in _MAINTENANCE_PRESET_TEXT:
+        return _MAINTENANCE_PRESET_TEXT[preset]
+    return (settings.get("maintenance_message") or "").strip() or _MAINTENANCE_DEFAULT
+
+
 async def _maintenance_response(request, session):
-    settings = await _site_settings_dict(session)
+    try:
+        settings = await _site_settings_dict(session)
+    except Exception:
+        return None  # fail-open: a settings read error never stops the shop
     if settings.get("maintenance_mode") == "1" and not _is_shop_admin(request):
-        msg = (settings.get("maintenance_message") or "").strip()
         return templates.TemplateResponse(request, "shop/maintenance.html", {
-            "message": msg or "الموقع متوقف مؤقتاً للصيانة — نعود قريباً.",
+            "message": _maintenance_text(settings),
         })
     return None
+
+
+async def _maintenance_block(request):
+    """v86: hard block for buy/topup POSTs during maintenance (fail-open)."""
+    if _is_shop_admin(request):
+        return None
+    try:
+        async with Database().session() as session:
+            settings = await _site_settings_dict(session)
+    except Exception:
+        return None
+    if settings.get("maintenance_mode") != "1":
+        return None
+    msg = _maintenance_text(settings)
+    if "/photo" in request.url.path or "topup" in request.url.path:
+        return JSONResponse({"ok": False, "error": msg}, status_code=503)
+    return templates.TemplateResponse(request, "shop/maintenance.html",
+                                      {"message": msg}, status_code=503)
 
 
 async def shop_settings(request: Request):
@@ -1941,6 +1980,7 @@ async def shop_settings(request: Request):
     return templates.TemplateResponse(request, "shop/settings.html", {
         "auth": _shop_auth(request),
         "settings": settings,
+        "maintenance_presets": MAINTENANCE_PRESETS,
         "buttons": buttons,
         "saved": request.query_params.get("saved") == "1",
     })
@@ -1993,7 +2033,12 @@ async def shop_settings_save(request: Request):
     maintenance_mode = "1" if "maintenance_enabled" in form else "0"
     ticker_enabled = "1" if "ticker_enabled" in form else "0"
     visitor_show = "1" if "visitor_show" in form else "0"
+    maintenance_preset = (form.get("maintenance_preset") or "custom").strip()
+    if maintenance_preset not in _MAINTENANCE_PRESET_TEXT:
+        maintenance_preset = "custom"
     maintenance_message = (form.get("maintenance_message") or "").strip()
+    if maintenance_preset != "custom":
+        maintenance_message = _MAINTENANCE_PRESET_TEXT[maintenance_preset]
     announcement_text = (form.get("announcement_text") or "").strip()
     labels = form.getlist("btn_label")
     queries = form.getlist("btn_query")
@@ -2007,6 +2052,7 @@ async def shop_settings_save(request: Request):
         await _ensure_site_tables(session)
         await _set_site_setting(session, "maintenance_mode", maintenance_mode)
         await _set_site_setting(session, "maintenance_message", maintenance_message)
+        await _set_site_setting(session, "maintenance_preset", maintenance_preset)
         await _set_site_setting(session, "announcement_text", announcement_text)
         await _set_site_setting(session, "ticker_enabled", ticker_enabled)
         await _set_site_setting(session, "visitor_show", visitor_show)
@@ -2385,6 +2431,9 @@ async def shop_wallet(request: Request):
 
 
 async def shop_wallet_topup_txid(request: Request):
+    _maint = await _maintenance_block(request)
+    if _maint is not None:
+        return _maint
     """Verify a pasted TxID (Binance Pay / USDT TRC20) and auto-credit.
 
     Mirrors bot pay_manual_txid exactly: format check, replay protection,
@@ -2854,6 +2903,9 @@ def _is_receipt_image(data):
 
 
 async def shop_wallet_topup_photo(request: Request):
+    _maint = await _maintenance_block(request)
+    if _maint is not None:
+        return _maint
     """POST /shop/wallet/topup-photo — JSON {method_id, amount, currency, image, filename}.
 
     image: base64 of a JPG/PNG receipt (no multipart dependency).
@@ -3318,6 +3370,9 @@ def _buy_redirect(url):
     return RedirectResponse(url, status_code=303)
 
 async def shop_buy_local(request: Request):
+    _maint = await _maintenance_block(request)
+    if _maint is not None:
+        return _maint
     """Buy a local subscription from balance. Mirrors bot payment_balance_handler."""
     auth = _shop_auth(request)
     if auth is None:
@@ -3442,6 +3497,9 @@ async def shop_buy_local(request: Request):
     return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 
 async def shop_buy_supplier(request: Request):
+    _maint = await _maintenance_block(request)
+    if _maint is not None:
+        return _maint
     """Buy a supplier product from balance. Mirrors bot supplier_buy_balance:
 
     same tables, same locks, same manual fulfillment (no supplier order API).
@@ -3612,6 +3670,9 @@ async def _verify_purchase_txid(kind, txid, total):
 
 
 async def shop_buy_local_txid(request: Request):
+    _maint = await _maintenance_block(request)
+    if _maint is not None:
+        return _maint
     """Buy a local subscription with Binance Pay / USDT TRC20 (TxID).
 
     Mirrors bot local_buy.binance_code_receive: same verification, same
@@ -3806,6 +3867,9 @@ async def shop_buy_local_txid(request: Request):
 
 
 async def shop_buy_supplier_txid(request: Request):
+    _maint = await _maintenance_block(request)
+    if _maint is not None:
+        return _maint
     """Buy a supplier product with Binance Pay / USDT TRC20 (TxID).
 
     Mirrors bot supplier_buy.supplier_txid_handler: same verification,
@@ -3992,6 +4056,9 @@ async def shop_buy_supplier_txid(request: Request):
 
 
 async def shop_buy_local_photo(request: Request):
+    _maint = await _maintenance_block(request)
+    if _maint is not None:
+        return _maint
     """Buy a local subscription with a Yemeni-wallet receipt photo.
 
     JSON {method_id, qty, image, filename} — same base64 pattern as
@@ -4129,6 +4196,9 @@ async def shop_buy_local_photo(request: Request):
 
 
 async def shop_buy_supplier_photo(request: Request):
+    _maint = await _maintenance_block(request)
+    if _maint is not None:
+        return _maint
     """Buy a supplier product with a Yemeni-wallet receipt photo.
 
     JSON {method_id, qty, image, filename} — same base64 pattern as

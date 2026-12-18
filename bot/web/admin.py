@@ -1353,6 +1353,127 @@ async def updates_control_page(request: Request):
     return HTMLResponse("".join(parts))
 
 
+_MAINTENANCE_PRESETS = [
+    ("health", "ظرف صحي طارئ", "أخوتنا الكرام، نعتذر عن إيقاف الخدمة مؤقتاً لظرف صحي طارئ يمر به صاحب المنصة، ولن نستطيع الرد على الرسائل أو تنفيذ الطلبات خلال هذه الفترة. نسألكم الدعاء له بالشفاء العاجل، ونعود إليكم بإذن الله فور تحسّن حالته. شكراً لتفهّمكم."),
+    ("short", "صيانة قصيرة", "المتجر متوقف مؤقتاً لصيانة قصيرة، ونعود خلال ساعات بإذن الله. شكراً لصبركم."),
+    ("prices", "تحديث أسعار ومنتجات", "نحدّث الأسعار والمنتجات حالياً، والشراء متوقف مؤقتاً حتى اكتمال التحديث. نعود قريباً بإذن الله."),
+    ("vacation", "إجازة مؤقتة", "المنصة في إجازة مؤقتة، والشراء والردود متوقفة حتى عودتنا. شكراً لتفهّمكم."),
+    ("custom", "نص مخصص (اكتبه بنفسك)", ""),
+]
+
+
+async def _site_setting_set(session, name, value):
+    await session.execute(text(
+        "INSERT INTO site_settings (name, value) VALUES (:name, :value) "
+        "ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value"),
+        {"name": name, "value": value})
+
+
+async def maintenance_control_page(request: Request):
+    """إعدادات المتجر والصيانة: نفس إعدادات /shop/settings من اللوحة."""
+    if not request.session.get("authenticated"):
+        return RedirectResponse(url="/admin/login", status_code=303)
+    success = None
+    error = None
+    if request.method == "POST":
+        try:
+            form = await request.form()
+            preset = str(form.get("maintenance_preset") or "custom").strip()
+            preset_text = {k: t for k, _l, t in _MAINTENANCE_PRESETS if t}
+            if preset not in preset_text:
+                preset = "custom"
+            message = str(form.get("maintenance_message") or "").strip()
+            if preset != "custom":
+                message = preset_text[preset]
+            async with Database().session() as session:
+                await session.execute(text(
+                    "CREATE TABLE IF NOT EXISTS site_settings "
+                    "(name TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')"))
+                await _site_setting_set(
+                    session, "maintenance_mode",
+                    "1" if "maintenance_enabled" in form else "0")
+                await _site_setting_set(session, "maintenance_preset", preset)
+                await _site_setting_set(session, "maintenance_message", message)
+                await _site_setting_set(
+                    session, "announcement_text",
+                    str(form.get("announcement_text") or "").strip())
+                await _site_setting_set(
+                    session, "ticker_enabled",
+                    "1" if "ticker_enabled" in form else "0")
+                await _site_setting_set(
+                    session, "visitor_show",
+                    "1" if "visitor_show" in form else "0")
+                await session.commit()
+            success = "تم الحفظ. يسري وضع الصيانة على الموقع والبوت خلال ثوانٍ."
+        except Exception:
+            logger.exception("Maintenance control save failed")
+            error = "تعذر حفظ الإعداد."
+    settings = {"maintenance_mode": "0", "maintenance_message": "",
+                 "maintenance_preset": "custom", "announcement_text": "",
+                 "ticker_enabled": "1", "visitor_show": "0"}
+    try:
+        async with Database().session() as session:
+            await session.execute(text(
+                "CREATE TABLE IF NOT EXISTS site_settings "
+                "(name TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')"))
+            await session.commit()
+            rows = (await session.execute(
+                text("SELECT name, value FROM site_settings"))).all()
+            for name, value in rows:
+                if name in settings:
+                    settings[name] = value or ""
+    except Exception:
+        logger.exception("Maintenance control load failed")
+    options = []
+    for key, label, ptext in _MAINTENANCE_PRESETS:
+        sel = " selected" if settings["maintenance_preset"] == key else ""
+        options.append(
+            f'<option value="{key}" data-text="{escape(ptext)}"{sel}>'
+            f'{escape(label)}</option>')
+    def _chk(name):
+        return " checked" if settings.get(name) == "1" else ""
+    note = ""
+    if success:
+        note = f'<p style="background:#12351f;color:#b7f0c9;padding:10px;border-radius:8px">{escape(success)}</p>'
+    if error:
+        note = f'<p style="background:#3a1414;color:#f0b7b7;padding:10px;border-radius:8px">{escape(error)}</p>'
+    state = "مفعّل الآن: الشراء والشحن متوقفان في الموقع والبوت" \
+        if settings["maintenance_mode"] == "1" else "غير مفعّل: المتجر والبوت يعملان طبيعياً"
+    html = f"""<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إعدادات المتجر والصيانة</title></head>
+<body style="font-family:sans-serif;background:#0b1220;color:#e8eef7;padding:16px;max-width:760px;margin:auto">
+<h2>إعدادات المتجر والصيانة</h2>
+<p>الحالة: <b>{escape(state)}</b></p>{note}
+<form method="post">
+<label style="display:block;margin:12px 0"><input type="checkbox" name="maintenance_enabled" value="1"{_chk("maintenance_mode")}> إيقاف الموقع والبوت للصيانة ومنع الشراء والشحن</label>
+<label>نص جاهز لرسالة الصيانة<br>
+<select name="maintenance_preset" onchange="maintPreset(this)" style="width:100%;padding:10px;margin:6px 0">{''.join(options)}</select></label>
+<label>رسالة الصيانة (تظهر للعملاء في الموقع والبوت)<br>
+<textarea id="maintenance_message" name="maintenance_message" rows="3" style="width:100%;padding:10px;margin:6px 0">{escape(settings["maintenance_message"])}</textarea></label>
+<label>نص شريط الإعلان (اتركه فارغاً لإخفائه)<br>
+<textarea name="announcement_text" rows="2" style="width:100%;padding:10px;margin:6px 0">{escape(settings["announcement_text"])}</textarea></label>
+<label style="display:block;margin:12px 0"><input type="checkbox" name="ticker_enabled" value="1"{_chk("ticker_enabled")}> إظهار شريط الإشعارات</label>
+<label style="display:block;margin:12px 0"><input type="checkbox" name="visitor_show" value="1"{_chk("visitor_show")}> إظهار عداد الزوار</label>
+<button type="submit" style="padding:12px 28px;font-size:16px">حفظ الإعدادات</button>
+</form>
+<p><a href="/shop/settings" style="color:#f5c542">صفحة إعدادات المتجر الأصلية</a></p>
+<script>
+function maintPreset(s){{var t=s.options[s.selectedIndex].dataset.text;if(t){{document.getElementById('maintenance_message').value=t;}}}}
+</script>
+</body></html>"""
+    return HTMLResponse(html)
+
+
+class MaintenanceControlView(BaseView):
+    name = "إعدادات المتجر والصيانة"
+    icon = "fa-solid fa-screwdriver-wrench"
+
+    @expose("/maintenance-control", methods=["GET", "POST"])
+    async def maintenance_control(self, request: Request):
+        return await maintenance_control_page(request)
+
+
 class UpdatesControlView(BaseView):
     name = "التحكم بقناة التحديثات"
     icon = "fa-solid fa-bullhorn"
@@ -2466,6 +2587,7 @@ def create_admin_app(bot: Any = None) -> Starlette:
     admin.add_view(PromoCodeAdmin)
     admin.add_view(SupplierView)
     admin.add_view(UpdatesControlView)
+    admin.add_view(MaintenanceControlView)
     admin.add_view(SupplierProductAdmin)
     admin.add_view(SupplierProductsBrowserView)
     admin.add_view(SupplierPricingRuleAdmin)
