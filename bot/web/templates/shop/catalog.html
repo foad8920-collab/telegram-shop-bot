@@ -10,17 +10,16 @@
 {% if hero_slides %}
 <style>
 .hero{position:relative;border-radius:14px;overflow:hidden;margin:0 0 14px;border:1px solid var(--card-border);background:#0e1828}
-.hero-view{overflow:hidden;direction:ltr}
+.hero-view{overflow:hidden;direction:rtl}
 .hero-track{display:flex;transition:transform .55s ease}
 .hero-slide{flex:0 0 100%;min-width:0}
-.hero-slide img{display:block;width:100%;aspect-ratio:16/7;object-fit:cover}
+.hero-slide img{display:block;width:100%;aspect-ratio:1600/704;object-fit:contain}
 .hero-btn{position:absolute;top:50%;transform:translateY(-50%);width:42px;height:42px;border-radius:50%;border:0;background:rgba(10,16,28,.62);color:#fff;font-size:22px;line-height:1;cursor:pointer;z-index:2}
 .hero-prev{inset-inline-start:8px}.hero-next{inset-inline-end:8px}
 .hero-dots{position:absolute;bottom:8px;left:0;right:0;display:flex;gap:6px;justify-content:center;z-index:2}
 .hero-dot{width:34px;height:42px;border:0;background:transparent;cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center}
 .hero-dot span{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.55);display:block}
 .hero-dot.active span{background:#f5c542;width:22px;border-radius:6px}
-@media(max-width:640px){.hero-slide img{aspect-ratio:16/9}}
 @media(prefers-reduced-motion:reduce){.hero-track{transition:none}}
 </style>
 <div class="hero" id="heroSlider" data-interval="{{ hero_interval or 5 }}">
@@ -51,7 +50,7 @@
   var dots=box.querySelectorAll('.hero-dot');
   function show(i){
     idx=((i%n)+n)%n;
-    track.style.transform='translateX('+(-idx*100)+'%)';
+    track.style.transform='translateX('+(idx*100)+'%)';
     for(var k=0;k<dots.length;k++)dots[k].classList.toggle('active',k===idx);
   }
   function delay(){var d=parseInt(slides[idx].getAttribute('data-duration'),10)||0;return (d>0?d:general)*1000;}
@@ -67,7 +66,7 @@
   var x0=null;
   box.addEventListener('touchstart',function(e){x0=e.touches[0].clientX;paused=true;stop();},{passive:true});
   box.addEventListener('touchend',function(e){
-    if(x0!==null){var dx=e.changedTouches[0].clientX-x0;if(Math.abs(dx)>40)show(idx+(dx<0?1:-1));x0=null;}
+    if(x0!==null){var dx=e.changedTouches[0].clientX-x0;if(Math.abs(dx)>40)show(idx+(dx>0?1:-1));x0=null;}
     paused=false;start();
   },{passive:true});
   document.addEventListener('visibilitychange',function(){if(document.hidden)stop();else start();});
