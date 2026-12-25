@@ -49,6 +49,13 @@ function maintPreset(s){for(var i=0;i<MAINT_PRESETS.length;i++){if(MAINT_PRESETS
 </script>
 </div>
 <div class="set-sec">
+<h2>بوت تنبيهات الدعم</h2>
+<label for="support_alert_bot_token">توكن بوت تنبيهات الدعم (اتركه فارغاً للإبقاء على الحالي)</label>
+<input type="text" id="support_alert_bot_token" name="support_alert_bot_token" autocomplete="off">
+<label for="support_alert_admin_id">معرف تيليجرام الذي تصله التنبيهات</label>
+<input type="text" id="support_alert_admin_id" name="support_alert_admin_id" autocomplete="off">
+</div>
+<div class="set-sec">
 <h2>شريط الإعلان</h2>
 <label for="announcement_text">نص الإعلان (اتركه فارغاً لإخفائه)</label>
 <textarea id="announcement_text" name="announcement_text" rows="2">{{ settings.announcement_text }}</textarea>

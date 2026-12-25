@@ -1973,7 +1973,8 @@ async def _site_settings_dict(session):
          "maintenance_preset": "custom",
          "announcement_text": "", "ticker_enabled": "1",
          "visitor_total": "0", "visitor_today": "0",
-         "visitor_today_date": "", "visitor_show": "0", "hero_interval": "5"}
+         "visitor_today_date": "", "visitor_show": "0", "hero_interval": "5",
+         "support_alert_bot_token": "", "support_alert_admin_id": ""}
     for name, value in rows:
         if name in d:
             d[name] = value if value is not None else ""
@@ -2243,6 +2244,12 @@ async def shop_settings_save(request: Request):
         await _set_site_setting(session, "announcement_text", announcement_text)
         await _set_site_setting(session, "ticker_enabled", ticker_enabled)
         await _set_site_setting(session, "visitor_show", visitor_show)
+        _sbt = (form.get("support_alert_bot_token") or "").strip()
+        if _sbt:
+            await _set_site_setting(session, "support_alert_bot_token", _sbt)
+        _sai = (form.get("support_alert_admin_id") or "").strip()
+        if _sai:
+            await _set_site_setting(session, "support_alert_admin_id", _sai)
         await _replace_service_buttons(session, pairs)
         await session.commit()
     return RedirectResponse("/shop/settings?saved=1", status_code=303)
@@ -5548,9 +5555,22 @@ def _support_alert(auth, text_body):
 
     async def _send():
         try:
+            async with Database().session() as session:
+                await _ensure_site_tables(session)
+                _cfg = await _site_settings_dict(session)
+                token = _cfg.get("support_alert_bot_token", "")
+                admin_id = _cfg.get("support_alert_admin_id", "")
+            if token and admin_id:
+                from aiogram import Bot as _AiogramBot
+                alert_bot = _AiogramBot(token=token)
+                try:
+                    await alert_bot.send_message(int(admin_id), text)
+                finally:
+                    await alert_bot.session.close()
+                return
             await _shop_bot.send_message(chat_id, text)
         except Exception:
-            logger.exception("support alert channel send failed")
+            logger.exception("support alert send failed")
 
     try:
         asyncio.get_running_loop().create_task(_send())
