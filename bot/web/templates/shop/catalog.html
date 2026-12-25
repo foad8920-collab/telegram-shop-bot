@@ -27,8 +27,8 @@
   <div class="hero-view"><div class="hero-track" id="heroTrack">
   {% for sl in hero_slides %}
     <div class="hero-slide" data-duration="{{ sl.duration_sec or 0 }}">
-      {% if sl.link_url %}<a href="{{ sl.link_url }}"><img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>></picture>{% else %}<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>{% endif %}</a>
-      {% else %}<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>></picture>{% else %}<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>{% endif %}{% endif %}
+      {% if sl.link_url %}<a href="{{ sl.link_url }}"><img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}></a>
+      {% else %}<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>{% endif %}
     </div>
   {% endfor %}
   </div></div>
