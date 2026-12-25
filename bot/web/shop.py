@@ -5628,6 +5628,10 @@ _AI_INTENTS = {
     "إنتاجية": ("chatgpt", "claude", "gemini", "notion", "microsoft", "office", "perplexity"),
     "مهام": ("notion", "chatgpt", "claude", "gemini", "todoist"),
     "دراسة": ("chatgpt", "gemini", "claude", "coursera", "udemy", "scribd", "perplexity"),
+    "طالب": ("chatgpt", "gemini", "claude", "coursera", "udemy", "scribd", "perplexity", "notion"),
+    "مذاكرة": ("chatgpt", "gemini", "claude", "scribd", "perplexity"),
+    "بحث": ("perplexity", "chatgpt", "gemini", "claude"),
+    "جامعة": ("chatgpt", "gemini", "coursera", "udemy", "scribd"),
     "تعليم": ("coursera", "udemy", "chatgpt", "gemini", "scribd"),
     "تصميم": ("canva", "adobe", "figma", "capcut"),
     "فيديو": ("capcut", "adobe", "canva"),
@@ -5677,7 +5681,14 @@ async def shop_ai_ask(request: Request):
             keywords.append(token)
             keywords.extend(_SEARCH_SYNONYMS.get(token, ()))
     scored = []
+    _want_smm = any(w in q for w in ("متابعين", "مشاهدات", "لايكات", "رشق"))
+    _want_tg = any(w in q for w in ("حسابات تيليجرام", "حساب تيليجرام", "ارقام", "أرقام", "تفعيل"))
     for sid, pid, name, cat, price in rows:
+        _cat = cat or ""
+        if not _want_smm and "زيادة متابعين" in _cat:
+            continue
+        if not _want_tg and ("حسابات تيليجرام" in _cat or "أرقام تفعيل" in _cat):
+            continue
         hay = _normalize_ar(f"{name} {cat or ''}")
         score = sum(1 for kw in keywords if _normalize_ar(kw) in hay)
         if score:
@@ -5686,6 +5697,8 @@ async def shop_ai_ask(request: Request):
         # Generic question (e.g. "الاشتراكات المضمونة"): show diverse
         # available offers instead of nothing.
         for sid, pid, name, cat, price in rows:
+            if "زيادة متابعين" in (cat or "") or "حسابات تيليجرام" in (cat or ""):
+                continue
             scored.append((1, float(price), sid, pid, name, cat))
     scored.sort(key=lambda x: (-x[0], x[1]))
     seen, candidates = set(), []
@@ -5700,6 +5713,7 @@ async def shop_ai_ask(request: Request):
         if len(candidates) >= 12:
             break
     answer = None
+    _ai_error = ""
     api_key = (cfg.get("gemini_api_key") or "").strip()
     if api_key and candidates:
         try:
@@ -5720,13 +5734,15 @@ async def shop_ai_ask(request: Request):
                         f"{_model}:generateContent",
                         headers={"x-goog-api-key": api_key},
                         json={"contents": [{"parts": [{"text": prompt}]}]})
+                    _ai_error = f"{_model}: {resp.status_code} {resp.text[:160]}"
                     if resp.status_code == 200:
                         data = resp.json()
                         answer = (data["candidates"][0]["content"]["parts"][0]
                                   ["text"].strip())
                         break
-        except Exception:
+        except Exception as _e:
             answer = None
+            _ai_error = str(_e)[:200]
     if not answer:
         if candidates:
             answer = ("بناءً على طلبك، هذه أقرب الاشتراكات المتوفرة عندنا. "
@@ -5734,7 +5750,9 @@ async def shop_ai_ask(request: Request):
         else:
             answer = ("لم أجد اشتراكاً مطابقاً تماماً. جرّب كلمات مثل: "
                       "إنتاجية، دراسة، تصميم، برمجة، ألعاب، متابعين.")
-    return JSONResponse({"answer": answer, "products": candidates[:6]})
+    return JSONResponse({"answer": answer, "products": candidates[:6],
+                         "ai": bool(api_key and answer and "بناءً" not in answer),
+                         "ai_error": _ai_error if not answer else ""})
 
 
 async def shop_settings_sync_supplier(request: Request):
