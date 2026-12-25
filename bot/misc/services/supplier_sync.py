@@ -1067,11 +1067,11 @@ async def _send_supplier_monitoring_alert(bot, text: str) -> bool:
 
 
 async def _hide_supplier_products(supplier_id: int, bot, error_text: str) -> int:
-    """Hide a stopped supplier's visible products after 2 consecutive failures.
+    """Auto-deactivate a stopped supplier after 2 consecutive failures.
 
-    Only runs when sync_errors_count >= 2. Alerts the monitoring channel when
-    the supplier first reaches 2 failures, or when products were actually hidden.
-    Returns the number of products hidden.
+    Only the supplier switch (is_active) is turned off; products are never
+    touched, so recovery restores the exact previous state. A marker in
+    last_sync_error distinguishes auto-off from manual deactivation.
     """
     try:
         async with Database().session() as session:
@@ -1082,65 +1082,56 @@ async def _hide_supplier_products(supplier_id: int, bot, error_text: str) -> int
             if err_count < 2:
                 return 0
             name = supplier.name or f"Supplier {supplier_id}"
-            rows = (await session.execute(
-                select(SupplierProduct).where(
-                    SupplierProduct.supplier_id == supplier_id,
-                    SupplierProduct.is_visible == True,  # noqa: E712
-                )
-            )).scalars().all()
-            for p in rows:
-                p.is_visible = False
-            hidden = len(rows)
+            was_active = bool(supplier.is_active)
+            supplier.is_active = False
+            supplier.last_sync_error = f"AUTO_OFF:{error_text}"[:500]
             await session.commit()
     except Exception as e:
-        logger.warning("Failed to hide supplier %s products: %s", supplier_id, e)
+        logger.warning("Failed to deactivate supplier %s: %s", supplier_id, e)
         return 0
-    if hidden > 0 or err_count == 2:
+    if was_active or err_count == 2:
         time_s, date_s = _supplier_yemen_time()
         text = chr(10).join([
             "\U000026A0\uFE0F توقف مورد عن العمل",
             f"المورد: {name} (ID {supplier_id})",
-            f"الحالة: فشلت المزامنة مرتين متتاليتين وتم إخفاء {hidden} منتج من المتجر تلقائيا",
+            "الحالة: فشلت المزامنة مرتين متتاليتين وتم إيقاف تفعيل المورد تلقائيا (المنتجات لم تُمس)",
             f"آخر خطأ: {error_text}",
             f"\U0001F550 الوقت: {time_s}",
             f"\U0001F4C5 التاريخ: {date_s}",
         ])
         await _send_supplier_monitoring_alert(bot, text)
-    return hidden
+    return 1 if was_active else 0
 
 
 async def _restore_supplier_products(supplier_id: int, bot) -> int:
-    """Restore a recovered supplier's hidden products and alert. Returns count."""
+    """Re-activate an auto-deactivated supplier after a successful sync.
+
+    Manual deactivation (no AUTO_OFF marker) is never overridden.
+    """
     try:
         async with Database().session() as session:
             supplier = await session.get(Supplier, supplier_id)
             if supplier is None:
                 return 0
             name = supplier.name or f"Supplier {supplier_id}"
-            rows = (await session.execute(
-                select(SupplierProduct).where(
-                    SupplierProduct.supplier_id == supplier_id,
-                    SupplierProduct.is_visible == False,  # noqa: E712
-                )
-            )).scalars().all()
-            for p in rows:
-                p.is_visible = True
-            restored = len(rows)
+            if supplier.is_active:
+                return 0
+            supplier.is_active = True
+            supplier.last_sync_error = None
             await session.commit()
     except Exception as e:
-        logger.warning("Failed to restore supplier %s products: %s", supplier_id, e)
+        logger.warning("Failed to re-activate supplier %s: %s", supplier_id, e)
         return 0
-    if restored > 0:
-        time_s, date_s = _supplier_yemen_time()
-        text = chr(10).join([
-            "\U00002705 عاد مورد للعمل",
-            f"المورد: {name} (ID {supplier_id})",
-            f"الحالة: نجحت المزامنة وتمت إعادة إظهار {restored} منتج في المتجر",
-            f"\U0001F550 الوقت: {time_s}",
-            f"\U0001F4C5 التاريخ: {date_s}",
-        ])
-        await _send_supplier_monitoring_alert(bot, text)
-    return restored
+    time_s, date_s = _supplier_yemen_time()
+    text = chr(10).join([
+        "\U00002705 عاد مورد للعمل",
+        f"المورد: {name} (ID {supplier_id})",
+        "الحالة: نجحت المزامنة وتمت إعادة تفعيل المورد تلقائيا",
+        f"\U0001F550 الوقت: {time_s}",
+        f"\U0001F4C5 التاريخ: {date_s}",
+    ])
+    await _send_supplier_monitoring_alert(bot, text)
+    return 1
 
 
 async def _record_sync_success(supplier_id: int, report: dict) -> None:
