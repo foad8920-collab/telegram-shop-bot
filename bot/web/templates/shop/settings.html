@@ -10,10 +10,26 @@
 .ok{background:#12351f;border:1px solid #1d7a3d;color:#b7f0c9;padding:10px 14px;border-radius:8px}
 .set-sec{background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:14px;margin-bottom:14px}
 .set-sec h2{margin:0 0 6px;font-size:17px}
+.set-tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.set-tab{min-height:44px;padding:10px 18px;border-radius:10px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:15px;cursor:pointer}
+.set-tab.active{background:#f5c542;color:#1a1405;font-weight:700;border-color:#f5c542}
+.err{background:#3a1414;border:1px solid #a33;color:#ffc9c9;padding:10px 14px;border-radius:8px}
+.hero-item{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start}
+.hero-item img{width:180px;max-width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;border:1px solid var(--card-border)}
+.hero-fields{flex:1;min-width:220px}
+.hero-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.hero-actions .btn{min-height:40px}
+.set-form input[type=number],.set-form input[type=file]{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px;margin-bottom:8px}
 </style>
 <h1>إعدادات المتجر</h1>
 <form method="post" action="/shop/settings/logout" style="margin-bottom:14px"><button class="btn ghost" type="submit">تسجيل الخروج</button></form>
 {% if saved %}<p class="ok">تم الحفظ</p>{% endif %}
+{% if hero_error %}<p class="err">{{ hero_error }}</p>{% endif %}
+<div class="set-tabs">
+<button type="button" class="set-tab" id="tabBtnGeneral" onclick="showTab('general')">الإعدادات العامة</button>
+<button type="button" class="set-tab" id="tabBtnHero" onclick="showTab('hero')">📸 إعلانات الواجهة</button>
+</div>
+<div id="tab-general">
 <form class="set-form" method="post" action="/shop/settings/save">
 <div class="set-sec">
 <h2>الصيانة</h2>
@@ -63,7 +79,67 @@ function maintPreset(s){for(var i=0;i<MAINT_PRESETS.length;i++){if(MAINT_PRESETS
 </div>
 <button class="btn btn-block" type="submit">حفظ الإعدادات</button>
 </form>
+</div>
+<div id="tab-hero" hidden>
+<div class="set-sec">
+<h2>📸 إعلانات الواجهة (حتى 5 صور)</h2>
+<p style="color:var(--muted);font-size:14px">تظهر في أعلى واجهة المتجر صورةً صورة وتتبدل بانزلاق. بلا صور لا يظهر السلايدر أبداً. أفضل مقاس: عريض 1600×700 تقريباً، والحجم حتى 3 ميغابايت.</p>
+<form class="set-form" method="post" action="/shop/settings/hero/interval">
+<label for="hero_interval">مدة ظهور كل صورة (ثوانٍ) — المدة العامة</label>
+<div class="row"><input type="number" id="hero_interval" name="hero_interval" min="2" max="60" value="{{ hero_interval }}"><button class="btn" type="submit">حفظ المدة</button></div>
+</form>
+</div>
+{% for sl in hero_slides %}
+<div class="set-sec">
+<div class="hero-item">
+<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}">
+<div class="hero-fields">
+<form class="set-form" method="post" action="/shop/settings/hero/{{ sl.id }}/update">
+<label>عنوان الصورة (اختياري)</label>
+<input type="text" name="title" value="{{ sl.title }}" maxlength="120">
+<label>رابط عند الضغط عليها (اختياري — منتج أو قسم)</label>
+<input type="text" name="link_url" value="{{ sl.link_url }}" placeholder="/shop?q=Gemini">
+<label>مدة ظهور هذه الصورة بالثواني (0 = المدة العامة)</label>
+<input type="number" name="duration_sec" min="0" max="60" value="{{ sl.duration_sec }}">
+<label><input type="checkbox" name="is_active" value="1"{% if sl.is_active %} checked{% endif %}> ظاهرة في الواجهة</label>
+<div class="hero-actions"><button class="btn" type="submit">حفظ</button></div>
+</form>
+<div class="hero-actions">
+<form method="post" action="/shop/settings/hero/{{ sl.id }}/move"><input type="hidden" name="dir" value="up"><button class="btn ghost" type="submit">↑ قبل</button></form>
+<form method="post" action="/shop/settings/hero/{{ sl.id }}/move"><input type="hidden" name="dir" value="down"><button class="btn ghost" type="submit">↓ بعد</button></form>
+<form method="post" action="/shop/settings/hero/{{ sl.id }}/delete" onsubmit="return confirm('حذف هذه الصورة نهائياً؟')"><button class="btn ghost" type="submit">حذف الصورة</button></form>
+</div>
+</div>
+</div>
+</div>
+{% endfor %}
+{% if hero_slides|length < 5 %}
+<div class="set-sec">
+<h2>إضافة صورة جديدة ({{ hero_slides|length }}/5)</h2>
+<form class="set-form" method="post" action="/shop/settings/hero/add" enctype="multipart/form-data">
+<label>الصورة</label>
+<input type="file" name="image" accept="image/png,image/jpeg,image/webp,image/gif" required>
+<label>عنوان الصورة (اختياري)</label>
+<input type="text" name="title" maxlength="120" placeholder="مثال: عروض Gemini">
+<label>رابط عند الضغط عليها (اختياري)</label>
+<input type="text" name="link_url" placeholder="/shop?q=Gemini">
+<label>مدة ظهورها بالثواني (0 = المدة العامة)</label>
+<input type="number" name="duration_sec" min="0" max="60" value="0">
+<button class="btn btn-block" type="submit">إضافة الصورة</button>
+</form>
+</div>
+{% else %}
+<p class="ok">عندك 5 صور — هذا الحد الأقصى. احذف واحدة لإضافة غيرها.</p>
+{% endif %}
+</div>
 <script>
+function showTab(name){
+  document.getElementById('tab-general').hidden = name!=='general';
+  document.getElementById('tab-hero').hidden = name!=='hero';
+  document.getElementById('tabBtnGeneral').classList.toggle('active',name==='general');
+  document.getElementById('tabBtnHero').classList.toggle('active',name==='hero');
+}
+showTab('{{ active_tab or "general" }}');
 function rowHtml(){return '<div class="row"><input type="text" name="btn_label" value="" placeholder="الاسم الظاهر"><input type="text" name="btn_query" value="" placeholder="كلمة البحث"><button type="button" class="btn ghost" onclick="moveRow(this,-1)">↑</button><button type="button" class="btn ghost" onclick="moveRow(this,1)">↓</button><button type="button" class="btn ghost" onclick="delRow(this)">حذف</button></div>';}
 function addRow(){document.getElementById('btnRows').insertAdjacentHTML('beforeend',rowHtml());}
 function delRow(btn){var r=btn.closest('.row');if(r)r.remove();}

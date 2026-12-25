@@ -105,7 +105,7 @@ MIN_SEARCH_LEN = 2
 MAX_SEARCH_LEN = 50
 PAGE_SIZE = 24
 _GROUP_LIMIT = 25  # fetch one extra to know if a "show more" link is needed
-_SEARCH_LIMIT = 1000  # per section when searching (Python-side normalization)
+_SEARCH_LIMIT = 3000  # v87: catalog passed 1000; a lower cap hid products from search
 NEW_DAYS = 7
 
 _DELIVERY_LABELS = {"codes": "أكواد", "invite": "دعوة", "manual": "يدوي"}
@@ -770,6 +770,7 @@ async def shop_catalog(request: Request):
     has_more_local = False
     ui = {}
     service_buttons = []
+    hero_slides, hero_interval = [], 5
     try:
         async with Database().session() as session:
             # Active suppliers, bot shop-menu order (shop_and_goods.py:488).
@@ -778,6 +779,8 @@ async def shop_catalog(request: Request):
                 return resp
             ui = await _site_ui_ctx(session)
             service_buttons = await _service_buttons(session)
+            if not flat:
+                hero_slides, hero_interval = await _hero_ctx(session)
             sup_res = await session.execute(
                 select(Supplier)
                 .where(Supplier.is_active == True)  # noqa: E712
@@ -997,7 +1000,8 @@ async def shop_catalog(request: Request):
              "sort": "", "section": "", "available_only": available_only,
              "search_error": search_error, "flat": flat, "flat_items": [],
              "pagination": None, "has_more_local": False, "auth": _shop_auth(request), **ui,
-             "service_buttons": service_buttons},
+             "service_buttons": service_buttons, "hero_slides": [],
+             "hero_interval": 5},
         )
 
     ticker_items = await _site_ticker_items()
@@ -1022,7 +1026,8 @@ async def shop_catalog(request: Request):
          "available_only": available_only, "search_error": search_error,
          "flat": flat, "flat_items": flat_items, "pagination": pagination,
          "has_more_local": has_more_local, "auth": auth, "ticker_items": ticker_items, **ui,
-         "service_buttons": service_buttons},
+         "service_buttons": service_buttons, "hero_slides": hero_slides,
+         "hero_interval": hero_interval},
     )
     if _mon_visit:
         resp.set_cookie(_MON_COOKIE, str(int(time.time())), max_age=_MON_VISIT_TTL, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
@@ -1830,6 +1835,13 @@ async def _ensure_site_tables(session):
             "CREATE TABLE IF NOT EXISTS site_settings "
             "(name TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')"))
         await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_hero_slides "
+            "(id SERIAL PRIMARY KEY, image BYTEA NOT NULL, mime TEXT NOT NULL, "
+            "title TEXT NOT NULL DEFAULT '', link_url TEXT NOT NULL DEFAULT '', "
+            "duration_sec INTEGER NOT NULL DEFAULT 0, "
+            "sort_order INTEGER NOT NULL DEFAULT 0, "
+            "is_active INTEGER NOT NULL DEFAULT 1)"))
+        await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_service_buttons "
             "(id SERIAL PRIMARY KEY, label TEXT NOT NULL, query TEXT NOT NULL, "
             "sort_order INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1)"))
@@ -1857,7 +1869,7 @@ async def _site_settings_dict(session):
          "maintenance_preset": "custom",
          "announcement_text": "", "ticker_enabled": "1",
          "visitor_total": "0", "visitor_today": "0",
-         "visitor_today_date": "", "visitor_show": "0"}
+         "visitor_today_date": "", "visitor_show": "0", "hero_interval": "5"}
     for name, value in rows:
         if name in d:
             d[name] = value if value is not None else ""
@@ -1910,6 +1922,64 @@ async def _replace_service_buttons(session, pairs):
             text("INSERT INTO site_service_buttons (label, query, sort_order, is_active) "
                  "VALUES (:label, :query, :so, 1)"),
             {"label": label, "query": query, "so": i})
+
+
+# --- Hero ad slider (v87): up to 5 images on the shop front page. ---
+HERO_MAX_SLIDES = 5
+HERO_MAX_IMAGE_BYTES = 3 * 1024 * 1024
+
+
+def _clamp_hero_duration(value, allow_zero=True):
+    try:
+        n = int(str(value or "0").strip())
+    except (TypeError, ValueError):
+        n = 0
+    if allow_zero and n <= 0:
+        return 0
+    return max(2, min(60, n))
+
+
+def _clean_hero_link(value):
+    link = (value or "").strip()[:500]
+    if link.startswith("/shop") or link.startswith("https://") or link.startswith("http://"):
+        return link
+    return ""
+
+
+def _hero_image_mime(data):
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+async def _hero_slides(session, active_only=True):
+    await _ensure_site_tables(session)
+    where = "WHERE is_active = 1 " if active_only else ""
+    rows = (await session.execute(text(
+        "SELECT id, title, link_url, duration_sec, is_active "
+        "FROM site_hero_slides " + where +
+        "ORDER BY sort_order, id LIMIT 5"))).all()
+    return [{"id": r[0], "title": r[1] or "", "link_url": r[2] or "",
+             "duration_sec": _clamp_hero_duration(r[3]),
+             "is_active": r[4]} for r in rows]
+
+
+async def _hero_ctx(session):
+    """Slides + general interval for the catalog. Never breaks the shop."""
+    try:
+        settings = await _site_settings_dict(session)
+        interval = _clamp_hero_duration(
+            settings.get("hero_interval") or "5", allow_zero=False)
+        return await _hero_slides(session), interval
+    except Exception:
+        logger.debug("hero slides failed", exc_info=True)
+        return [], 5
 
 
 async def _site_ui_ctx(session):
@@ -1977,11 +2047,23 @@ async def shop_settings(request: Request):
             text("SELECT label, query, is_active FROM site_service_buttons "
                  "ORDER BY sort_order, id"))).all()
         buttons = [{"label": r[0], "query": r[1], "is_active": r[2]} for r in rows]
+        hero_slides = await _hero_slides(session, active_only=False)
+    _hero_errors = {
+        "full": "وصلت للحد الأقصى: 5 صور. احذف صورة أولاً.",
+        "noimage": "اختر صورة أولاً.",
+        "badimage": "الملف ليس صورة مدعومة (PNG أو JPG أو WEBP أو GIF).",
+        "big": "الصورة أكبر من 3 ميغابايت — صغّرها أولاً.",
+    }
     return templates.TemplateResponse(request, "shop/settings.html", {
         "auth": _shop_auth(request),
         "settings": settings,
         "maintenance_presets": MAINTENANCE_PRESETS,
         "buttons": buttons,
+        "hero_slides": hero_slides,
+        "hero_interval": _clamp_hero_duration(
+            settings.get("hero_interval") or "5", allow_zero=False),
+        "active_tab": "hero" if request.query_params.get("tab") == "hero" else "general",
+        "hero_error": _hero_errors.get(request.query_params.get("hero_error") or "", ""),
         "saved": request.query_params.get("saved") == "1",
     })
 
@@ -2011,6 +2093,7 @@ async def shop_settings_login_post(request: Request):
         resp = RedirectResponse(dest, status_code=303)
         resp.set_cookie("shop_admin", _shop_admin_cookie_value(),
                         max_age=30 * 24 * 3600, httponly=True,
+                        secure=EnvKeys.session_cookie_secure(),
                         samesite="lax", path="/shop")
         return resp
     return templates.TemplateResponse(request, "shop/settings_login.html", {
@@ -2059,6 +2142,130 @@ async def shop_settings_save(request: Request):
         await _replace_service_buttons(session, pairs)
         await session.commit()
     return RedirectResponse("/shop/settings?saved=1", status_code=303)
+
+
+def _hero_redirect(error=""):
+    url = "/shop/settings?tab=hero&saved=1"
+    if error:
+        url = "/shop/settings?tab=hero&hero_error=" + error
+    return RedirectResponse(url, status_code=303)
+
+
+async def shop_hero_add(request: Request):
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    form = await request.form()
+    upload = form.get("image")
+    if upload is None or not getattr(upload, "filename", ""):
+        return _hero_redirect("noimage")
+    data = await upload.read()
+    if len(data) > HERO_MAX_IMAGE_BYTES:
+        return _hero_redirect("big")
+    mime = _hero_image_mime(data)
+    if not mime:
+        return _hero_redirect("badimage")
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        count = (await session.execute(
+            text("SELECT COUNT(*) FROM site_hero_slides"))).scalar() or 0
+        if count >= HERO_MAX_SLIDES:
+            return _hero_redirect("full")
+        next_order = (await session.execute(text(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM site_hero_slides"
+        ))).scalar() or 0
+        await session.execute(text(
+            "INSERT INTO site_hero_slides "
+            "(image, mime, title, link_url, duration_sec, sort_order, is_active) "
+            "VALUES (:image, :mime, :title, :link, :dur, :so, 1)"),
+            {"image": data, "mime": mime,
+             "title": (form.get("title") or "").strip()[:120],
+             "link": _clean_hero_link(form.get("link_url")),
+             "dur": _clamp_hero_duration(form.get("duration_sec")),
+             "so": next_order})
+        await session.commit()
+    return _hero_redirect()
+
+
+async def shop_hero_update(request: Request):
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    form = await request.form()
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        await session.execute(text(
+            "UPDATE site_hero_slides SET title = :title, link_url = :link, "
+            "duration_sec = :dur, is_active = :active WHERE id = :id"),
+            {"title": (form.get("title") or "").strip()[:120],
+             "link": _clean_hero_link(form.get("link_url")),
+             "dur": _clamp_hero_duration(form.get("duration_sec")),
+             "active": 1 if "is_active" in form else 0,
+             "id": request.path_params["slide_id"]})
+        await session.commit()
+    return _hero_redirect()
+
+
+async def shop_hero_delete(request: Request):
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        await session.execute(
+            text("DELETE FROM site_hero_slides WHERE id = :id"),
+            {"id": request.path_params["slide_id"]})
+        await session.commit()
+    return _hero_redirect()
+
+
+async def shop_hero_move(request: Request):
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    form = await request.form()
+    direction = -1 if (form.get("dir") or "") == "up" else 1
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        rows = (await session.execute(text(
+            "SELECT id FROM site_hero_slides ORDER BY sort_order, id"))).all()
+        ids = [r[0] for r in rows]
+        sid = request.path_params["slide_id"]
+        if sid in ids:
+            i = ids.index(sid)
+            j = i + direction
+            if 0 <= j < len(ids):
+                ids[i], ids[j] = ids[j], ids[i]
+                for order, slide_id in enumerate(ids):
+                    await session.execute(text(
+                        "UPDATE site_hero_slides SET sort_order = :so "
+                        "WHERE id = :id"), {"so": order, "id": slide_id})
+                await session.commit()
+    return _hero_redirect()
+
+
+async def shop_hero_interval(request: Request):
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    form = await request.form()
+    interval = _clamp_hero_duration(form.get("hero_interval"), allow_zero=False)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        await _set_site_setting(session, "hero_interval", str(interval))
+        await session.commit()
+    return _hero_redirect()
+
+
+async def shop_hero_img(request: Request):
+    try:
+        async with Database().session() as session:
+            await _ensure_site_tables(session)
+            row = (await session.execute(text(
+                "SELECT image, mime FROM site_hero_slides WHERE id = :id"),
+                {"id": request.path_params["slide_id"]})).first()
+    except Exception:
+        logger.debug("hero image failed", exc_info=True)
+        row = None
+    if not row:
+        return Response(status_code=404)
+    return Response(content=bytes(row[0]), media_type=row[1] or "image/png",
+                    headers={"Cache-Control": "public, max-age=86400"})
 
 
 async def shop_login(request: Request):
@@ -4776,4 +4983,10 @@ shop_routes = [
     Route("/shop/settings/login", shop_settings_login_post, methods=["POST"]),
     Route("/shop/settings/logout", shop_settings_logout, methods=["POST"]),
     Route("/shop/settings/save", shop_settings_save, methods=["POST"]),
+    Route("/shop/settings/hero/add", shop_hero_add, methods=["POST"]),
+    Route("/shop/settings/hero/interval", shop_hero_interval, methods=["POST"]),
+    Route("/shop/settings/hero/{slide_id:int}/update", shop_hero_update, methods=["POST"]),
+    Route("/shop/settings/hero/{slide_id:int}/delete", shop_hero_delete, methods=["POST"]),
+    Route("/shop/settings/hero/{slide_id:int}/move", shop_hero_move, methods=["POST"]),
+    Route("/shop/hero-img/{slide_id:int}", shop_hero_img, methods=["GET", "HEAD"]),
 ]

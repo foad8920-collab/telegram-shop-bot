@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" type="image/png" href="/favicon.ico">
 <title>{{ title or "منصة اليمن الإلكترونية" }}</title>
 <script>try{var t=localStorage.getItem('yemen-shop-theme');if(t){document.documentElement.setAttribute('data-theme',t);}}catch(e){}</script>
@@ -253,6 +253,36 @@ body.favs-only .card:not(.fav-on){display:none}
 .upload-label:active{background:rgba(47,140,255,.18)}
 .upload-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
 .photo-filename{display:block;margin:0 0 14px;font-size:14px;overflow-wrap:anywhere}
+
+/* v87 mobile-first pass: most customers are on phones */
+html{-webkit-text-size-adjust:100%}
+body{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+@media (hover:none){
+.card:hover{transform:none;box-shadow:none}
+.card:hover .thumb{transform:none}
+}
+@media (max-width:900px){
+input,select,textarea{font-size:16px!important}
+.header{position:sticky;top:0;z-index:40;background:var(--bg)}
+.theme-btn,.mobile-balance,.auth .btn{min-height:44px;display:inline-flex;align-items:center}
+.fav{width:40px;height:40px}
+.chip{min-height:44px}
+.search select{min-height:44px}
+.btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+.btn-block{display:flex}
+.card-cta{padding:13px 10px}
+.detail{padding:14px}
+.wallet-form input[type=number],.wallet-form input[type=text],.wallet-form input[type=file]{min-width:0;min-height:48px}
+.wallet-form select{min-height:48px}
+.bottomnav a{min-height:54px;justify-content:center}
+.pager a{min-height:44px;display:inline-flex;align-items:center}
+}
+@media (max-width:360px){
+.grid{gap:8px}
+.card{padding:8px}
+.price .usd{font-size:15px}
+.layout{padding:10px 10px 30px}
+}
 </style>
 </head>
 <body>

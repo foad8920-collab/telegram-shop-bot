@@ -7,6 +7,74 @@
 .search button.search-icon:hover{color:var(--text)}
 </style>
 <h1>المتجر</h1>
+{% if hero_slides %}
+<style>
+.hero{position:relative;border-radius:14px;overflow:hidden;margin:0 0 14px;border:1px solid var(--card-border);background:#0e1828}
+.hero-view{overflow:hidden;direction:ltr}
+.hero-track{display:flex;transition:transform .55s ease}
+.hero-slide{flex:0 0 100%;min-width:0}
+.hero-slide img{display:block;width:100%;aspect-ratio:16/7;object-fit:cover}
+.hero-btn{position:absolute;top:50%;transform:translateY(-50%);width:42px;height:42px;border-radius:50%;border:0;background:rgba(10,16,28,.62);color:#fff;font-size:22px;line-height:1;cursor:pointer;z-index:2}
+.hero-prev{inset-inline-start:8px}.hero-next{inset-inline-end:8px}
+.hero-dots{position:absolute;bottom:8px;left:0;right:0;display:flex;gap:6px;justify-content:center;z-index:2}
+.hero-dot{width:34px;height:42px;border:0;background:transparent;cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center}
+.hero-dot span{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.55);display:block}
+.hero-dot.active span{background:#f5c542;width:22px;border-radius:6px}
+@media(max-width:640px){.hero-slide img{aspect-ratio:16/9}}
+@media(prefers-reduced-motion:reduce){.hero-track{transition:none}}
+</style>
+<div class="hero" id="heroSlider" data-interval="{{ hero_interval or 5 }}">
+  <div class="hero-view"><div class="hero-track" id="heroTrack">
+  {% for sl in hero_slides %}
+    <div class="hero-slide" data-duration="{{ sl.duration_sec or 0 }}">
+      {% if sl.link_url %}<a href="{{ sl.link_url }}"><img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}></a>
+      {% else %}<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>{% endif %}
+    </div>
+  {% endfor %}
+  </div></div>
+  {% if hero_slides|length > 1 %}
+  <button type="button" class="hero-btn hero-prev" id="heroPrev" aria-label="الصورة السابقة">›</button>
+  <button type="button" class="hero-btn hero-next" id="heroNext" aria-label="الصورة التالية">‹</button>
+  <div class="hero-dots" id="heroDots">
+    {% for sl in hero_slides %}<button type="button" class="hero-dot{% if loop.first %} active{% endif %}" data-i="{{ loop.index0 }}" aria-label="صورة {{ loop.index }}"><span></span></button>{% endfor %}
+  </div>
+  {% endif %}
+</div>
+<script>
+(function(){
+  var box=document.getElementById('heroSlider'),track=document.getElementById('heroTrack');
+  if(!box||!track)return;
+  var slides=track.children,n=slides.length;if(n<2)return;
+  var general=parseInt(box.getAttribute('data-interval'),10)||5;
+  var idx=0,timer=null,paused=false,reduced=false;
+  try{reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
+  var dots=box.querySelectorAll('.hero-dot');
+  function show(i){
+    idx=((i%n)+n)%n;
+    track.style.transform='translateX('+(-idx*100)+'%)';
+    for(var k=0;k<dots.length;k++)dots[k].classList.toggle('active',k===idx);
+  }
+  function delay(){var d=parseInt(slides[idx].getAttribute('data-duration'),10)||0;return (d>0?d:general)*1000;}
+  function start(){stop();if(!paused&&!reduced&&!document.hidden)timer=setTimeout(function(){show(idx+1);start();},delay());}
+  function stop(){if(timer){clearTimeout(timer);timer=null;}}
+  function go(i){show(i);start();}
+  var prev=document.getElementById('heroPrev'),next=document.getElementById('heroNext');
+  if(prev)prev.addEventListener('click',function(){go(idx-1);});
+  if(next)next.addEventListener('click',function(){go(idx+1);});
+  for(var k=0;k<dots.length;k++)(function(k){dots[k].addEventListener('click',function(){go(k);});})(k);
+  box.addEventListener('mouseenter',function(){paused=true;stop();});
+  box.addEventListener('mouseleave',function(){paused=false;start();});
+  var x0=null;
+  box.addEventListener('touchstart',function(e){x0=e.touches[0].clientX;paused=true;stop();},{passive:true});
+  box.addEventListener('touchend',function(e){
+    if(x0!==null){var dx=e.changedTouches[0].clientX-x0;if(Math.abs(dx)>40)show(idx+(dx<0?1:-1));x0=null;}
+    paused=false;start();
+  },{passive:true});
+  document.addEventListener('visibilitychange',function(){if(document.hidden)stop();else start();});
+  show(0);start();
+})();
+</script>
+{% endif %}
 <div class="trust-strip">🛒 <b>الشراء من الموقع مباشرة بثلاث خطوات:</b> اختر المنتج، ثم ادفع بمحفظة يمنية أو Binance أو USDT أو من رصيدك، ثم ارفع صورة السند أو الصق رقم العملية (TxID) وانتظر التسليم.</div>
 {% if ticker_items and (ticker_enabled is not defined or ticker_enabled) %}
 <div class="ticker" id="ticker" dir="rtl">
