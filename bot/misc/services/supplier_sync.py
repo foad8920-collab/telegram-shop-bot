@@ -836,6 +836,16 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
         for ext_id, prod in existing_by_ext.items():
             if ext_id not in seen_external_ids:
                 if preserve_prefixes and ext_id.startswith(preserve_prefixes):
+                    # v90: games are charged on demand (stock 999999 in
+                    # the Bot Rise client), but a pre-v73 sync zeroed
+                    # them when the games section first returned empty
+                    # and preservation kept that zero forever. Restore
+                    # availability for preserved game-* products.
+                    if ext_id.startswith("game-") and (
+                            not prod.is_available or (prod.stock or 0) <= 0):
+                        prod.is_available = True
+                        prod.stock = 999999
+                        prod.is_visible = True
                     continue
                 if prod.is_available:
                     _removed_old_stock = prod.stock
