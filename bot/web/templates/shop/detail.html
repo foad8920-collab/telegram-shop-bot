@@ -7,7 +7,7 @@
 <article class="detail{% if item.stock.state == 'out' %} out{% endif %}">
   {% if item.stock.state != 'out' %}
   <div class="sticky-buy">
-    <span class="sticky-price">{{ item.prices.yer or item.prices.usd or '' }}</span>
+    <span class="sticky-price">{% if item.buy and item.buy.is_smm %}ابتداءً من {{ (item.buy.unit_yer|float * item.buy.min_qty)|round(0, 'ceil')|int }} ريال يمني ({{ item.buy.min_qty }}){% else %}{{ item.prices.yer or item.prices.usd or '' }}{% endif %}</span>
     <a class="btn sticky-btn" href="#buySection">🛒 شراء الآن</a>
   </div>
   <style>
@@ -16,7 +16,7 @@
     .sticky-buy{display:flex;position:fixed;bottom:64px;inset-inline:10px;z-index:40;gap:10px;align-items:center;background:var(--card);border:1px solid var(--gold,#f5c542);border-radius:14px;padding:8px 12px;box-shadow:0 6px 24px rgba(0,0,0,.45)}
     .sticky-price{font-weight:800;font-size:17px;flex:1}
     .sticky-btn{min-height:48px;display:inline-flex;align-items:center;padding:0 22px}
-    body{padding-bottom:76px}
+    body{padding-bottom:76px}.to-top{bottom:150px!important}
   }
   </style>
   {% endif %}
