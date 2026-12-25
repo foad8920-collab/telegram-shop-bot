@@ -5703,6 +5703,29 @@ async def shop_settings_sms_diag(request: Request):
             except Exception as e:
                 entry["api_error"] = str(e)[:200]
             sms["services"].append(entry)
+        # Does repeating getCountries rotate the country subset?
+        from urllib.parse import quote as _qq
+        repeat = {}
+        for _code in ("wa", "gmsg", "tg"):
+            seen = {}
+            prog = []
+            for _i in range(15):
+                try:
+                    _payload = await client._get_json(
+                        f"{client._sms_countries_url}&service={_qq(_code, safe='')}"
+                    )
+                    _entries = client._sms_country_entries(_payload)
+                    _parsed = client._sms_countries({"countries": _entries})
+                    for _e in _parsed:
+                        seen[_e["code"]] = _e
+                    prog.append({"call": _i + 1, "returned": len(_parsed),
+                                 "union": len(seen)})
+                except Exception as _ex:
+                    prog.append({"call": _i + 1, "error": str(_ex)[:120]})
+                await asyncio.sleep(2)
+            repeat[_code] = {"progression": prog,
+                             "countries": sorted(seen.keys())}
+        sms["countries_repeat"] = repeat
         sms["total_api_countries"] = total_countries
         sms["total_api_offers"] = total_offers
     return JSONResponse(out)
