@@ -5692,7 +5692,7 @@ async def shop_settings_sms_diag(request: Request):
     return JSONResponse(out)
 
 
-routes = [
+shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/manifest.webmanifest", shop_pwa_manifest, methods=["GET"]),
     Route("/shop/sw.js", shop_pwa_sw, methods=["GET"]),
