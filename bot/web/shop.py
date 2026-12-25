@@ -1924,8 +1924,8 @@ async def _replace_service_buttons(session, pairs):
             {"label": label, "query": query, "so": i})
 
 
-# --- Hero ad slider (v87): up to 5 images on the shop front page. ---
-HERO_MAX_SLIDES = 5
+# --- Hero ad slider (v87): up to 6 images on the shop front page. ---
+HERO_MAX_SLIDES = 6
 HERO_MAX_IMAGE_BYTES = 3 * 1024 * 1024
 
 
