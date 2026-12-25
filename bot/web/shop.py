@@ -2361,6 +2361,18 @@ async def shop_hero_delete(request: Request):
     return _hero_redirect()
 
 
+async def shop_hero_toggle(request: Request):
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        await session.execute(
+            text("UPDATE site_hero_slides SET is_active = NOT is_active WHERE id = :id"),
+            {"id": request.path_params["slide_id"]})
+        await session.commit()
+    return _hero_redirect()
+
+
 async def shop_hero_move(request: Request):
     if not _is_shop_admin(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
@@ -5978,6 +5990,7 @@ shop_routes = [
     Route("/shop/settings/hero/interval", shop_hero_interval, methods=["POST"]),
     Route("/shop/settings/hero/{slide_id:int}/update", shop_hero_update, methods=["POST"]),
     Route("/shop/settings/hero/{slide_id:int}/delete", shop_hero_delete, methods=["POST"]),
+    Route("/shop/settings/hero/{slide_id:int}/toggle", shop_hero_toggle, methods=["POST"]),
     Route("/shop/settings/hero/{slide_id:int}/move", shop_hero_move, methods=["POST"]),
     Route("/shop/hero-img/{slide_id:int}", shop_hero_img, methods=["GET", "HEAD"]),
 ]

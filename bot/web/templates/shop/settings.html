@@ -122,6 +122,7 @@ function maintPreset(s){for(var i=0;i<MAINT_PRESETS.length;i++){if(MAINT_PRESETS
 <div class="hero-actions">
 <form method="post" action="/shop/settings/hero/{{ sl.id }}/move"><input type="hidden" name="dir" value="up"><button class="btn ghost" type="submit">↑ قبل</button></form>
 <form method="post" action="/shop/settings/hero/{{ sl.id }}/move"><input type="hidden" name="dir" value="down"><button class="btn ghost" type="submit">↓ بعد</button></form>
+<form method="post" action="/shop/settings/hero/{{ sl.id }}/toggle"><button class="btn ghost" type="submit">{% if sl.is_active %}⏸️ إيقاف{% else %}▶️ تفعيل{% endif %}</button></form>
 <form method="post" action="/shop/settings/hero/{{ sl.id }}/delete" onsubmit="return confirm('حذف هذه الصورة نهائياً؟')"><button class="btn ghost" type="submit">حذف الصورة</button></form>
 </div>
 </div>
