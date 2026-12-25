@@ -5680,3 +5680,80 @@ shop_routes = [
     Route("/shop/settings/hero/{slide_id:int}/move", shop_hero_move, methods=["POST"]),
     Route("/shop/hero-img/{slide_id:int}", shop_hero_img, methods=["GET", "HEAD"]),
 ]
+
+@router.get("/settings/sms-diag")
+async def shop_settings_sms_diag(request: Request):
+    """Admin-only precise sync diagnostic (no key exposure)."""
+    if not _shop_admin_ok(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    from sqlalchemy import text as _text
+    out = {"db_supplier8": {}, "sms": {}}
+    async with async_session_maker() as session:
+        row = (await session.execute(_text(
+            "SELECT api_url, api_key FROM suppliers WHERE id = 8"
+        ))).first()
+        counts = (await session.execute(_text(
+            "SELECT split_part(external_id, '-', 1) AS prefix, "
+            "count(*), count(*) FILTER (WHERE is_visible), "
+            "count(*) FILTER (WHERE is_available), "
+            "min(selling_price), max(selling_price) FROM supplier_products "
+            "WHERE supplier_id = 8 GROUP BY prefix ORDER BY prefix"
+        ))).all()
+        for prefix, total, visible, available, mn, mx in counts:
+            out["db_supplier8"][prefix] = {
+                "total": total, "visible": visible,
+                "available": available,
+                "min_price": float(mn) if mn is not None else None,
+                "max_price": float(mx) if mx is not None else None,
+            }
+        last = (await session.execute(_text(
+            "SELECT max(updated_at), max(created_at) "
+            "FROM supplier_products WHERE supplier_id = 8"
+        ))).first()
+        out["db_supplier8"]["last_updated"] = str(last[0]) if last else None
+    if not row:
+        return JSONResponse({**out, "error": "supplier 8 not found"})
+    from bot.misc.services.bot_rise import BotRiseClient
+    async with BotRiseClient(row[0] or "", row[1] or "") as client:
+        data = await client._get_json(client._sms_url)
+        services = client._sms_services(data)
+        sms = out["sms"]
+        sms["catalog_meta"] = data.get("catalog") if isinstance(data, dict) else None
+        sms["services_count"] = len(services)
+        sms["services"] = []
+        total_countries = 0
+        total_offers = 0
+        for s in services:
+            code = client._sms_service_code(s)
+            embedded = client._sms_countries(s)
+            entry = {
+                "code": code,
+                "name": s.get("name") or s.get("service_name"),
+                "embedded_countries": len(embedded),
+                "embedded_prices": sorted(
+                    {e["price"] for e in embedded if e["price"]}
+                )[:20],
+            }
+            try:
+                from urllib.parse import quote as _q
+                payload = await client._get_json(
+                    f"{client._sms_countries_url}&service={_q(str(code), safe='')}"
+                )
+                entries = client._sms_country_entries(payload)
+                parsed = client._sms_countries({"countries": entries})
+                countries = {e["code"] for e in parsed}
+                entry["api_countries"] = len(countries)
+                entry["api_offers"] = len(parsed)
+                entry["api_min_price"] = min(
+                    (e["price"] for e in parsed if e["price"]), default=None)
+                entry["api_max_price"] = max(
+                    (e["price"] for e in parsed if e["price"]), default=None)
+                entry["sample"] = parsed[:5]
+                total_countries += len(countries)
+                total_offers += len(parsed)
+            except Exception as e:
+                entry["api_error"] = str(e)[:200]
+            sms["services"].append(entry)
+        sms["total_api_countries"] = total_countries
+        sms["total_api_offers"] = total_offers
+    return JSONResponse(out)
