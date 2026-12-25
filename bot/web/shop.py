@@ -5231,7 +5231,7 @@ _PWA_MANIFEST = {
 }
 
 _PWA_SW = """
-const CACHE = 'yemen-shop-v94';
+const CACHE = 'yemen-shop-v146';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(
@@ -5243,9 +5243,12 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   // Pages: network first, cache fallback (offline shell).
   if (e.request.mode === 'navigate') {
+    if (url.pathname.startsWith('/shop/settings')) return;
     e.respondWith(fetch(e.request).then(r => {
-      const copy = r.clone();
-      caches.open(CACHE).then(c => c.put('/shop', copy));
+      if (url.pathname === '/shop') {
+        const copy = r.clone();
+        caches.open(CACHE).then(c => c.put('/shop', copy));
+      }
       return r;
     }).catch(() => caches.match('/shop')));
     return;
