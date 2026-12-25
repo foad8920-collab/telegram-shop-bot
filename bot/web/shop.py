@@ -1051,11 +1051,29 @@ async def shop_catalog(request: Request):
                         )
                         .order_by(
                             SupplierProduct.is_available.desc(),
-                            SupplierProduct.selling_price.asc(),
+                            SupplierProduct.id.desc(),
                         )
-                        .limit(_GROUP_LIMIT)
+                        .limit(400)
                     )
                     prods = (await session.execute(prod_q)).scalars().all()
+                    # v153: front page shows a diverse mix, not the
+                    # cheapest activation numbers. Round-robin by
+                    # category, sms-* excluded from the front group.
+                    _by_cat = {}
+                    for _p in prods:
+                        if str(_p.external_id or "").startswith("sms-"):
+                            continue
+                        _by_cat.setdefault(_p.category or "", []).append(_p)
+                    _picked = []
+                    while len(_picked) < PAGE_SIZE and _by_cat:
+                        for _cat in list(_by_cat):
+                            if _by_cat[_cat]:
+                                _picked.append(_by_cat[_cat].pop(0))
+                                if len(_picked) >= PAGE_SIZE:
+                                    break
+                            if not _by_cat[_cat]:
+                                del _by_cat[_cat]
+                    prods = _picked or prods[:PAGE_SIZE]
                     if prods:
                         _group_cards = [
                             c for c in (
