@@ -5727,8 +5727,8 @@ async def shop_ai_ask(request: Request):
                 "رد بالعربية باختصار: أفضل 3 خيارات ولماذا، بأسمائها كما هي.\n"
                 f"سؤال العميل: {question}\nالمنتجات:\n{listing}")
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as client:
-                for _model in ("gemini-2.5-flash", "gemini-2.0-flash",
-                               "gemini-2.5-flash-lite"):
+                for _model in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite",
+                               "gemini-3-flash-preview"):
                     async with client.post(
                         "https://generativelanguage.googleapis.com/v1beta/models/"
                         f"{_model}:generateContent",
