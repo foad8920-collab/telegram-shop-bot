@@ -5648,8 +5648,24 @@ async def shop_settings_sms_diag(request: Request):
         return JSONResponse({**out, "error": "supplier 8 not found"})
     from bot.misc.services.bot_rise import BotRiseClient
     async with BotRiseClient(row[0] or "", row[1] or "") as client:
-        data = await client._get_json(client._sms_url)
-        services = client._sms_services(data)
+        merged = {}
+        progression = []
+        data = None
+        for _i in range(40):
+            data = await client._get_json(client._sms_url)
+            client._sms_merge(merged, data)
+            meta = data.get("catalog") if isinstance(data, dict) else None
+            progression.append({
+                "call": _i + 1,
+                "returned": len(client._sms_services(data)),
+                "union": len(merged),
+                "meta": meta,
+            })
+            if not (isinstance(meta, dict) and meta.get("complete") is False):
+                break
+            await asyncio.sleep(5)
+        out["sms"]["progression"] = progression
+        services = list(merged.values())
         sms = out["sms"]
         sms["catalog_meta"] = data.get("catalog") if isinstance(data, dict) else None
         sms["services_count"] = len(services)
