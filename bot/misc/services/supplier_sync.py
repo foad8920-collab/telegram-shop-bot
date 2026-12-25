@@ -464,9 +464,37 @@ async def _purge_hidden_sms(supplier_id: int) -> int:
         return 0
 
 
+_last_cleanup = 0.0
+
+
+async def _cleanup_old_logs() -> None:
+    """Daily retention: sync logs 7d, notifications/activities 30d, audit 90d.
+    Orders, codes and payments are never touched."""
+    global _last_cleanup
+    import time as _time
+    if _time.time() - _last_cleanup < 86400:
+        return
+    _last_cleanup = _time.time()
+    try:
+        from sqlalchemy import text as _text
+        async with Database().session() as session:
+            await session.execute(_text(
+                "DELETE FROM supplier_sync_logs WHERE started_at < now() - interval '7 days'"))
+            await session.execute(_text(
+                "DELETE FROM site_notifications WHERE created_at < now() - interval '30 days'"))
+            await session.execute(_text(
+                "DELETE FROM user_activities WHERE created_at < now() - interval '30 days'"))
+            await session.execute(_text(
+                "DELETE FROM audit_log WHERE timestamp < now() - interval '90 days'"))
+            await session.commit()
+    except Exception as e:
+        logger.warning("log cleanup skipped: %s", e)
+
+
 async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> dict:
     async with _SYNC_LOCK:
         try:
+            await _cleanup_old_logs()
             return await _sync_supplier_locked(
                 supplier_id, manual=manual, bot=bot)
         finally:
