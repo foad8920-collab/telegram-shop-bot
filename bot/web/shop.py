@@ -5616,117 +5616,28 @@ async def shop_support_react(request: Request):
 
 
 async def shop_settings_sms_diag(request: Request):
-    """Admin-only precise sync diagnostic (no key exposure)."""
+    """Admin-only light sync diagnostic (no key exposure)."""
     if not _is_shop_admin(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     from sqlalchemy import text as _text
-    out = {"db_supplier8": {}, "sms": {}}
+    out = {"db_supplier8": {}}
     async with Database().session() as session:
         row = (await session.execute(_text(
             "SELECT api_url, api_key FROM suppliers WHERE id = 8"
         ))).first()
         counts = (await session.execute(_text(
             "SELECT split_part(external_id, '-', 1) AS prefix, "
-            "count(*), count(*) FILTER (WHERE is_visible), "
-            "count(*) FILTER (WHERE is_available), "
-            "min(selling_price), max(selling_price) FROM supplier_products "
-            "WHERE supplier_id = 8 GROUP BY prefix ORDER BY prefix"
+            "count(*), count(*) FILTER (WHERE is_visible) "
+            "FROM supplier_products WHERE supplier_id = 8 "
+            "GROUP BY prefix ORDER BY prefix"
         ))).all()
-        for prefix, total, visible, available, mn, mx in counts:
-            out["db_supplier8"][prefix] = {
-                "total": total, "visible": visible,
-                "available": available,
-                "min_price": float(mn) if mn is not None else None,
-                "max_price": float(mx) if mx is not None else None,
-            }
-        last = (await session.execute(_text(
-            "SELECT max(updated_at), max(created_at) "
-            "FROM supplier_products WHERE supplier_id = 8"
-        ))).first()
-        out["db_supplier8"]["last_updated"] = str(last[0]) if last else None
+        for prefix, total, visible in counts:
+            if total > 1 or visible:
+                out["db_supplier8"][prefix] = {"total": total, "visible": visible}
     if not row:
         return JSONResponse({**out, "error": "supplier 8 not found"})
     from bot.misc.services.bot_rise import BotRiseClient
     async with BotRiseClient(row[0] or "", row[1] or "") as client:
-        merged = {}
-        progression = []
-        data = None
-        for _i in range(16):
-            data = await client._get_json(client._sms_url)
-            client._sms_merge(merged, data)
-            meta = data.get("catalog") if isinstance(data, dict) else None
-            progression.append({
-                "call": _i + 1,
-                "returned": len(client._sms_services(data)),
-                "union": len(merged),
-                "meta": meta,
-            })
-            if not (isinstance(meta, dict) and meta.get("complete") is False):
-                break
-            await asyncio.sleep(5)
-        out["sms"]["progression"] = progression
-        services = list(merged.values())
-        sms = out["sms"]
-        sms["catalog_meta"] = data.get("catalog") if isinstance(data, dict) else None
-        sms["services_count"] = len(services)
-        sms["services"] = []
-        total_countries = 0
-        total_offers = 0
-        for s in services:
-            code = client._sms_service_code(s)
-            embedded = client._sms_countries(s)
-            entry = {
-                "code": code,
-                "name": s.get("name") or s.get("service_name"),
-                "embedded_countries": len(embedded),
-                "embedded_prices": sorted(
-                    {e["price"] for e in embedded if e["price"]}
-                )[:20],
-            }
-            try:
-                from urllib.parse import quote as _q
-                payload = await client._get_json(
-                    f"{client._sms_countries_url}&service={_q(str(code), safe='')}"
-                )
-                entries = client._sms_country_entries(payload)
-                parsed = client._sms_countries({"countries": entries})
-                countries = {e["code"] for e in parsed}
-                entry["api_countries"] = len(countries)
-                entry["api_offers"] = len(parsed)
-                entry["api_min_price"] = min(
-                    (e["price"] for e in parsed if e["price"]), default=None)
-                entry["api_max_price"] = max(
-                    (e["price"] for e in parsed if e["price"]), default=None)
-                entry["sample"] = parsed[:5]
-                total_countries += len(countries)
-                total_offers += len(parsed)
-            except Exception as e:
-                entry["api_error"] = str(e)[:200]
-            sms["services"].append(entry)
-        # Does repeating getCountries rotate the country subset?
-        from urllib.parse import quote as _qq
-        repeat = {}
-        for _code in ("wa", "gmsg", "tg"):
-            seen = {}
-            prog = []
-            for _i in range(8):
-                try:
-                    _payload = await client._get_json(
-                        f"{client._sms_countries_url}&service={_qq(_code, safe='')}"
-                    )
-                    _entries = client._sms_country_entries(_payload)
-                    _parsed = client._sms_countries({"countries": _entries})
-                    for _e in _parsed:
-                        seen[_e["code"]] = _e
-                    prog.append({"call": _i + 1, "returned": len(_parsed),
-                                 "union": len(seen)})
-                except Exception as _ex:
-                    prog.append({"call": _i + 1, "error": str(_ex)[:120]})
-                await asyncio.sleep(2)
-            repeat[_code] = {"progression": prog,
-                             "countries": sorted(seen.keys())}
-        sms["countries_repeat"] = repeat
-        # Catalog sections + SMM category breakdown
         catalog = await client._get_json(client._catalog_url)
         sections = {}
         if isinstance(catalog, dict):
@@ -5738,15 +5649,23 @@ async def shop_settings_sms_diag(request: Request):
                 _c = str(_i.get("category") or "")
                 _b = by_cat.setdefault(_c, {"count": 0, "sample": []})
                 _b["count"] += 1
-                if len(_b["sample"]) < 8:
-                    _b["sample"].append(str(_i.get("name") or "")[:80])
+                if len(_b["sample"]) < 6:
+                    _b["sample"].append(str(_i.get("name") or "")[:70])
             out["catalog_sections"] = sections
             out["smm_categories"] = by_cat
             out["smm_platform_map"] = client._smm_platform_by_hash(smm_items)
-        sms["total_api_countries"] = total_countries
-        sms["total_api_offers"] = total_offers
+        data = await client._get_json(client._sms_url)
+        services = client._sms_services(data)
+        out["sms_first_call"] = {
+            "meta": data.get("catalog") if isinstance(data, dict) else None,
+            "services": [
+                {"code": client._sms_service_code(s),
+                 "name": s.get("name") or s.get("service_name"),
+                 "countries": len(s.get("countries") or [])}
+                for s in services
+            ],
+        }
     return JSONResponse(out)
-
 
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
