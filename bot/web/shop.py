@@ -5726,6 +5726,23 @@ async def shop_settings_sms_diag(request: Request):
             repeat[_code] = {"progression": prog,
                              "countries": sorted(seen.keys())}
         sms["countries_repeat"] = repeat
+        # Catalog sections + SMM category breakdown
+        catalog = await client._get_json(client._catalog_url)
+        sections = {}
+        if isinstance(catalog, dict):
+            for _k, _v in catalog.items():
+                sections[_k] = len(_v) if isinstance(_v, list) else type(_v).__name__
+            smm_items = [i for i in (catalog.get("smm") or []) if isinstance(i, dict)]
+            by_cat = {}
+            for _i in smm_items:
+                _c = str(_i.get("category") or "")
+                _b = by_cat.setdefault(_c, {"count": 0, "sample": []})
+                _b["count"] += 1
+                if len(_b["sample"]) < 8:
+                    _b["sample"].append(str(_i.get("name") or "")[:80])
+            out["catalog_sections"] = sections
+            out["smm_categories"] = by_cat
+            out["smm_platform_map"] = client._smm_platform_by_hash(smm_items)
         sms["total_api_countries"] = total_countries
         sms["total_api_offers"] = total_offers
     return JSONResponse(out)
