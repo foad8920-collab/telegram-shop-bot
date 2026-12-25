@@ -524,6 +524,7 @@ document.addEventListener("error", function (e) {
 }, true);
 </script>
 
+<style>#pwaInstall[hidden]{display:none!important}</style>
 <div id="pwaInstall" hidden style="position:fixed;bottom:calc(76px + env(safe-area-inset-bottom,0px));inset-inline:12px;z-index:70;background:var(--card);border:1px solid var(--gold);border-radius:14px;padding:12px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 8px 28px rgba(0,0,0,.5)">
   <span style="flex:1;font-size:14px">📱 ثبّت منصة اليمن كتطبيق على جوالك</span>
   <button type="button" id="pwaInstallBtn" class="btn" style="min-height:44px;padding:0 18px">تثبيت</button>
@@ -541,13 +542,31 @@ document.addEventListener("error", function (e) {
   if (window.matchMedia("(display-mode: standalone)").matches) return;
   try { if (localStorage.getItem("yemen-pwa-dismissed")) return; } catch (e) {}
   var deferred = null;
+  var isFirefox = /Firefox/i.test(navigator.userAgent);
+  var isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
   window.addEventListener("beforeinstallprompt", function (e) {
     e.preventDefault(); deferred = e; box.hidden = false;
   });
+  // Firefox/iOS/old phones: no install prompt event; show the banner
+  // with manual instructions instead of a dead button.
+  if (isFirefox || isIOS) {
+    box.hidden = false;
+    btn.textContent = "كيف أثبّت؟";
+  }
   btn.addEventListener("click", function () {
-    if (!deferred) return;
-    deferred.prompt();
-    deferred.userChoice.then(function () { box.hidden = true; deferred = null; });
+    if (deferred) {
+      deferred.prompt();
+      deferred.userChoice.then(function () { box.hidden = true; deferred = null; });
+      return;
+    }
+    var msg = isIOS
+      ? "اضغط زر المشاركة أسفل الشاشة ثم «إضافة إلى الشاشة الرئيسية»"
+      : "اضغط قائمة المتصفح ⋮ ثم «تثبيت» أو «إضافة إلى الشاشة الرئيسية»";
+    var note = document.createElement("div");
+    note.textContent = msg;
+    note.setAttribute("style", "position:fixed;bottom:calc(150px + env(safe-area-inset-bottom,0px));inset-inline:12px;z-index:71;background:var(--card);border:1px solid var(--gold);border-radius:12px;padding:12px 14px;font-size:15px;text-align:center;box-shadow:0 8px 28px rgba(0,0,0,.5)");
+    document.body.appendChild(note);
+    setTimeout(function () { note.remove(); }, 8000);
   });
   close.addEventListener("click", function () {
     box.hidden = true;
