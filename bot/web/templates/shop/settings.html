@@ -32,6 +32,7 @@
 <button type="button" class="set-tab" id="tabBtnGeneral" onclick="showTab('general')">الإعدادات العامة</button>
 <button type="button" class="set-tab" id="tabBtnHero" onclick="showTab('hero')">📸 إعلانات الواجهة</button>
 <a class="set-tab" href="/shop/settings/support" style="text-decoration:none;display:inline-flex;align-items:center">💬 محادثات الدعم</a>
+<a class="set-tab" href="/shop/settings/render-log" style="text-decoration:none;display:inline-flex;align-items:center">📜 سجل Render</a>
 <a class="set-tab" href="/shop/settings/sms-diag" style="text-decoration:none;display:inline-flex;align-items:center">🩺 تشخيص المزامنة</a>
 </div>
 <div id="tab-general">
@@ -58,6 +59,8 @@ function maintPreset(s){for(var i=0;i<MAINT_PRESETS.length;i++){if(MAINT_PRESETS
 <input type="text" id="support_alert_bot_token" name="support_alert_bot_token" autocomplete="off">
 <label for="support_alert_admin_id">معرف تيليجرام الذي تصله التنبيهات</label>
 <input type="text" id="support_alert_admin_id" name="support_alert_admin_id" autocomplete="off">
+<label for="render_api_key">مفتاح Render API لعرض السجل (اتركه فارغاً للإبقاء على الحالي)</label>
+<input type="text" id="render_api_key" name="render_api_key" autocomplete="off">
 </div>
 <div class="set-sec">
 <h2>شريط الإعلان</h2>

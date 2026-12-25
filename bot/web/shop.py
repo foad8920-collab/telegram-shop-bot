@@ -2009,7 +2009,7 @@ async def _site_settings_dict(session):
          "announcement_text": "", "ticker_enabled": "1",
          "visitor_total": "0", "visitor_today": "0",
          "visitor_today_date": "", "visitor_show": "0", "hero_interval": "5",
-         "support_alert_bot_token": "", "support_alert_admin_id": ""}
+         "support_alert_bot_token": "", "support_alert_admin_id": "", "render_api_key": ""}
     for name, value in rows:
         if name in d:
             d[name] = value if value is not None else ""
@@ -2285,6 +2285,9 @@ async def shop_settings_save(request: Request):
         _sai = (form.get("support_alert_admin_id") or "").strip()
         if _sai:
             await _set_site_setting(session, "support_alert_admin_id", _sai)
+        _rak = (form.get("render_api_key") or "").strip()
+        if _rak:
+            await _set_site_setting(session, "render_api_key", _rak)
         await _replace_service_buttons(session, pairs)
         await session.commit()
     return RedirectResponse("/shop/settings?saved=1", status_code=303)
@@ -5705,6 +5708,56 @@ async def shop_settings_sync_supplier(request: Request):
     return RedirectResponse("/shop/settings/sms-diag", status_code=303)
 
 
+async def shop_settings_render_log(request: Request):
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    import html as _html
+    body = ""
+    async with Database().session() as session:
+        settings = await _site_settings_dict(session)
+    key = settings.get("render_api_key") or ""
+    if not key:
+        body = "<p>الصق مفتاح Render API في الإعدادات العامة أولاً.</p>"
+    else:
+        try:
+            import aiohttp as _aio
+            headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+            async with _aio.ClientSession(headers=headers, timeout=_aio.ClientTimeout(total=25)) as _s:
+                async with _s.get("https://api.render.com/v1/services?limit=5") as _r:
+                    _svcs = await _r.json()
+                _svc = _svcs[0]["service"] if _svcs else {}
+                _sid = _svc.get("id", "")
+                _oid = (_svc.get("ownerId") or "")
+                _url = (f"https://api.render.com/v1/logs?ownerId={_oid}"
+                        f"&resource={_sid}&limit=100&direction=backward")
+                async with _s.get(_url) as _r:
+                    _data = await _r.json()
+            _lines = []
+            for _l in _data.get("logs", []):
+                _ts = str(_l.get("timestamp") or "")[:19].replace("T", " ")
+                try:
+                    _dt = datetime.fromisoformat(_ts.replace(" ", "T")).replace(tzinfo=timezone.utc)
+                    _ts = _fmt_dt(_dt)
+                except Exception:
+                    pass
+                _msg = _html.escape(str(_l.get("message") or ""))[:300]
+                _cls = "bad" if ("Error" in _msg or "Traceback" in _msg) else ""
+                _lines.append(f"<div class='{_cls}'><small>{_ts}</small><br>{_msg}</div>")
+            body = "".join(reversed(_lines)) or "<p>لا سجلات.</p>"
+        except Exception as _e:
+            body = f"<p class='bad'>تعذر جلب السجل: {_html.escape(str(_e))}</p>"
+    page = ("<!doctype html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>سجل Render</title><style>body{background:#0a0f1a;color:#eee;"
+            "font-family:system-ui;padding:14px;line-height:1.7}div{background:#111a2e;"
+            "border:1px solid #334;border-radius:10px;padding:8px 10px;margin:0 0 8px;"
+            "word-break:break-word;font-size:14px}small{color:#9fb0cc}.bad{color:#f87171}"
+            "a{color:#e8c15a}</style></head><body>"
+            "<p><a href='/shop/settings'>← الإعدادات</a></p><h3>📜 سجل Render</h3>"
+            + body + "</body></html>")
+    return HTMLResponse(page)
+
+
 async def shop_settings_sms_diag(request: Request):
     """Admin-only light sync diagnostic (no key exposure)."""
     if not _is_shop_admin(request):
@@ -6007,6 +6060,7 @@ shop_routes = [
     Route("/shop/settings/logout", shop_settings_logout, methods=["POST"]),
     Route("/shop/settings/save", shop_settings_save, methods=["POST"]),
     Route("/shop/settings/sms-diag", shop_settings_sms_diag, methods=["GET"]),
+    Route("/shop/settings/render-log", shop_settings_render_log, methods=["GET"]),
     Route("/shop/settings/sync/{supplier_id:int}", shop_settings_sync_supplier, methods=["POST"]),
     Route("/shop/settings/hero/add", shop_hero_add, methods=["POST"]),
     Route("/shop/settings/hero/interval", shop_hero_interval, methods=["POST"]),
