@@ -587,56 +587,5 @@ document.addEventListener("error", function (e) {
 })();
 </script>
 
-<button id="aiFab" type="button" aria-label="المساعد الذكي">🤖</button>
-<div id="aiPanel" hidden>
-  <div class="ai-head"><b>🤖 مساعد التسوق الذكي</b>
-  <button type="button" id="aiClose" aria-label="إغلاق">✕</button></div>
-  <div id="aiMsgs"><p class="ai-bot">أهلاً بك 👋 اسألني مثلاً: ما هي عروض الإنتاجية وإنجاز المهام؟ وسأرشح لك اشتراكات من موقعنا.</p></div>
-  <div class="ai-row">
-    <input id="aiInput" type="text" placeholder="اكتب ما تبحث عنه...">
-    <button type="button" id="aiSend">إرسال</button>
-  </div>
-</div>
-<style>
-#aiFab {position:fixed;bottom:calc(150px + env(safe-area-inset-bottom,0px));left:14px;z-index:70;width:52px;height:52px;border-radius:50%;border:0;background:#e8c15a;font-size:24px;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.4)}
-#aiPanel {position:fixed;bottom:calc(150px + env(safe-area-inset-bottom,0px));left:10px;right:10px;max-width:420px;z-index:71;background:#0f1830;color:#eee;border:1px solid #334;border-radius:18px;padding:14px;box-shadow:0 10px 40px rgba(0,0,0,.6)}
-.ai-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
-.ai-head button{background:none;border:0;color:#eee;font-size:18px;cursor:pointer;min-width:44px;min-height:44px}
-#aiMsgs {max-height:45vh;overflow:auto}
-.ai-bot{background:#16213a;border-radius:14px;padding:10px 12px;line-height:1.7;white-space:pre-wrap}
-.ai-user{background:#1d4ed8;border-radius:14px;padding:10px 12px;line-height:1.7}
-.ai-card{display:block;background:#16213a;border:1px solid #334;border-radius:14px;padding:10px 12px;margin:8px 0;color:#eee;text-decoration:none}
-.ai-card b{color:#e8c15a}
-.ai-row{display:flex;gap:8px;margin-top:10px}
-#aiInput {flex:1;min-width:0;padding:12px;border-radius:12px;border:1px solid #334;background:#16213a;color:#eee;font-size:16px}
-#aiSend {background:#e8c15a;color:#111;border:0;border-radius:12px;padding:12px 18px;font-weight:bold;cursor:pointer;min-height:48px}
-@media(min-width:901px){ #aiFab {bottom:90px} #aiPanel {bottom:90px} }
-</style>
-<script>
-(function(){
-var fab=document.getElementById('aiFab'),panel=document.getElementById('aiPanel'),
-msgs=document.getElementById('aiMsgs'),input=document.getElementById('aiInput');
-fab.onclick=function(){panel.hidden=!panel.hidden;if(!panel.hidden)input.focus();};
-document.getElementById('aiClose').onclick=function(){panel.hidden=true;};
-function add(cls,text){var p=document.createElement('p');p.className=cls;p.textContent=text;msgs.appendChild(p);msgs.scrollTop=msgs.scrollHeight;return p;}
-async function ask(){
- var q=input.value.trim();if(!q)return;input.value='';add('ai-user',q);
- var wait=add('ai-bot','أبحث لك في اشتراكاتنا... ⏳');
- try{
-  var r=await fetch('/shop/ai-ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q:q})});
-  var d=await r.json();wait.textContent=d.answer||d.error||'تعذر الرد، حاول مجدداً.';
-  (d.products||[]).forEach(function(p){
-   var a=document.createElement('a');a.className='ai-card';a.href=p.url;
-   a.innerHTML='<b></b><br><span></span>';
-   a.querySelector('b').textContent=p.name;
-   a.querySelector('span').textContent=(p.category?p.category+' • ':'')+'$'+Number(p.price).toFixed(2);
-   msgs.appendChild(a);});
- }catch(e){wait.textContent='تعذر الاتصال، حاول مجدداً.';}
- msgs.scrollTop=msgs.scrollHeight;
-}
-document.getElementById('aiSend').onclick=ask;
-input.addEventListener('keydown',function(e){if(e.key==='Enter')ask();});
-})();
-</script>
 </body>
 </html>

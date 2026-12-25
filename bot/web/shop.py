@@ -1977,8 +1977,7 @@ async def _site_settings_dict(session):
          "announcement_text": "", "ticker_enabled": "1",
          "visitor_total": "0", "visitor_today": "0",
          "visitor_today_date": "", "visitor_show": "0", "hero_interval": "5",
-         "support_alert_bot_token": "", "support_alert_admin_id": "",
-         "gemini_api_key": ""}
+         "support_alert_bot_token": "", "support_alert_admin_id": ""}
     for name, value in rows:
         if name in d:
             d[name] = value if value is not None else ""
@@ -2248,9 +2247,6 @@ async def shop_settings_save(request: Request):
         await _set_site_setting(session, "announcement_text", announcement_text)
         await _set_site_setting(session, "ticker_enabled", ticker_enabled)
         await _set_site_setting(session, "visitor_show", visitor_show)
-        _gak = (form.get("gemini_api_key") or "").strip()
-        if _gak:
-            await _set_site_setting(session, "gemini_api_key", _gak)
         _sbt = (form.get("support_alert_bot_token") or "").strip()
         if _sbt:
             await _set_site_setting(session, "support_alert_bot_token", _sbt)
@@ -5623,182 +5619,6 @@ async def shop_support_react(request: Request):
 
 
 
-_AI_INTENTS = {
-    "انتاجية": ("chatgpt", "claude", "gemini", "notion", "microsoft", "office", "perplexity"),
-    "إنتاجية": ("chatgpt", "claude", "gemini", "notion", "microsoft", "office", "perplexity"),
-    "مهام": ("notion", "chatgpt", "claude", "gemini", "todoist"),
-    "دراسة": ("chatgpt", "gemini", "claude", "coursera", "udemy", "scribd", "perplexity"),
-    "طالب": ("chatgpt", "gemini", "claude", "coursera", "udemy", "scribd", "perplexity", "notion"),
-    "مذاكرة": ("chatgpt", "gemini", "claude", "scribd", "perplexity"),
-    "بحث": ("perplexity", "chatgpt", "gemini", "claude"),
-    "جامعة": ("chatgpt", "gemini", "coursera", "udemy", "scribd"),
-    "تعليم": ("coursera", "udemy", "chatgpt", "gemini", "scribd"),
-    "تصميم": ("canva", "adobe", "figma", "capcut"),
-    "فيديو": ("capcut", "adobe", "canva"),
-    "برمجة": ("chatgpt", "claude", "cursor", "codex", "github", "gemini"),
-    "العاب": ("pubg", "free fire", "roblox", "fortnite"),
-    "ألعاب": ("pubg", "free fire", "roblox", "fortnite"),
-    "موسيقى": ("spotify", "youtube"),
-    "افلام": ("youtube", "spotify"),
-    "متابعين": ("متابعين", "followers"),
-    "مشاهدات": ("مشاهدات", "views"),
-    "ارقام": ("تفعيل",),
-    "أرقام": ("تفعيل",),
-    "ذكاء": ("chatgpt", "claude", "gemini", "perplexity", "grok"),
-    "رخيص": (),
-    "ارخص": (),
-}
-
-
-async def shop_ai_ask(request: Request):
-    """AI shopping assistant: recommends only real catalog products."""
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    question = str(body.get("q") or "").strip()[:500]
-    if not question:
-        return JSONResponse({"error": "اكتب سؤالك أولاً"}, status_code=400)
-    from sqlalchemy import text as _text
-    async with Database().session() as session:
-        rows = (await session.execute(_text(
-            "SELECT supplier_id, id, name, category, selling_price "
-            "FROM supplier_products WHERE is_visible AND is_available "
-            "AND selling_price > 0 ORDER BY selling_price ASC LIMIT 3000"
-        ))).all()
-        cfg = await _site_settings_dict(session)
-    q = _normalize_ar(question)
-    keywords = []
-    for word, kws in _AI_INTENTS.items():
-        if _normalize_ar(word) in q:
-            keywords.extend(kws)
-    _generic = {"مضمونه", "مضمون", "اشتراك", "اشتراكات", "عروض", "عرض",
-                "اريد", "ابغى", "عندي", "ماهي", "ما", "هي", "في", "من",
-                "على", "الى", "افضل", "احسن", "جيد", "رخيص", "ارخص",
-                "المستخدم", "العادي", "الخاصه", "الخاصة", "حساب", "حسابات"}
-    for token in q.split():
-        if len(token) > 2 and token not in _generic:
-            keywords.append(token)
-            keywords.extend(_SEARCH_SYNONYMS.get(token, ()))
-    scored = []
-    _want_smm = any(w in q for w in ("متابعين", "مشاهدات", "لايكات", "رشق"))
-    _want_tg = any(w in q for w in ("حسابات تيليجرام", "حساب تيليجرام", "ارقام", "أرقام", "تفعيل"))
-    _want_api = any(w in q for w in ("برمجة", "مبرمج", "api", "كود", "توكن"))
-    for sid, pid, name, cat, price in rows:
-        _cat = cat or ""
-        if not _want_smm and "زيادة متابعين" in _cat:
-            continue
-        if not _want_tg and ("حسابات تيليجرام" in _cat or "أرقام" in _cat):
-            continue
-        if not _want_api and ("api" in name.lower() or "token" in name.lower()
-                              or _cat.lower().startswith("api")):
-            continue
-        hay = _normalize_ar(f"{name} {cat or ''}")
-        score = sum(1 for kw in keywords if _normalize_ar(kw) in hay)
-        if score:
-            scored.append((score, float(price), sid, pid, name, cat))
-    if not scored:
-        # Generic question (e.g. "الاشتراكات المضمونة"): show diverse
-        # available offers instead of nothing.
-        for sid, pid, name, cat, price in rows:
-            if "زيادة متابعين" in (cat or "") or "حسابات تيليجرام" in (cat or "") or "أرقام" in (cat or ""):
-                continue
-            scored.append((1, float(price), sid, pid, name, cat))
-    scored.sort(key=lambda x: (-x[0], x[1]))
-    seen, candidates = set(), []
-    for score, price, sid, pid, name, cat in scored:
-        key = _normalize_ar(name).split()[0][:20] if name.split() else ""
-        if key in seen:
-            continue
-        seen.add(key)
-        candidates.append({"name": name, "category": cat or "",
-                           "price": price,
-                           "url": f"/shop/product/supplier/{sid}/{pid}"})
-        if len(candidates) >= 12:
-            break
-    answer = None
-    _ai_error = ""
-    api_key = (cfg.get("gemini_api_key") or "").strip()
-    if api_key and candidates:
-        try:
-            import aiohttp
-            listing = "\n".join(
-                f"{i+1}. {c['name']} | {c['category']} | ${c['price']:.2f}"
-                for i, c in enumerate(candidates))
-            prompt = (
-                "أنت مساعد تسوق في منصة اليمن الإلكترونية. "
-                "رشّح للعميل من القائمة التالية فقط، ولا تخترع منتجات أو أسعاراً. "
-                "رد بالعربية باختصار: أفضل 3 خيارات ولماذا، بأسمائها كما هي.\n"
-                f"سؤال العميل: {question}\nالمنتجات:\n{listing}")
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as client:
-                for _model in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite",
-                               "gemini-3-flash-preview"):
-                    async with client.post(
-                        "https://generativelanguage.googleapis.com/v1beta/models/"
-                        f"{_model}:generateContent",
-                        headers={"x-goog-api-key": api_key},
-                        json={"contents": [{"parts": [{"text": prompt}]}]}) as resp:
-                        _body = await resp.text()
-                        _status = resp.status
-                    _ai_error = f"{_model}: {_status} {_body[:160]}"
-                    if _status == 200:
-                        import json as _json
-                        data = _json.loads(_body)
-                        answer = (data["candidates"][0]["content"]["parts"][0]
-                                  ["text"].strip())
-                        break
-        except Exception as _e:
-            answer = None
-            _ai_error = str(_e)[:200]
-    if not answer:
-        if candidates:
-            answer = ("بناءً على طلبك، هذه أقرب الاشتراكات المتوفرة عندنا. "
-                      "اختر ما يناسبك من البطاقات التالية:")
-        else:
-            answer = ("لم أجد اشتراكاً مطابقاً تماماً. جرّب كلمات مثل: "
-                      "إنتاجية، دراسة، تصميم، برمجة، ألعاب، متابعين.")
-    _ans_low = answer.lower()
-    candidates.sort(key=lambda c: (_ans_low.find(c["name"][:18].lower())
-                                   if c["name"][:18].lower() in _ans_low else 9999))
-    return JSONResponse({"answer": answer, "products": candidates[:6],
-                         "ai": bool(api_key and answer and "بناءً" not in answer),
-                         "ai_error": _ai_error if not answer else ""})
-
-
-
-async def shop_settings_ai_test(request: Request):
-    if not _is_shop_admin(request):
-        return RedirectResponse("/shop/settings/login", status_code=303)
-    async with Database().session() as session:
-        cfg = await _site_settings_dict(session)
-    api_key = (cfg.get("gemini_api_key") or "").strip()
-    if not api_key:
-        return JSONResponse({"error": "لا يوجد مفتاح Gemini محفوظ"})
-    import aiohttp
-    results = {}
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as client:
-        try:
-            async with client.get(
-                "https://generativelanguage.googleapis.com/v1beta/models",
-                headers={"x-goog-api-key": api_key}) as resp:
-                _data = await resp.json()
-            models = [m["name"].split("/")[-1] for m in _data.get("models", [])
-                      if "generateContent" in (m.get("supportedGenerationMethods") or [])]
-        except Exception as e:
-            return JSONResponse({"error": str(e)[:200]})
-        for model in models[:25]:
-            try:
-                async with client.post(
-                    "https://generativelanguage.googleapis.com/v1beta/models/"
-                    f"{model}:generateContent",
-                    headers={"x-goog-api-key": api_key},
-                    json={"contents": [{"parts": [{"text": "قل: يعمل"}]}]}) as r:
-                    results[model] = r.status
-            except Exception as e:
-                results[model] = str(e)[:80]
-    return JSONResponse({"models": results})
-
-
 async def shop_settings_sync_supplier(request: Request):
     if not _is_shop_admin(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
@@ -6102,8 +5922,6 @@ shop_routes = [
     Route("/shop/settings/logout", shop_settings_logout, methods=["POST"]),
     Route("/shop/settings/save", shop_settings_save, methods=["POST"]),
     Route("/shop/settings/sms-diag", shop_settings_sms_diag, methods=["GET"]),
-    Route("/shop/ai-ask", shop_ai_ask, methods=["POST"]),
-    Route("/shop/settings/ai-test", shop_settings_ai_test, methods=["GET"]),
     Route("/shop/settings/sync/{supplier_id:int}", shop_settings_sync_supplier, methods=["POST"]),
     Route("/shop/settings/hero/add", shop_hero_add, methods=["POST"]),
     Route("/shop/settings/hero/interval", shop_hero_interval, methods=["POST"]),
