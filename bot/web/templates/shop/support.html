@@ -24,6 +24,7 @@
 .conv{display:flex;justify-content:space-between;gap:8px;padding:12px 14px;border:1px solid var(--card-border);border-radius:12px;margin-bottom:8px;color:var(--text);background:var(--card);min-height:48px;align-items:center}
 .unread{background:var(--red);color:#fff;border-radius:12px;padding:1px 9px;font-size:12px;font-weight:700}
 </style>
+<p><button type="button" class="btn ghost" onclick="history.back()">← رجوع للصفحة السابقة</button></p>
 <h1>{% if admin_mode %}💬 محادثات الدعم{% else %}💬 الدعم الفني{% endif %}</h1>
 {% if admin_mode %}
 {% if conversations %}

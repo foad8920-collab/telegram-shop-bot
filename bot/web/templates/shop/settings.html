@@ -21,7 +21,7 @@
 .hero-actions .btn{min-height:40px}
 .set-form input[type=number],.set-form input[type=file]{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px;margin-bottom:8px}
 </style>
-<p><a class="btn ghost" href="/shop">← رجوع إلى المتجر</a></p>
+<p><button type="button" class="btn ghost" onclick="history.back()">← رجوع للصفحة السابقة</button> <a class="btn ghost" href="/shop">المتجر</a></p>
 <h1>إعدادات المتجر</h1>
 <form method="post" action="/shop/settings/logout" style="margin-bottom:14px"><button class="btn ghost" type="submit">تسجيل الخروج</button></form>
 {% if saved %}<p class="ok">تم الحفظ</p>{% endif %}
