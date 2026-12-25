@@ -85,14 +85,25 @@ class BotRiseClient:
     async def _get_json(self, url: str) -> Any:
         if not self._session:
             raise BotRiseError("Client not initialized")
-        try:
-            async with self._session.get(url) as resp:
-                if resp.status != 200:
-                    text = await resp.text()
-                    raise BotRiseError(f"HTTP {resp.status}: {text[:200]}")
-                return await resp.json()
-        except aiohttp.ClientError as e:
-            raise BotRiseError(f"Network error: {e}") from e
+        for attempt in range(6):
+            try:
+                async with self._session.get(url) as resp:
+                    if resp.status == 429 and attempt < 5:
+                        text = await resp.text()
+                        wait = 5 * (attempt + 1)
+                        try:
+                            import json as _json
+                            wait = max(wait, int(_json.loads(text).get("retry_after") or 0))
+                        except Exception:
+                            pass
+                        await asyncio.sleep(min(wait, 60))
+                        continue
+                    if resp.status != 200:
+                        text = await resp.text()
+                        raise BotRiseError(f"HTTP {resp.status}: {text[:200]}")
+                    return await resp.json()
+            except aiohttp.ClientError as e:
+                raise BotRiseError(f"Network error: {e}") from e
 
     async def get_products(self) -> list[dict]:
         """Fetch and normalize the four sold sections."""
