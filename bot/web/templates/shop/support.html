@@ -47,6 +47,7 @@
   var err = document.getElementById("chatErr");
   var adminMode = {{ "true" if admin_mode else "false" }};
   var openUid = {{ open_uid or "null" }};
+  var seen = box.querySelectorAll(".msg").length;
   function scrollDown() { box.scrollTop = box.scrollHeight; }
   scrollDown();
   function addMsg(sender, body, time) {
@@ -72,7 +73,7 @@
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (d.ok) {
-          addMsg(adminMode ? "admin" : "customer", body, "");
+          addMsg(adminMode ? "admin" : "customer", body, ""); seen++;
           input.value = ""; err.hidden = true;
         } else {
           err.textContent = d.error || "تعذّر الإرسال، أعد المحاولة.";
@@ -85,7 +86,6 @@
       });
   });
   if (!adminMode) {
-    var seen = box.querySelectorAll(".msg").length;
     setInterval(function () {
       fetch("/shop/support/messages")
         .then(function (r) { return r.json(); })
