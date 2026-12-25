@@ -5713,14 +5713,18 @@ async def shop_ai_ask(request: Request):
                 "رد بالعربية باختصار: أفضل 3 خيارات ولماذا، بأسمائها كما هي.\n"
                 f"سؤال العميل: {question}\nالمنتجات:\n{listing}")
             async with httpx.AsyncClient(timeout=25) as client:
-                resp = await client.post(
-                    "https://generativelanguage.googleapis.com/v1beta/models/"
-                    "gemini-2.0-flash:generateContent",
-                    headers={"x-goog-api-key": api_key},
-                    json={"contents": [{"parts": [{"text": prompt}]}]})
-                data = resp.json()
-            answer = (data["candidates"][0]["content"]["parts"][0]["text"]
-                      .strip())
+                for _model in ("gemini-2.5-flash", "gemini-2.0-flash",
+                               "gemini-2.5-flash-lite"):
+                    resp = await client.post(
+                        "https://generativelanguage.googleapis.com/v1beta/models/"
+                        f"{_model}:generateContent",
+                        headers={"x-goog-api-key": api_key},
+                        json={"contents": [{"parts": [{"text": prompt}]}]})
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        answer = (data["candidates"][0]["content"]["parts"][0]
+                                  ["text"].strip())
+                        break
         except Exception:
             answer = None
     if not answer:
