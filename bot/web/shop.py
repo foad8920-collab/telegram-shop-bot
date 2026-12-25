@@ -519,7 +519,8 @@ def _local_card(sub, rates):
 
 def _is_hidden_card(card):
     """v92: مجانية services + خدمات أخرى category hidden fully."""
-    return ("مجاني" in str(card.get("name") or "")
+    return ("netflix" in str(card.get("name") or "").lower()
+            or "مجاني" in str(card.get("name") or "")
             or "خدمات أخرى" in str(card.get("category") or ""))
 
 

@@ -801,7 +801,10 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                 existing.is_available = is_available
                 # A delisted product that returns and is available again
                 # is shown again (it was hidden when it disappeared).
-                if _old_available is False and _old_visible is False and is_available:
+                if "netflix" in str(name or "").lower():
+                    existing.is_visible = False
+                    existing.is_available = False
+                elif _old_available is False and _old_visible is False and is_available:
                     existing.is_visible = True
                 existing.raw_data = product
                 existing.last_synced_at = now
