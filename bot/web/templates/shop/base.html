@@ -544,7 +544,7 @@ document.addEventListener("error", function (e) {
   if (!box || !btn) return;
   if (window.matchMedia("(display-mode: standalone)").matches) return;
   if (window.innerWidth > 900) return;  // phones only, never desktop
-  try { if (localStorage.getItem("yemen-pwa-dismissed")) return; } catch (e) {}
+  try { if (localStorage.getItem("yemen-pwa-dismissed-v2")) return; } catch (e) {}
   var deferred = null;
   var isFirefox = /Firefox/i.test(navigator.userAgent);
   var isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -574,7 +574,7 @@ document.addEventListener("error", function (e) {
   });
   close.addEventListener("click", function () {
     box.hidden = true;
-    try { localStorage.setItem("yemen-pwa-dismissed", "1"); } catch (e) {}
+    try { localStorage.setItem("yemen-pwa-dismissed-v2", "1"); } catch (e) {}
   });
 })();
 </script>
