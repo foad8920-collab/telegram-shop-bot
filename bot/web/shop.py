@@ -5682,6 +5682,11 @@ async def shop_ai_ask(request: Request):
         score = sum(1 for kw in keywords if _normalize_ar(kw) in hay)
         if score:
             scored.append((score, float(price), sid, pid, name, cat))
+    if not scored:
+        # Generic question (e.g. "الاشتراكات المضمونة"): show diverse
+        # available offers instead of nothing.
+        for sid, pid, name, cat, price in rows:
+            scored.append((1, float(price), sid, pid, name, cat))
     scored.sort(key=lambda x: (-x[0], x[1]))
     seen, candidates = set(), []
     for score, price, sid, pid, name, cat in scored:
