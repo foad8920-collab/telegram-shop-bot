@@ -5683,11 +5683,15 @@ async def shop_ai_ask(request: Request):
     scored = []
     _want_smm = any(w in q for w in ("متابعين", "مشاهدات", "لايكات", "رشق"))
     _want_tg = any(w in q for w in ("حسابات تيليجرام", "حساب تيليجرام", "ارقام", "أرقام", "تفعيل"))
+    _want_api = any(w in q for w in ("برمجة", "مبرمج", "api", "كود", "توكن"))
     for sid, pid, name, cat, price in rows:
         _cat = cat or ""
         if not _want_smm and "زيادة متابعين" in _cat:
             continue
         if not _want_tg and ("حسابات تيليجرام" in _cat or "أرقام" in _cat):
+            continue
+        if not _want_api and ("api" in name.lower() or "token" in name.lower()
+                              or _cat.lower().startswith("api")):
             continue
         hay = _normalize_ar(f"{name} {cat or ''}")
         score = sum(1 for kw in keywords if _normalize_ar(kw) in hay)
@@ -5753,6 +5757,9 @@ async def shop_ai_ask(request: Request):
         else:
             answer = ("لم أجد اشتراكاً مطابقاً تماماً. جرّب كلمات مثل: "
                       "إنتاجية، دراسة، تصميم، برمجة، ألعاب، متابعين.")
+    _ans_low = answer.lower()
+    candidates.sort(key=lambda c: (_ans_low.find(c["name"][:18].lower())
+                                   if c["name"][:18].lower() in _ans_low else 9999))
     return JSONResponse({"answer": answer, "products": candidates[:6],
                          "ai": bool(api_key and answer and "بناءً" not in answer),
                          "ai_error": _ai_error if not answer else ""})
