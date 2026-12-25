@@ -92,7 +92,7 @@ function maintPreset(s){for(var i=0;i<MAINT_PRESETS.length;i++){if(MAINT_PRESETS
 </div>
 <div id="tab-hero" hidden>
 <div class="set-sec">
-<h2>📸 إعلانات الواجهة (حتى 6 صور)</h2>
+<h2>📸 إعلانات الواجهة (حتى 15 صورة)</h2>
 <p style="color:var(--muted);font-size:14px">تظهر في أعلى واجهة المتجر صورةً صورة وتتبدل بانزلاق. بلا صور لا يظهر السلايدر أبداً. أفضل مقاس: عريض 1600×700 تقريباً، والحجم حتى 3 ميغابايت.</p>
 <form class="set-form" method="post" action="/shop/settings/hero/interval">
 <label for="hero_interval">مدة ظهور كل صورة (ثوانٍ) — المدة العامة</label>
@@ -104,15 +104,16 @@ function maintPreset(s){for(var i=0;i<MAINT_PRESETS.length;i++){if(MAINT_PRESETS
 <div class="hero-item">
 <img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}">
 <div class="hero-fields">
-<form class="set-form" method="post" enctype="multipart/form-data" action="/shop/settings/hero/{{ sl.id }}/update">
+<button class="btn" type="button" onclick="var f=document.getElementById('heroEdit{{ sl.id }}');f.hidden=!f.hidden">✏️ تعديل</button>
+<form class="set-form" id="heroEdit{{ sl.id }}" hidden method="post" enctype="multipart/form-data" action="/shop/settings/hero/{{ sl.id }}/update">
+<label>استبدال الصورة (اختياري)</label>
+<input type="file" name="image" accept="image/png,image/jpeg,image/webp,image/gif">
 <label>عنوان الصورة (اختياري)</label>
 <input type="text" name="title" value="{{ sl.title }}" maxlength="120">
 <label>رابط عند الضغط عليها (اختياري — منتج أو قسم)</label>
 <input type="text" name="link_url" value="{{ sl.link_url }}" placeholder="/shop?q=Gemini">
 <label>مدة ظهور هذه الصورة بالثواني (0 = المدة العامة)</label>
 <input type="number" name="duration_sec" min="0" max="60" value="{{ sl.duration_sec }}">
-<label>صورة الجوال (مربعة 1080×1080 — تظهر على الجوال فقط{% if sl.has_mobile %}، موجودة حالياً{% endif %})</label>
-<input type="file" name="mobile_image" accept="image/png,image/jpeg,image/webp,image/gif">
 <label><input type="checkbox" name="is_active" value="1"{% if sl.is_active %} checked{% endif %}> ظاهرة في الواجهة</label>
 <div class="hero-actions"><button class="btn" type="submit">حفظ</button></div>
 </form>
@@ -125,14 +126,12 @@ function maintPreset(s){for(var i=0;i<MAINT_PRESETS.length;i++){if(MAINT_PRESETS
 </div>
 </div>
 {% endfor %}
-{% if hero_slides|length < 6 %}
+{% if hero_slides|length < 15 %}
 <div class="set-sec">
-<h2>إضافة صورة جديدة ({{ hero_slides|length }}/6)</h2>
+<h2>إضافة صورة جديدة ({{ hero_slides|length }}/15)</h2>
 <form class="set-form" method="post" action="/shop/settings/hero/add" enctype="multipart/form-data">
-<label>الصورة</label>
+<label>الصورة (مربعة 1080×1080 — مناسبة للجوال والكمبيوتر)</label>
 <input type="file" name="image" accept="image/png,image/jpeg,image/webp,image/gif" required>
-<label>صورة الجوال (مربعة 1080×1080 — اختيارية، تظهر على الجوال فقط)</label>
-<input type="file" name="mobile_image" accept="image/png,image/jpeg,image/webp,image/gif">
 <label>عنوان الصورة (اختياري)</label>
 <input type="text" name="title" maxlength="120" placeholder="مثال: عروض Gemini">
 <label>رابط عند الضغط عليها (اختياري)</label>
@@ -143,7 +142,7 @@ function maintPreset(s){for(var i=0;i<MAINT_PRESETS.length;i++){if(MAINT_PRESETS
 </form>
 </div>
 {% else %}
-<p class="ok">عندك 6 صور — هذا الحد الأقصى. احذف واحدة لإضافة غيرها.</p>
+<p class="ok">عندك 15 صورة — هذا الحد الأقصى. احذف واحدة لإضافة غيرها.</p>
 {% endif %}
 </div>
 <script>

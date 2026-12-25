@@ -13,7 +13,7 @@
 .hero-view{overflow:hidden;direction:rtl}
 .hero-track{display:flex;transition:transform .55s ease}
 .hero-slide{flex:0 0 100%;min-width:0}
-.hero-slide img {display:block;width:100%;aspect-ratio:1600/704;object-fit:contain}
+.hero-slide img {display:block;width:100%;aspect-ratio:16/7;object-fit:cover;object-position:center}
 @media(max-width:700px){ .hero-slide img {aspect-ratio:1/1;object-fit:cover} }
 .hero-btn{position:absolute;top:50%;transform:translateY(-50%);width:42px;height:42px;border-radius:50%;border:0;background:rgba(10,16,28,.62);color:#fff;font-size:22px;line-height:1;cursor:pointer;z-index:2}
 .hero-prev{inset-inline-start:8px}.hero-next{inset-inline-end:8px}
@@ -27,8 +27,8 @@
   <div class="hero-view"><div class="hero-track" id="heroTrack">
   {% for sl in hero_slides %}
     <div class="hero-slide" data-duration="{{ sl.duration_sec or 0 }}">
-      {% if sl.link_url %}<a href="{{ sl.link_url }}">{% if sl.has_mobile %}<picture><source media="(max-width:700px)" srcset="/shop/hero-img/{{ sl.id }}?m=1"><img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}></picture>{% else %}<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>{% endif %}</a>
-      {% else %}{% if sl.has_mobile %}<picture><source media="(max-width:700px)" srcset="/shop/hero-img/{{ sl.id }}?m=1"><img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}></picture>{% else %}<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>{% endif %}{% endif %}
+      {% if sl.link_url %}<a href="{{ sl.link_url }}"><img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>></picture>{% else %}<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>{% endif %}</a>
+      {% else %}<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>></picture>{% else %}<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}" {% if not loop.first %}loading="lazy"{% endif %}>{% endif %}{% endif %}
     </div>
   {% endfor %}
   </div></div>
