@@ -2385,7 +2385,7 @@ async def shop_hero_toggle(request: Request):
     async with Database().session() as session:
         await _ensure_site_tables(session)
         await session.execute(
-            text("UPDATE site_hero_slides SET is_active = NOT is_active WHERE id = :id"),
+            text("UPDATE site_hero_slides SET is_active = 1 - is_active WHERE id = :id"),
             {"id": request.path_params["slide_id"]})
         await session.commit()
     return _hero_redirect()
