@@ -1395,6 +1395,11 @@ async def shop_folders(request: Request):
                 ]
             folder_cards = _merged_folder_cards(
                 child_folders, subtree, supplier_id)
+            # v93: خدمات أخرى folder hidden completely (user decision);
+            # its products are already skipped by sync (v92).
+            folder_cards = [
+                c for c in folder_cards
+                if "خدمات أخرى" not in str(c.get("name") or "")]
             product_cards, pagination = [], None
             # v77: search covers the whole subtree (root search covers
             # every folder, and a folder-name match like واتساب pulls
