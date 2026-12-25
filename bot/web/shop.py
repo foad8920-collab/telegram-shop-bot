@@ -5731,7 +5731,11 @@ async def shop_settings_sms_diag(request: Request):
         return JSONResponse({**out, "error": "supplier 8 not found"})
     from bot.misc.services.bot_rise import BotRiseClient
     async with BotRiseClient(row[0] or "", row[1] or "") as client:
-        catalog = await client._get_json(client._catalog_url)
+        try:
+            catalog = await client._get_json(client._catalog_url)
+        except Exception as _e:
+            catalog = {}
+            out["catalog_error"] = str(_e)[:300]
         sections = {}
         if isinstance(catalog, dict):
             for _k, _v in catalog.items():
@@ -5747,7 +5751,11 @@ async def shop_settings_sms_diag(request: Request):
             out["catalog_sections"] = sections
             out["smm_categories"] = by_cat
             out["smm_platform_map"] = client._smm_platform_by_hash(smm_items)
-        data = await client._get_json(client._sms_url)
+        try:
+            data = await client._get_json(client._sms_url)
+        except Exception as _e:
+            data = {}
+            out["sms_error"] = str(_e)[:300]
         services = client._sms_services(data)
         out["sms_first_call"] = {
             "meta": data.get("catalog") if isinstance(data, dict) else None,
