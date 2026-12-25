@@ -50,7 +50,7 @@ from sqlalchemy import desc, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import noload, selectinload
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 from starlette.templating import Jinja2Templates
 
@@ -5634,6 +5634,17 @@ async def shop_settings_sms_diag(request: Request):
         for prefix, total, visible in counts:
             if total > 1 or visible:
                 out["db_supplier8"][prefix] = {"total": total, "visible": visible}
+        sups = (await session.execute(_text(
+            "SELECT s.id, s.name, s.is_active, count(p.id), "
+            "count(p.id) FILTER (WHERE p.is_visible), "
+            "count(p.id) FILTER (WHERE p.is_available), max(p.updated_at) "
+            "FROM suppliers s LEFT JOIN supplier_products p ON p.supplier_id = s.id "
+            "GROUP BY s.id, s.name, s.is_active ORDER BY s.id"
+        ))).all()
+        out["suppliers"] = [
+            {"id": r[0], "name": r[1], "active": bool(r[2]), "total": r[3],
+             "visible": r[4], "available": r[5], "updated": str(r[6] or "")[:16]}
+            for r in sups]
     if not row:
         return JSONResponse({**out, "error": "supplier 8 not found"})
     from bot.misc.services.bot_rise import BotRiseClient
@@ -5665,7 +5676,46 @@ async def shop_settings_sms_diag(request: Request):
                 for s in services
             ],
         }
-    return JSONResponse(out)
+    if request.query_params.get("format") == "json":
+        return JSONResponse(out)
+    rows = "".join(
+        f"<tr><td>{k}</td><td>{v['total']}</td><td>{v['visible']}</td></tr>"
+        for k, v in out["db_supplier8"].items())
+    cats = "".join(
+        f"<tr><td>{k or 'واتساب'}</td><td>{v['count']}</td>"
+        f"<td>{out.get('smm_platform_map', {}).get(k, '')}</td></tr>"
+        for k, v in out.get("smm_categories", {}).items())
+    secs = "".join(
+        f"<tr><td>{k}</td><td>{v}</td></tr>"
+        for k, v in out.get("catalog_sections", {}).items())
+    sms = out.get("sms_first_call", {})
+    svcs = "".join(
+        f"<tr><td>{s['name']}</td><td>{s['countries']}</td></tr>"
+        for s in sms.get("services", []))
+    sup_rows = "".join(
+        f"<tr><td>{s['id']} - {s['name']}</td>"
+        f"<td>{'مفعّل' if s['active'] else 'متوقف'}</td><td>{s['total']}</td>"
+        f"<td>{s['visible']}</td><td>{s['available']}</td><td>{s['updated']}</td></tr>"
+        for s in out.get("suppliers", []))
+    html = f"""<!DOCTYPE html><html lang="ar" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>تشخيص المزامنة</title><style>
+body{{font-family:sans-serif;background:#0a0f1a;color:#eee;padding:16px;margin:0}}
+h2{{color:#e8c15a}}table{{width:100%;border-collapse:collapse;margin:8px 0 20px}}
+td,th{{border:1px solid #334;padding:8px;text-align:right}}
+a{{color:#e8c15a}}nav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}}nav a{{background:#16213a;padding:12px 16px;border-radius:12px;text-decoration:none;min-height:24px}}.wrap{{max-width:1000px;margin:auto}}</style></head><body><div class=wrap>
+<nav><a href="/shop">🏠 المتجر</a><a href="/shop/settings">⚙️ الإعدادات</a><a href="/shop/settings/support">💬 محادثات الدعم</a><a href="/shop/settings">📸 إعلانات الواجهة</a><a href="/shop/settings/sms-diag">🩺 تشخيص المزامنة</a></nav>
+<h2>🩺 تشخيص مزامنة المورد 8</h2>
+<h3>كل الموردين عندنا</h3><table>
+<tr><th>المورد</th><th>الحالة</th><th>إجمالي</th><th>ظاهر</th><th>متوفر</th><th>آخر تحديث</th></tr>
+{sup_rows}</table>
+<h3>تفصيل المورد 8 (Bot Rise) حسب القسم</h3><table>{rows}</table>
+<h3>أقسام كتالوج المورد</h3><table>{secs}</table>
+<h3>فئات زيادة المتابعين وتصنيفنا لها</h3><table>{cats}</table>
+<h3>أرقام التفعيل — أول استدعاء</h3>
+<p>حالة الكتالوج: {sms.get('meta')}</p><table>{svcs}</table>
+</div></body></html>"""
+    return HTMLResponse(html)
 
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
