@@ -1974,7 +1974,8 @@ async def _site_settings_dict(session):
          "announcement_text": "", "ticker_enabled": "1",
          "visitor_total": "0", "visitor_today": "0",
          "visitor_today_date": "", "visitor_show": "0", "hero_interval": "5",
-         "support_alert_bot_token": "", "support_alert_admin_id": ""}
+         "support_alert_bot_token": "", "support_alert_admin_id": "",
+         "gemini_api_key": ""}
     for name, value in rows:
         if name in d:
             d[name] = value if value is not None else ""
@@ -2244,6 +2245,9 @@ async def shop_settings_save(request: Request):
         await _set_site_setting(session, "announcement_text", announcement_text)
         await _set_site_setting(session, "ticker_enabled", ticker_enabled)
         await _set_site_setting(session, "visitor_show", visitor_show)
+        _gak = (form.get("gemini_api_key") or "").strip()
+        if _gak:
+            await _set_site_setting(session, "gemini_api_key", _gak)
         _sbt = (form.get("support_alert_bot_token") or "").strip()
         if _sbt:
             await _set_site_setting(session, "support_alert_bot_token", _sbt)
@@ -5615,6 +5619,108 @@ async def shop_support_react(request: Request):
     return JSONResponse({"ok": True, "reaction": emoji})
 
 
+
+_AI_INTENTS = {
+    "انتاجية": ("chatgpt", "claude", "gemini", "notion", "microsoft", "office", "perplexity"),
+    "إنتاجية": ("chatgpt", "claude", "gemini", "notion", "microsoft", "office", "perplexity"),
+    "مهام": ("notion", "chatgpt", "claude", "gemini", "todoist"),
+    "دراسة": ("chatgpt", "gemini", "claude", "coursera", "udemy", "scribd", "perplexity"),
+    "تعليم": ("coursera", "udemy", "chatgpt", "gemini", "scribd"),
+    "تصميم": ("canva", "adobe", "figma", "capcut"),
+    "فيديو": ("capcut", "adobe", "canva"),
+    "برمجة": ("chatgpt", "claude", "cursor", "codex", "github", "gemini"),
+    "العاب": ("pubg", "free fire", "roblox", "fortnite"),
+    "ألعاب": ("pubg", "free fire", "roblox", "fortnite"),
+    "موسيقى": ("spotify", "youtube"),
+    "افلام": ("youtube", "spotify"),
+    "متابعين": ("متابعين", "followers"),
+    "مشاهدات": ("مشاهدات", "views"),
+    "ارقام": ("تفعيل",),
+    "أرقام": ("تفعيل",),
+    "ذكاء": ("chatgpt", "claude", "gemini", "perplexity", "grok"),
+    "رخيص": (),
+    "ارخص": (),
+}
+
+
+async def shop_ai_ask(request: Request):
+    """AI shopping assistant: recommends only real catalog products."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    question = str(body.get("q") or "").strip()[:500]
+    if not question:
+        return JSONResponse({"error": "اكتب سؤالك أولاً"}, status_code=400)
+    from sqlalchemy import text as _text
+    async with Database().session() as session:
+        rows = (await session.execute(_text(
+            "SELECT supplier_id, id, name, category, selling_price "
+            "FROM supplier_products WHERE is_visible AND is_available "
+            "AND selling_price > 0 ORDER BY selling_price ASC LIMIT 3000"
+        ))).all()
+        cfg = await _site_settings_dict(session)
+    q = _normalize_ar(question)
+    keywords = []
+    for word, kws in _AI_INTENTS.items():
+        if _normalize_ar(word) in q:
+            keywords.extend(kws)
+    for token in q.split():
+        if len(token) > 2:
+            keywords.append(token)
+            keywords.extend(_SEARCH_SYNONYMS.get(token, ()))
+    scored = []
+    for sid, pid, name, cat, price in rows:
+        hay = _normalize_ar(f"{name} {cat or ''}")
+        score = sum(1 for kw in keywords if _normalize_ar(kw) in hay)
+        if score:
+            scored.append((score, float(price), sid, pid, name, cat))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    seen, candidates = set(), []
+    for score, price, sid, pid, name, cat in scored:
+        key = _normalize_ar(name)[:40]
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append({"name": name, "category": cat or "",
+                           "price": price,
+                           "url": f"/shop/product/supplier/{sid}/{pid}"})
+        if len(candidates) >= 12:
+            break
+    answer = None
+    api_key = (cfg.get("gemini_api_key") or "").strip()
+    if api_key and candidates:
+        try:
+            import httpx
+            listing = "\n".join(
+                f"{i+1}. {c['name']} | {c['category']} | ${c['price']:.2f}"
+                for i, c in enumerate(candidates))
+            prompt = (
+                "أنت مساعد تسوق في منصة اليمن الإلكترونية. "
+                "رشّح للعميل من القائمة التالية فقط، ولا تخترع منتجات أو أسعاراً. "
+                "رد بالعربية باختصار: أفضل 3 خيارات ولماذا، بأسمائها كما هي.\n"
+                f"سؤال العميل: {question}\nالمنتجات:\n{listing}")
+            async with httpx.AsyncClient(timeout=25) as client:
+                resp = await client.post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/"
+                    "gemini-2.0-flash:generateContent",
+                    headers={"x-goog-api-key": api_key},
+                    json={"contents": [{"parts": [{"text": prompt}]}]})
+                data = resp.json()
+            answer = (data["candidates"][0]["content"]["parts"][0]["text"]
+                      .strip())
+        except Exception:
+            answer = None
+    if not answer:
+        if candidates:
+            answer = ("بناءً على طلبك، هذه أقرب الاشتراكات المتوفرة عندنا. "
+                      "اختر ما يناسبك من البطاقات التالية:")
+        else:
+            answer = ("لم أجد اشتراكاً مطابقاً تماماً. جرّب كلمات مثل: "
+                      "إنتاجية، دراسة، تصميم، برمجة، ألعاب، متابعين.")
+    return JSONResponse({"answer": answer, "products": candidates[:6]})
+
+
 async def shop_settings_sync_supplier(request: Request):
     if not _is_shop_admin(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
@@ -5918,6 +6024,7 @@ shop_routes = [
     Route("/shop/settings/logout", shop_settings_logout, methods=["POST"]),
     Route("/shop/settings/save", shop_settings_save, methods=["POST"]),
     Route("/shop/settings/sms-diag", shop_settings_sms_diag, methods=["GET"]),
+    Route("/shop/ai-ask", shop_ai_ask, methods=["POST"]),
     Route("/shop/settings/sync/{supplier_id:int}", shop_settings_sync_supplier, methods=["POST"]),
     Route("/shop/settings/hero/add", shop_hero_add, methods=["POST"]),
     Route("/shop/settings/hero/interval", shop_hero_interval, methods=["POST"]),
