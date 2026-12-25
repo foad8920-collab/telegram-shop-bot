@@ -5645,6 +5645,21 @@ async def shop_settings_sms_diag(request: Request):
             {"id": r[0], "name": r[1], "active": bool(r[2]), "total": r[3],
              "visible": r[4], "available": r[5], "updated": str(r[6] or "")[:16]}
             for r in sups]
+        det = (await session.execute(_text(
+            "SELECT supplier_id, split_part(external_id, '-', 1) AS prefix, "
+            "count(*), count(*) FILTER (WHERE is_visible), "
+            "count(*) FILTER (WHERE is_available), "
+            "min(selling_price), max(selling_price) "
+            "FROM supplier_products GROUP BY supplier_id, prefix "
+            "ORDER BY supplier_id, prefix"
+        ))).all()
+        out["supplier_detail"] = {}
+        for r in det:
+            if r[2] > 1 or r[3]:
+                out["supplier_detail"].setdefault(str(r[0]), []).append(
+                    {"section": r[1], "total": r[2], "visible": r[3],
+                     "available": r[4], "min_price": str(r[5] or ""),
+                     "max_price": str(r[6] or "")})
     if not row:
         return JSONResponse({**out, "error": "supplier 8 not found"})
     from bot.misc.services.bot_rise import BotRiseClient
@@ -5692,6 +5707,17 @@ async def shop_settings_sms_diag(request: Request):
     svcs = "".join(
         f"<tr><td>{s['name']}</td><td>{s['countries']}</td></tr>"
         for s in sms.get("services", []))
+    names = {str(s["id"]): s["name"] for s in out.get("suppliers", [])}
+    detail_html = ""
+    for sid, sections in out.get("supplier_detail", {}).items():
+        srows = "".join(
+            f"<tr><td>{x['section']}</td><td>{x['total']}</td><td>{x['visible']}</td>"
+            f"<td>{x['available']}</td><td>{x['min_price']}</td><td>{x['max_price']}</td></tr>"
+            for x in sections)
+        detail_html += (
+            f"<h3>المورد {sid} - {names.get(sid, '')}</h3><table>"
+            "<tr><th>القسم</th><th>إجمالي</th><th>ظاهر</th><th>متوفر</th>"
+            f"<th>أقل سعر $</th><th>أعلى سعر $</th></tr>{srows}</table>")
     sup_rows = "".join(
         f"<tr><td>{s['id']} - {s['name']}</td>"
         f"<td>{'مفعّل' if s['active'] else 'متوقف'}</td><td>{s['total']}</td>"
@@ -5709,7 +5735,7 @@ a{{color:#e8c15a}}nav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}}n
 <h3>كل الموردين عندنا</h3><table>
 <tr><th>المورد</th><th>الحالة</th><th>إجمالي</th><th>ظاهر</th><th>متوفر</th><th>آخر تحديث</th></tr>
 {sup_rows}</table>
-<h3>تفصيل المورد 8 (Bot Rise) حسب القسم</h3><table>{rows}</table>
+{detail_html}
 <h3>أقسام كتالوج المورد</h3><table>{secs}</table>
 <h3>فئات زيادة المتابعين وتصنيفنا لها</h3><table>{cats}</table>
 <h3>أرقام التفعيل — أول استدعاء</h3>
