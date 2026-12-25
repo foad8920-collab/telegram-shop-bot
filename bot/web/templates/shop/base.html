@@ -524,7 +524,7 @@ document.addEventListener("error", function (e) {
 }, true);
 </script>
 
-<style>#pwaInstall[hidden]{display:none!important}</style>
+<style>#pwaInstall[hidden]{display:none!important}@media(min-width:901px){#pwaInstall{display:none!important}}</style>
 <div id="pwaInstall" hidden style="position:fixed;bottom:calc(76px + env(safe-area-inset-bottom,0px));inset-inline:12px;z-index:70;background:var(--card);border:1px solid var(--gold);border-radius:14px;padding:12px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 8px 28px rgba(0,0,0,.5)">
   <span style="flex:1;font-size:14px">📱 ثبّت منصة اليمن كتطبيق على جوالك</span>
   <button type="button" id="pwaInstallBtn" class="btn" style="min-height:44px;padding:0 18px">تثبيت</button>
@@ -540,6 +540,7 @@ document.addEventListener("error", function (e) {
   var close = document.getElementById("pwaInstallClose");
   if (!box || !btn) return;
   if (window.matchMedia("(display-mode: standalone)").matches) return;
+  if (window.innerWidth > 900) return;  // phones only, never desktop
   try { if (localStorage.getItem("yemen-pwa-dismissed")) return; } catch (e) {}
   var deferred = null;
   var isFirefox = /Firefox/i.test(navigator.userAgent);
