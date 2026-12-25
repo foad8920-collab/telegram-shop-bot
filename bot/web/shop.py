@@ -5834,13 +5834,16 @@ body{{font-family:sans-serif;background:#0a0f1a;color:#eee;padding:16px;margin:0
 h2{{color:#e8c15a}}table{{width:100%;border-collapse:collapse;margin:8px 0 20px}}
 td,th{{border:1px solid #334;padding:8px;text-align:right}}
 a{{color:#e8c15a}}nav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}}nav a{{background:#16213a;padding:12px 16px;border-radius:12px;text-decoration:none;min-height:24px}}.wrap{{max-width:1000px;margin:auto}}.tabs{{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}}.tab{{background:#16213a;color:#eee;border:1px solid #334;padding:12px 16px;border-radius:12px;cursor:pointer;min-height:44px}}.tab.active{{background:#e8c15a;color:#111;font-weight:bold}}.cards{{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}}.cards div{{background:#16213a;border-radius:12px;padding:10px 14px;text-align:center}}.cards b{{display:block;font-size:20px;color:#e8c15a}}.ok{{color:#4ade80}}.warn{{color:#facc15}}.bad{{color:#f87171}}.psearch{{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;border:1px solid #334;background:#16213a;color:#eee;font-size:16px}}.filters{{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}}.syncbtn{{background:#e8c15a;color:#111;border:0;padding:12px 18px;border-radius:12px;min-height:44px;font-weight:bold;cursor:pointer;margin:8px 0}}.filters button{{background:#16213a;color:#eee;border:1px solid #334;padding:10px 14px;border-radius:12px;min-height:44px;cursor:pointer}}@media(max-width:700px){{body{{padding:10px}}table,thead,tbody,tr,td,th{{display:block;width:100%;box-sizing:border-box}}tr{{background:#111a2e;border:1px solid #334;border-radius:14px;margin:0 0 10px;padding:8px}}th{{display:none}}td{{border:0;padding:5px 6px;word-break:break-word}}td:first-child{{font-weight:bold;color:#e8c15a;font-size:16px}}nav a,.tab,.filters button{{flex:1 1 42%;text-align:center}}.cards div{{flex:1 1 28%}}}}</style></head><body><div class=wrap>
-<nav><a href="/shop">🏠 المتجر</a><a href="/shop/settings">⚙️ الإعدادات</a><a href="/shop/settings/support">💬 محادثات الدعم</a><a href="/shop/settings">📸 إعلانات الواجهة</a><a href="/shop/settings/sms-diag">🩺 تشخيص المزامنة</a></nav>
+<nav><a href="#" onclick="history.back();return false">← رجوع للصفحة السابقة</a><a href="/shop">🏠 المتجر</a><a href="/shop/settings">⚙️ الإعدادات</a><a href="/shop/settings/support">💬 محادثات الدعم</a><a href="/shop/settings">📸 إعلانات الواجهة</a><a href="/shop/settings/sms-diag">🩺 تشخيص المزامنة</a></nav>
 <h2>🩺 تشخيص مزامنة الموردين</h2>
 <div class="tabs">{tab_btns}</div><section class="panel" id="tab-all"><h3>كل الموردين عندنا</h3><table>
 <tr><th>المورد</th><th>الحالة</th><th>إجمالي</th><th>ظاهر</th><th>متوفر</th><th>آخر تحديث</th></tr>
 {sup_rows}</table>
 </section>{detail_html}
-</div><script>
+</div><button id="toTop" onclick="window.scrollTo({{top:0,behavior:'smooth'}})"
+style="position:fixed;bottom:18px;left:18px;width:52px;height:52px;border-radius:50%;
+border:0;background:#e8c15a;color:#111;font-size:22px;cursor:pointer;z-index:99">↑</button>
+<script>
 function showTab(id,btn){{document.querySelectorAll('.panel').forEach(function(e){{e.hidden=true}});
 var el=document.getElementById('tab-'+id);if(el)el.hidden=false;
 document.querySelectorAll('.tab').forEach(function(e){{e.classList.remove('active')}});
