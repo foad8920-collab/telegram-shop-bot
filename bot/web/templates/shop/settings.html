@@ -1,5 +1,7 @@
 {% extends "shop/base.html" %}
 {% block content %}
+<script>document.querySelector('link[rel=manifest]').href='/shop/manifest.webmanifest?app=settings';</script>
+
 <style>
 .set-form input[type=text],.set-form textarea,.set-form select{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px;margin-bottom:8px}
 [data-theme="light"] .set-form input[type=text],[data-theme="light"] .set-form textarea{background:#fff}
