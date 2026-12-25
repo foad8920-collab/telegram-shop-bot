@@ -5653,6 +5653,12 @@ async def shop_settings_sms_diag(request: Request):
             "FROM supplier_products GROUP BY supplier_id, prefix "
             "ORDER BY supplier_id, prefix"
         ))).all()
+        try:
+            loc = (await session.execute(_text(
+                "SELECT count(*) FROM local_subscriptions"))).scalar()
+        except Exception:
+            loc = None
+        out["local_subscriptions"] = loc
         out["supplier_detail"] = {}
         for r in det:
             if r[2] > 1 or r[3]:
@@ -5713,6 +5719,11 @@ async def shop_settings_sms_diag(request: Request):
     for s in out.get("suppliers", []):
         tab_btns += (f'<button class="tab" onclick="showTab(\'s{s["id"]}\',this)">'
                      f'{s["id"]} - {s["name"]}</button>')
+    extras = (
+        "<h3>أقسام كتالوج Bot Rise عند المورد</h3><table>" + secs + "</table>"
+        "<h3>فئات زيادة المتابعين وتصنيفنا لها</h3><table>" + cats + "</table>"
+        "<h3>أرقام التفعيل — أول استدعاء</h3><p>حالة الكتالوج: "
+        + str(sms.get("meta")) + "</p><table>" + svcs + "</table>")
     for sid, sections in out.get("supplier_detail", {}).items():
         srows = "".join(
             f"<tr><td>{x['section']}</td><td>{x['total']}</td><td>{x['visible']}</td>"
@@ -5722,7 +5733,15 @@ async def shop_settings_sms_diag(request: Request):
             f'<section class="panel" id="tab-s{sid}" hidden>'
             f"<h3>المورد {sid} - {names.get(sid, '')}</h3><table>"
             "<tr><th>القسم</th><th>إجمالي</th><th>ظاهر</th><th>متوفر</th>"
-            f"<th>أقل سعر $</th><th>أعلى سعر $</th></tr>{srows}</table></section>")
+            f"<th>أقل سعر $</th><th>أعلى سعر $</th></tr>{srows}</table>"
+            + (extras if sid == "8" else "") + "</section>")
+    for s in out.get("suppliers", []):
+        if str(s["id"]) not in out.get("supplier_detail", {}):
+            detail_html += (
+                f'<section class="panel" id="tab-s{s["id"]}" hidden>'
+                f"<h3>المورد {s['id']} - {s['name']}</h3>"
+                f"<p>اشتراكات المميزة المحلية: {out.get('local_subscriptions')}</p>"
+                "</section>")
     sup_rows = "".join(
         f"<tr><td>{s['id']} - {s['name']}</td>"
         f"<td>{'مفعّل' if s['active'] else 'متوقف'}</td><td>{s['total']}</td>"
@@ -5736,14 +5755,11 @@ h2{{color:#e8c15a}}table{{width:100%;border-collapse:collapse;margin:8px 0 20px}
 td,th{{border:1px solid #334;padding:8px;text-align:right}}
 a{{color:#e8c15a}}nav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}}nav a{{background:#16213a;padding:12px 16px;border-radius:12px;text-decoration:none;min-height:24px}}.wrap{{max-width:1000px;margin:auto}}.tabs{{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}}.tab{{background:#16213a;color:#eee;border:1px solid #334;padding:12px 16px;border-radius:12px;cursor:pointer;min-height:44px}}.tab.active{{background:#e8c15a;color:#111;font-weight:bold}}</style></head><body><div class=wrap>
 <nav><a href="/shop">🏠 المتجر</a><a href="/shop/settings">⚙️ الإعدادات</a><a href="/shop/settings/support">💬 محادثات الدعم</a><a href="/shop/settings">📸 إعلانات الواجهة</a><a href="/shop/settings/sms-diag">🩺 تشخيص المزامنة</a></nav>
-<h2>🩺 تشخيص مزامنة المورد 8</h2>
+<h2>🩺 تشخيص مزامنة الموردين</h2>
 <div class="tabs">{tab_btns}</div><section class="panel" id="tab-all"><h3>كل الموردين عندنا</h3><table>
 <tr><th>المورد</th><th>الحالة</th><th>إجمالي</th><th>ظاهر</th><th>متوفر</th><th>آخر تحديث</th></tr>
 {sup_rows}</table>
-</section>{detail_html}<table>{secs}</table>
-<h3>فئات زيادة المتابعين وتصنيفنا لها</h3><table>{cats}</table>
-<h3>أرقام التفعيل — أول استدعاء</h3>
-<p>حالة الكتالوج: {sms.get('meta')}</p><table>{svcs}</table>
+</section>{detail_html}
 </div><script>
 function showTab(id,btn){{document.querySelectorAll('.panel').forEach(function(e){{e.hidden=true}});
 var el=document.getElementById('tab-'+id);if(el)el.hidden=false;
