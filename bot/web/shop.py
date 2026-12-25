@@ -131,7 +131,10 @@ _SEARCH_SYNONYMS = {
     "فري": ("freefire",), "روبلوكس": ("roblox",), "roblox": ("روبلوكس",),
     "فورتنايت": ("fortnite",), "fortnite": ("فورتنايت",),
     "كلاش": ("clash",), "جينشين": ("genshin",),
-    "شات": ("chatgpt",), "جيميني": ("gemini",), "كلود": ("claude",),
+    "شات": ("chatgpt",), "جيميني": ("gemini",), "جيمناي": ("gemini",),
+    "جيميناي": ("gemini",), "جمناي": ("gemini",), "كلود": ("claude",),
+    "شاتجيبيتي": ("chatgpt",), "تشات": ("chatgpt",), "نوشن": ("notion",),
+    "اوفيس": ("office", "microsoft"), "مايكروسوفت": ("microsoft", "office"),
     "كانفا": ("canva",), "كاب": ("capcut",), "سبوتيفاي": ("spotify",),
     "يوتيوب": ("youtube",), "تيك": ("tiktok",), "انستا": ("instagram",),
     "انستجرام": ("instagram",), "فيسبوك": ("facebook",),
@@ -5665,8 +5668,12 @@ async def shop_ai_ask(request: Request):
     for word, kws in _AI_INTENTS.items():
         if _normalize_ar(word) in q:
             keywords.extend(kws)
+    _generic = {"مضمونه", "مضمون", "اشتراك", "اشتراكات", "عروض", "عرض",
+                "اريد", "ابغى", "عندي", "ماهي", "ما", "هي", "في", "من",
+                "على", "الى", "افضل", "احسن", "جيد", "رخيص", "ارخص",
+                "المستخدم", "العادي", "الخاصه", "الخاصة", "حساب", "حسابات"}
     for token in q.split():
-        if len(token) > 2:
+        if len(token) > 2 and token not in _generic:
             keywords.append(token)
             keywords.extend(_SEARCH_SYNONYMS.get(token, ()))
     scored = []
@@ -5678,7 +5685,7 @@ async def shop_ai_ask(request: Request):
     scored.sort(key=lambda x: (-x[0], x[1]))
     seen, candidates = set(), []
     for score, price, sid, pid, name, cat in scored:
-        key = _normalize_ar(name)[:40]
+        key = _normalize_ar(name).split()[0][:20] if name.split() else ""
         if key in seen:
             continue
         seen.add(key)
