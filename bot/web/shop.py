@@ -1930,6 +1930,13 @@ async def _ensure_site_tables(session):
             "sort_order INTEGER NOT NULL DEFAULT 0, "
             "is_active INTEGER NOT NULL DEFAULT 1)"))
         await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_support_messages "
+            "(id SERIAL PRIMARY KEY, user_id BIGINT NOT NULL, "
+            "user_name TEXT NOT NULL DEFAULT '', "
+            "sender TEXT NOT NULL DEFAULT 'customer', "
+            "body TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+        await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_service_buttons "
             "(id SERIAL PRIMARY KEY, label TEXT NOT NULL, query TEXT NOT NULL, "
             "sort_order INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1)"))
@@ -5269,6 +5276,131 @@ async def shop_pwa_icon(request: Request):
                     headers={"Cache-Control": "public, max-age=86400"})
 
 
+
+# --- v101: in-site support chat -----------------------------------------
+async def _support_rows(session, user_id, limit=100):
+    await _ensure_site_tables(session)
+    rows = (await session.execute(text(
+        "SELECT id, sender, body, created_at FROM site_support_messages "
+        "WHERE user_id = :u ORDER BY id DESC LIMIT :n"),
+        {"u": int(user_id), "n": limit})).all()
+    return [{"id": r[0], "sender": r[1], "body": r[2],
+             "time": _fmt_dt(r[3])} for r in reversed(rows)]
+
+
+async def shop_support(request: Request):
+    """Customer support chat inside the site (login required)."""
+    auth = _shop_auth(request)
+    if auth is None:
+        return RedirectResponse("/shop/login", status_code=302)
+    async with Database().session() as session:
+        resp = await _maintenance_response(request, session)
+        if resp is not None:
+            return resp
+        ui = await _site_ui_ctx(session)
+        messages = await _support_rows(session, auth["telegram_id"])
+        await session.execute(text(
+            "UPDATE site_support_messages SET is_read = 1 "
+            "WHERE user_id = :u AND sender = 'admin'"),
+            {"u": int(auth["telegram_id"])})
+        await session.commit()
+    return templates.TemplateResponse(request, "shop/support.html", {
+        "title": "الدعم الفني", "auth": auth, "messages": messages,
+        "admin_mode": False, **ui})
+
+
+async def shop_support_send(request: Request):
+    auth = _shop_auth(request)
+    if auth is None:
+        return JSONResponse({"ok": False, "error": "سجّل الدخول أولاً."},
+                            status_code=401)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    body = str((data or {}).get("body") or "").strip()[:2000]
+    if not body:
+        return JSONResponse({"ok": False, "error": "اكتب رسالتك أولاً."},
+                            status_code=400)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        await session.execute(text(
+            "INSERT INTO site_support_messages "
+            "(user_id, user_name, sender, body) VALUES (:u, :n, 'customer', :b)"),
+            {"u": int(auth["telegram_id"]),
+             "n": str(auth.get("name") or "")[:100], "b": body})
+        await session.commit()
+    _monitor_site(auth, "💬 رسالة دعم جديدة في الموقع", target=body[:300])
+    return JSONResponse({"ok": True})
+
+
+async def shop_support_messages(request: Request):
+    auth = _shop_auth(request)
+    if auth is None:
+        return JSONResponse({"ok": False}, status_code=401)
+    async with Database().session() as session:
+        messages = await _support_rows(session, auth["telegram_id"])
+    return JSONResponse({"ok": True, "messages": messages})
+
+
+async def shop_settings_support(request: Request):
+    """Admin inbox for in-site support (shop_admin cookie)."""
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=302)
+    async with Database().session() as session:
+        ui = await _site_ui_ctx(session)
+        await _ensure_site_tables(session)
+        convs = (await session.execute(text(
+            "SELECT user_id, MAX(user_name), MAX(created_at), "
+            "SUM(CASE WHEN sender = 'customer' AND is_read = 0 "
+            "THEN 1 ELSE 0 END) FROM site_support_messages "
+            "GROUP BY user_id ORDER BY MAX(created_at) DESC LIMIT 50"))).all()
+        conversations = [{"user_id": r[0], "name": r[1] or str(r[0]),
+                          "time": _fmt_dt(r[2]), "unread": int(r[3] or 0)}
+                         for r in convs]
+        try:
+            open_uid = int(request.query_params.get("u") or 0) or None
+        except ValueError:
+            open_uid = None
+        messages = []
+        if open_uid:
+            messages = await _support_rows(session, open_uid)
+            await session.execute(text(
+                "UPDATE site_support_messages SET is_read = 1 "
+                "WHERE user_id = :u AND sender = 'customer'"),
+                {"u": open_uid})
+            await session.commit()
+    return templates.TemplateResponse(request, "shop/support.html", {
+        "title": "محادثات الدعم", "auth": _shop_auth(request),
+        "messages": messages, "admin_mode": True,
+        "conversations": conversations, "open_uid": open_uid, **ui})
+
+
+async def shop_settings_support_reply(request: Request):
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    body = str((data or {}).get("body") or "").strip()[:2000]
+    try:
+        uid = int((data or {}).get("user_id") or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    if not body or not uid:
+        return JSONResponse({"ok": False, "error": "بيانات ناقصة."},
+                            status_code=400)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        await session.execute(text(
+            "INSERT INTO site_support_messages "
+            "(user_id, user_name, sender, body, is_read) "
+            "VALUES (:u, '', 'admin', :b, 0)"), {"u": uid, "b": body})
+        await session.commit()
+    return JSONResponse({"ok": True})
+
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/manifest.webmanifest", shop_pwa_manifest, methods=["GET"]),
@@ -5301,6 +5433,11 @@ shop_routes = [
     Route("/shop/wallet/topup-txid", shop_wallet_topup_txid, methods=["POST"]),
     Route("/shop/wallet/topup-photo", shop_wallet_topup_photo, methods=["POST"]),
     Route("/shop/orders", shop_orders, methods=["GET", "HEAD"]),
+    Route("/shop/support", shop_support, methods=["GET", "HEAD"]),
+    Route("/shop/support/send", shop_support_send, methods=["POST"]),
+    Route("/shop/support/messages", shop_support_messages, methods=["GET"]),
+    Route("/shop/settings/support", shop_settings_support, methods=["GET"]),
+    Route("/shop/settings/support/reply", shop_settings_support_reply, methods=["POST"]),
     Route("/shop/track/{token}", shop_track, methods=["GET", "HEAD"]),
     Route("/shop/buy/local/{sub_id:int}", shop_buy_local, methods=["POST"]),
     Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}", shop_buy_supplier, methods=["POST"]),

@@ -1,0 +1,107 @@
+{% extends "shop/base.html" %}
+{% block content %}
+<style>
+.chat-box{display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto;padding:14px}
+.msg{max-width:82%;padding:10px 14px;border-radius:16px;line-height:1.7;white-space:pre-line;word-break:break-word}
+.msg.customer{align-self:flex-start;background:var(--accent-dark);color:#fff;border-bottom-right-radius:4px}
+.msg.admin{align-self:flex-end;background:var(--card);border:1px solid var(--card-border);border-bottom-left-radius:4px}
+.msg .t{display:block;font-size:11px;opacity:.75;margin-top:4px}
+.chat-form{display:flex;gap:8px;margin-top:12px}
+.chat-form textarea{flex:1;padding:12px;border-radius:12px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:16px;resize:none;min-height:48px}
+.chat-form button{min-height:48px;padding:0 22px}
+.conv{display:flex;justify-content:space-between;gap:8px;padding:12px 14px;border:1px solid var(--card-border);border-radius:12px;margin-bottom:8px;color:var(--text);background:var(--card);min-height:48px;align-items:center}
+.unread{background:var(--red);color:#fff;border-radius:12px;padding:1px 9px;font-size:12px;font-weight:700}
+</style>
+<h1>{% if admin_mode %}💬 محادثات الدعم{% else %}💬 الدعم الفني{% endif %}</h1>
+{% if admin_mode %}
+{% if conversations %}
+{% for c in conversations %}
+<a class="conv" href="/shop/settings/support?u={{ c.user_id }}">
+  <span>{{ c.name }} <span class="sub">({{ c.user_id }})</span></span>
+  <span>{% if c.unread %}<span class="unread">{{ c.unread }}</span>{% endif %} <span class="sub">{{ c.time or "" }}</span></span>
+</a>
+{% endfor %}
+{% else %}
+<p class="card">لا توجد محادثات دعم بعد.</p>
+{% endif %}
+{% endif %}
+{% if not admin_mode or open_uid %}
+<p class="sub">{% if admin_mode %}محادثة العميل {{ open_uid }}{% else %}محادثتك خاصة، لا يراها أي عميل آخر. اكتب رقم الطلب واسم المنتج إن وجدا.{% endif %}</p>
+<div class="card chat-box" id="chatBox">
+{% for m in messages %}
+<div class="msg {{ m.sender }}">{{ m.body }}<span class="t">{{ m.time or "" }}</span></div>
+{% else %}
+<p class="sub" id="chatEmpty">ابدأ المحادثة برسالتك الأولى 👋</p>
+{% endfor %}
+</div>
+<form class="chat-form" id="chatForm">
+  <textarea id="chatInput" rows="2" maxlength="2000" placeholder="اكتب رسالتك هنا..." required></textarea>
+  <button type="submit" class="btn">إرسال</button>
+</form>
+<p class="sub" id="chatErr" hidden></p>
+<script>
+(function () {
+  var box = document.getElementById("chatBox");
+  var form = document.getElementById("chatForm");
+  var input = document.getElementById("chatInput");
+  var err = document.getElementById("chatErr");
+  var adminMode = {{ "true" if admin_mode else "false" }};
+  var openUid = {{ open_uid or "null" }};
+  function scrollDown() { box.scrollTop = box.scrollHeight; }
+  scrollDown();
+  function addMsg(sender, body, time) {
+    var empty = document.getElementById("chatEmpty");
+    if (empty) empty.remove();
+    var d = document.createElement("div");
+    d.className = "msg " + sender;
+    d.textContent = body;
+    var t = document.createElement("span");
+    t.className = "t"; t.textContent = time || "";
+    d.appendChild(t);
+    box.appendChild(d);
+    scrollDown();
+  }
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var body = input.value.trim();
+    if (!body) return;
+    var url = adminMode ? "/shop/settings/support/reply" : "/shop/support/send";
+    var payload = adminMode ? {body: body, user_id: openUid} : {body: body};
+    fetch(url, {method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify(payload)})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ok) {
+          addMsg(adminMode ? "admin" : "customer", body, "");
+          input.value = ""; err.hidden = true;
+        } else {
+          err.textContent = d.error || "تعذّر الإرسال، أعد المحاولة.";
+          err.hidden = false;
+        }
+      })
+      .catch(function () {
+        err.textContent = "تعذّر الاتصال، أعد المحاولة.";
+        err.hidden = false;
+      });
+  });
+  if (!adminMode) {
+    var seen = box.querySelectorAll(".msg").length;
+    setInterval(function () {
+      fetch("/shop/support/messages")
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d.ok || !d.messages) return;
+          if (d.messages.length > seen) {
+            d.messages.slice(seen).forEach(function (m) {
+              addMsg(m.sender, m.body, m.time);
+            });
+            seen = d.messages.length;
+          }
+        })
+        .catch(function () {});
+    }, 10000);
+  }
+})();
+</script>
+{% endif %}
+{% endblock %}

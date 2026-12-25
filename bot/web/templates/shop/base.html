@@ -327,7 +327,7 @@ input,select,textarea{font-size:16px!important}
 <a class="side-link{% if request.url.path == '/shop/account' %} active{% endif %}" href="/shop/account">👤 حسابي</a>
 <a class="side-link{% if request.url.path == '/shop/rules' %} active{% endif %}" href="/shop/rules">📜 القوانين</a>
 <a class="side-link{% if request.url.path == '/shop/help' %} active{% endif %}" href="/shop/help">❓ المساعدة</a>
-<a class="side-link" href="https://t.me/YemenSubscriptionsBot" target="_blank" rel="noopener" data-mon="فتح الدعم في تليجرام">💬 اتصل بالدعم</a>
+<a class="side-link" href="/shop/support">💬 اتصل بالدعم</a>
 </div>
 </aside>
 <main class="content">{% if site_banner is defined and site_banner %}<div class="site-banner">{{ site_banner }}</div>{% endif %}{% block content %}{% endblock %}</main>
@@ -344,7 +344,7 @@ input,select,textarea{font-size:16px!important}
 <a href="/shop/wallet" class="{% if request.url.path == '/shop/wallet' %}active{% endif %}"><span class="ico">👛</span><span>المحفظة</span></a>
 <a href="/shop/account" class="{% if request.url.path == '/shop/account' %}active{% endif %}"><span class="ico">👤</span><span>حسابي</span></a>
 <a href="/shop/help" class="{% if request.url.path == '/shop/help' %}active{% endif %}"><span class="ico">❓</span><span>المساعدة</span></a>
-<a href="https://t.me/YemenSubscriptionsBot" target="_blank" rel="noopener"><span class="ico">💬</span><span>الدعم</span></a>
+<a href="/shop/support" class="{% if request.url.path == '/shop/support' %}active{% endif %}"><span class="ico">💬</span><span>الدعم</span></a>
 </nav>
 <button type="button" class="to-top" id="toTop" aria-label="الرجوع إلى الأعلى" title="الرجوع إلى الأعلى"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
 <script>
