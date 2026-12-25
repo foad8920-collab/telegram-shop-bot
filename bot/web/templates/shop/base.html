@@ -557,6 +557,14 @@ document.addEventListener("error", function (e) {
     box.hidden = false;
     btn.textContent = "كيف أثبّت؟";
   }
+  // Any other mobile browser (Samsung, Opera, old Chrome...): if no
+  // install prompt arrived within 3s, show manual instructions.
+  setTimeout(function () {
+    if (!deferred && box.hidden) {
+      box.hidden = false;
+      btn.textContent = "كيف أثبّت؟";
+    }
+  }, 3000);
   btn.addEventListener("click", function () {
     if (deferred) {
       deferred.prompt();
