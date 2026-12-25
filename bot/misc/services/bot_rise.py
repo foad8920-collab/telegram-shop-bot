@@ -149,7 +149,7 @@ class BotRiseClient:
         ("فيسبوك", ("فيسبوك", "facebook")),
         ("تيكتوك", ("تيكتوك", "tiktok")),
         ("تويتر", ("تويتر", "twitter")),
-        ("تيليجرام", ("تيليجرام", "تليجرام", "telegram")),
+        ("تيليجرام", ("تيليجرام", "تليجرام", "تيلجرام", "telegram")),
         ("يوتيوب", ("يوتيوب", "youtube")),
     )
 
@@ -220,7 +220,16 @@ class BotRiseClient:
                     bucket[platform] = bucket.get(platform, 0) + 1
         out = {}
         for cat, bucket in votes.items():
-            if bucket:
+            # v113: category is often the platform name itself
+            # (e.g. "تيلجرام"), not an opaque hash.
+            cat_platform = None
+            for platform, keywords in cls._SMM_PLATFORMS:
+                if any(kw in cat.lower() for kw in keywords):
+                    cat_platform = platform
+                    break
+            if cat_platform:
+                out[cat] = cat_platform
+            elif bucket:
                 out[cat] = max(bucket.items(), key=lambda kv: kv[1])[0]
             else:
                 out[cat] = "خدمات أخرى"
@@ -470,7 +479,7 @@ class BotRiseClient:
 
     # Seconds to keep retrying a partial SMS catalog before giving up
     # and preserving the platforms already stored.
-    _SMS_RETRY_BUDGET = 45  # v82: was 120; shorter partial retry, existing preserved
+    _SMS_RETRY_BUDGET = 120  # v82: was 120; shorter partial retry, existing preserved
 
     async def _apply_store_quotes(self, products: list[dict]) -> None:
         """Price every Stars/Premium/TON variant from the supplier
