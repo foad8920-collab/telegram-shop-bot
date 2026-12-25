@@ -5,6 +5,7 @@
 .msg{max-width:82%;padding:10px 14px;border-radius:16px;line-height:1.7;white-space:pre-line;word-break:break-word}
 .msg.customer{align-self:flex-start;background:var(--accent-dark);color:#fff;border-bottom-right-radius:4px}
 .msg.admin{align-self:flex-end;background:var(--card);border:1px solid var(--card-border);border-bottom-left-radius:4px}
+.msg img{max-width:100%;border-radius:10px;display:block;margin-bottom:6px}
 .msg .t{display:block;font-size:11px;opacity:.75;margin-top:4px}
 .chat-form{display:flex;gap:8px;margin-top:12px}
 .chat-form textarea{flex:1;padding:12px;border-radius:12px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:16px;resize:none;min-height:48px}
@@ -29,13 +30,15 @@
 <p class="sub">{% if admin_mode %}محادثة العميل {{ open_uid }}{% else %}محادثتك خاصة، لا يراها أي عميل آخر. اكتب رقم الطلب واسم المنتج إن وجدا.{% endif %}</p>
 <div class="card chat-box" id="chatBox">
 {% for m in messages %}
-<div class="msg {{ m.sender }}">{{ m.body }}<span class="t">{{ m.time or "" }}</span></div>
+<div class="msg {{ m.sender }}">{% if m.has_image %}<a href="/shop/support/img/{{ m.id }}" target="_blank" rel="noopener"><img src="/shop/support/img/{{ m.id }}" alt="صورة مرفقة" loading="lazy"></a>{% endif %}{{ m.body }}<span class="t">{{ m.time or "" }}</span></div>
 {% else %}
 <p class="sub" id="chatEmpty">ابدأ المحادثة برسالتك الأولى 👋</p>
 {% endfor %}
 </div>
 <form class="chat-form" id="chatForm">
-  <textarea id="chatInput" rows="2" maxlength="2000" placeholder="اكتب رسالتك هنا..." required></textarea>
+  <textarea id="chatInput" rows="2" maxlength="2000" placeholder="اكتب رسالتك هنا..."></textarea>
+  <label class="btn ghost" for="chatImage" title="إرفاق صورة" style="min-height:48px;display:inline-flex;align-items:center;cursor:pointer">🖼️</label>
+  <input type="file" id="chatImage" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
   <button type="submit" class="btn">إرسال</button>
 </form>
 <p class="sub" id="chatErr" hidden></p>
@@ -50,12 +53,19 @@
   var seen = box.querySelectorAll(".msg").length;
   function scrollDown() { box.scrollTop = box.scrollHeight; }
   scrollDown();
-  function addMsg(sender, body, time) {
+  function addMsg(sender, body, time, imgUrl) {
     var empty = document.getElementById("chatEmpty");
     if (empty) empty.remove();
     var d = document.createElement("div");
     d.className = "msg " + sender;
-    d.textContent = body;
+    if (imgUrl) {
+      var a = document.createElement("a");
+      a.href = imgUrl; a.target = "_blank"; a.rel = "noopener";
+      var im = document.createElement("img");
+      im.src = imgUrl; im.alt = "صورة مرفقة";
+      a.appendChild(im); d.appendChild(a);
+    }
+    d.appendChild(document.createTextNode(body || ""));
     var t = document.createElement("span");
     t.className = "t"; t.textContent = time || "";
     d.appendChild(t);
@@ -65,6 +75,50 @@
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     var body = input.value.trim();
+    var fileInput = document.getElementById("chatImage");
+    var file = fileInput.files && fileInput.files[0];
+    if (file) {
+      // Compress in the browser first (max 1280px, JPEG) so a 5MB
+      // receipt becomes ~200-400KB before it ever reaches the server.
+      var sendFile = function (blob) {
+      var fd = new FormData();
+      fd.append("image", blob, "receipt.jpg");
+      fd.append("body", body);
+      if (adminMode) fd.append("user_id", openUid);
+      var imgUrl = adminMode ? "/shop/settings/support/reply-image"
+                             : "/shop/support/send-image";
+      fetch(imgUrl, {method: "POST", body: fd})
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d.ok) {
+            addMsg(adminMode ? "admin" : "customer", body, "",
+                   URL.createObjectURL(blob));
+            seen++; input.value = ""; fileInput.value = "";
+            err.hidden = true;
+          } else {
+            err.textContent = d.error || "تعذّر إرسال الصورة.";
+            err.hidden = false;
+          }
+        })
+        .catch(function () {
+          err.textContent = "تعذّر الاتصال، أعد المحاولة.";
+          err.hidden = false;
+        });
+      };
+      var img = new Image();
+      img.onload = function () {
+        var scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+        var canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(function (blob) { sendFile(blob || file); },
+                      "image/jpeg", 0.82);
+      };
+      img.onerror = function () { sendFile(file); };
+      img.src = URL.createObjectURL(file);
+      return;
+    }
     if (!body) return;
     var url = adminMode ? "/shop/settings/support/reply" : "/shop/support/send";
     var payload = adminMode ? {body: body, user_id: openUid} : {body: body};
@@ -94,7 +148,7 @@
           if (!d.ok || !d.messages) return;
           if (d.messages.length > seen) {
             d.messages.slice(seen).forEach(function (m) {
-              addMsg(m.sender, m.body, m.time);
+              addMsg(m.sender, m.body, m.time, m.has_image ? ('/shop/support/img/' + m.id) : null);
             });
             seen = d.messages.length;
           }

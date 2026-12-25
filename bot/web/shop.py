@@ -1937,6 +1937,12 @@ async def _ensure_site_tables(session):
             "body TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0, "
             "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
         await session.execute(text(
+            "ALTER TABLE site_support_messages "
+            "ADD COLUMN IF NOT EXISTS image BYTEA"))
+        await session.execute(text(
+            "ALTER TABLE site_support_messages "
+            "ADD COLUMN IF NOT EXISTS image_mime TEXT NOT NULL DEFAULT ''"))
+        await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_service_buttons "
             "(id SERIAL PRIMARY KEY, label TEXT NOT NULL, query TEXT NOT NULL, "
             "sort_order INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1)"))
@@ -5281,11 +5287,13 @@ async def shop_pwa_icon(request: Request):
 async def _support_rows(session, user_id, limit=100):
     await _ensure_site_tables(session)
     rows = (await session.execute(text(
-        "SELECT id, sender, body, created_at FROM site_support_messages "
+        "SELECT id, sender, body, created_at, "
+        "(image IS NOT NULL) FROM site_support_messages "
         "WHERE user_id = :u ORDER BY id DESC LIMIT :n"),
         {"u": int(user_id), "n": limit})).all()
     return [{"id": r[0], "sender": r[1], "body": r[2],
-             "time": _fmt_dt(r[3])} for r in reversed(rows)]
+             "time": _fmt_dt(r[3]), "has_image": bool(r[4])}
+            for r in reversed(rows)]
 
 
 async def shop_support(request: Request):
@@ -5420,6 +5428,105 @@ async def shop_settings_support_messages(request: Request):
     return JSONResponse({"ok": True, "messages": messages})
 
 
+
+_SUPPORT_IMG_MAX = 5 * 1024 * 1024
+
+
+def _support_image_mime(data):
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+async def _support_store_image(session, user_id, user_name, sender,
+                               body, data):
+    mime = _support_image_mime(data)
+    if mime is None:
+        return "الصورة غير صالحة، أرسل PNG أو JPG أو GIF أو WebP."
+    if len(data) > _SUPPORT_IMG_MAX:
+        return "الصورة أكبر من 5 ميغابايت."
+    await _ensure_site_tables(session)
+    await session.execute(text(
+        "INSERT INTO site_support_messages "
+        "(user_id, user_name, sender, body, image, image_mime) "
+        "VALUES (:u, :n, :s, :b, :img, :mime)"),
+        {"u": int(user_id), "n": str(user_name or "")[:100],
+         "s": sender, "b": body[:2000], "img": data, "mime": mime})
+    await session.commit()
+    return None
+
+
+async def shop_support_send_image(request: Request):
+    auth = _shop_auth(request)
+    if auth is None:
+        return JSONResponse({"ok": False, "error": "سجّل الدخول أولاً."},
+                            status_code=401)
+    form = await request.form()
+    upload = form.get("image")
+    body = str(form.get("body") or "").strip()
+    if upload is None or not hasattr(upload, "read"):
+        return JSONResponse({"ok": False, "error": "اختر صورة أولاً."},
+                            status_code=400)
+    data = await upload.read()
+    async with Database().session() as session:
+        err = await _support_store_image(
+            session, auth["telegram_id"], auth.get("name"),
+            "customer", body, data)
+    if err:
+        return JSONResponse({"ok": False, "error": err}, status_code=400)
+    _monitor_site(auth, "🖼️ صورة جديدة في دعم الموقع",
+                  target=body[:300] or None)
+    return JSONResponse({"ok": True})
+
+
+async def shop_settings_support_reply_image(request: Request):
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    form = await request.form()
+    upload = form.get("image")
+    body = str(form.get("body") or "").strip()
+    try:
+        uid = int(form.get("user_id") or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    if not uid or upload is None or not hasattr(upload, "read"):
+        return JSONResponse({"ok": False, "error": "بيانات ناقصة."},
+                            status_code=400)
+    data = await upload.read()
+    async with Database().session() as session:
+        err = await _support_store_image(session, uid, "", "admin",
+                                         body, data)
+    if err:
+        return JSONResponse({"ok": False, "error": err}, status_code=400)
+    return JSONResponse({"ok": True})
+
+
+async def shop_support_image(request: Request):
+    """Serve a support image to its owner customer or the shop admin."""
+    msg_id = request.path_params["msg_id"]
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        row = (await session.execute(text(
+            "SELECT user_id, image, image_mime "
+            "FROM site_support_messages WHERE id = :i"),
+            {"i": int(msg_id)})).first()
+    if row is None or row[1] is None:
+        return Response("Not found", status_code=404)
+    auth = _shop_auth(request)
+    owner = auth is not None and int(auth["telegram_id"]) == int(row[0])
+    if not owner and not _is_shop_admin(request):
+        return Response("Forbidden", status_code=403)
+    return Response(bytes(row[1]),
+                    media_type=row[2] or "image/jpeg",
+                    headers={"Cache-Control": "private, max-age=86400"})
+
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/manifest.webmanifest", shop_pwa_manifest, methods=["GET"]),
@@ -5454,6 +5561,9 @@ shop_routes = [
     Route("/shop/orders", shop_orders, methods=["GET", "HEAD"]),
     Route("/shop/support", shop_support, methods=["GET", "HEAD"]),
     Route("/shop/support/send", shop_support_send, methods=["POST"]),
+    Route("/shop/support/send-image", shop_support_send_image, methods=["POST"]),
+    Route("/shop/support/img/{msg_id:int}", shop_support_image, methods=["GET"]),
+    Route("/shop/settings/support/reply-image", shop_settings_support_reply_image, methods=["POST"]),
     Route("/shop/support/messages", shop_support_messages, methods=["GET"]),
     Route("/shop/settings/support", shop_settings_support, methods=["GET"]),
     Route("/shop/settings/support/reply", shop_settings_support_reply, methods=["POST"]),
