@@ -5401,6 +5401,25 @@ async def shop_settings_support_reply(request: Request):
     return JSONResponse({"ok": True})
 
 
+
+async def shop_settings_support_messages(request: Request):
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    try:
+        uid = int(request.query_params.get("u") or 0)
+    except ValueError:
+        uid = 0
+    if not uid:
+        return JSONResponse({"ok": False}, status_code=400)
+    async with Database().session() as session:
+        messages = await _support_rows(session, uid)
+        await session.execute(text(
+            "UPDATE site_support_messages SET is_read = 1 "
+            "WHERE user_id = :u AND sender = 'customer'"), {"u": uid})
+        await session.commit()
+    return JSONResponse({"ok": True, "messages": messages})
+
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/manifest.webmanifest", shop_pwa_manifest, methods=["GET"]),
@@ -5438,6 +5457,7 @@ shop_routes = [
     Route("/shop/support/messages", shop_support_messages, methods=["GET"]),
     Route("/shop/settings/support", shop_settings_support, methods=["GET"]),
     Route("/shop/settings/support/reply", shop_settings_support_reply, methods=["POST"]),
+    Route("/shop/settings/support/messages", shop_settings_support_messages, methods=["GET"]),
     Route("/shop/track/{token}", shop_track, methods=["GET", "HEAD"]),
     Route("/shop/buy/local/{sub_id:int}", shop_buy_local, methods=["POST"]),
     Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}", shop_buy_supplier, methods=["POST"]),

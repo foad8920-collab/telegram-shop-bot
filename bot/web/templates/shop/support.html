@@ -85,9 +85,10 @@
         err.hidden = false;
       });
   });
-  if (!adminMode) {
+  if (true) {
     setInterval(function () {
-      fetch("/shop/support/messages")
+      fetch(adminMode ? ("/shop/settings/support/messages?u=" + openUid)
+                      : "/shop/support/messages")
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (!d.ok || !d.messages) return;
