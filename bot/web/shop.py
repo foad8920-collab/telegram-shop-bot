@@ -5615,6 +5615,16 @@ async def shop_support_react(request: Request):
     return JSONResponse({"ok": True, "reaction": emoji})
 
 
+async def shop_settings_sync_supplier(request: Request):
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    sid = request.path_params["supplier_id"]
+    import asyncio as _aio
+    from bot.misc.services.supplier_sync import sync_supplier
+    _aio.create_task(sync_supplier(sid, manual=True))
+    return RedirectResponse("/shop/settings/sms-diag", status_code=303)
+
+
 async def shop_settings_sms_diag(request: Request):
     """Admin-only light sync diagnostic (no key exposure)."""
     if not _is_shop_admin(request):
@@ -5656,7 +5666,7 @@ async def shop_settings_sms_diag(request: Request):
         ))).all()
         prods = (await session.execute(_text(
             "SELECT supplier_id, name, category, is_visible, is_available, "
-            "selling_price, stock, updated_at FROM supplier_products "
+            "selling_price, stock, updated_at, cost_price FROM supplier_products "
             "WHERE supplier_id != 5 ORDER BY supplier_id, is_visible DESC, name"
         ))).all()
         out["products"] = {}
@@ -5665,7 +5675,8 @@ async def shop_settings_sms_diag(request: Request):
                 {"name": r[1] or "", "category": r[2] or "",
                  "visible": bool(r[3]), "available": bool(r[4]),
                  "price": float(r[5] or 0), "stock": r[6],
-                 "updated": str(r[7] or "")[:16]})
+                 "updated": str(r[7] or "")[:16],
+                 "cost": float(r[8] or 0)})
         try:
             loc = (await session.execute(_text(
                 "SELECT count(*) FROM local_subscriptions"))).scalar()
@@ -5745,6 +5756,7 @@ async def shop_settings_sms_diag(request: Request):
         hidden = sum(1 for x in plist if not x["visible"])
         out_stock = sum(1 for x in plist if x["visible"] and not x["available"])
         zero = sum(1 for x in plist if x["price"] <= 0)
+        loss = sum(1 for x in plist if x["cost"] > 0 and x["price"] < x["cost"])
         prows = ""
         for x in plist:
             if not x["visible"]:
@@ -5758,6 +5770,20 @@ async def shop_settings_sms_diag(request: Request):
                 f"<td>{x['name']}</td><td>{x['category']}</td>"
                 f'<td class="{cls}">{st}</td><td>{x["price"]:.2f}$</td>'
                 f"<td>{x['stock']}</td><td>{x['updated']}</td></tr>")
+        cat_map = {}
+        for x in plist:
+            c = cat_map.setdefault(x["category"] or "بلا فئة", [0, 0, 0, 0])
+            c[0] += 1
+            c[1] += 1 if x["visible"] else 0
+            c[2] += 0 if x["visible"] else 1
+            c[3] += 1 if x["available"] else 0
+        crows = "".join(
+            f"<tr><td>{k}</td><td>{v[0]}</td><td>{v[1]}</td>"
+            f"<td>{v[2]}</td><td>{v[3]}</td></tr>"
+            for k, v in sorted(cat_map.items()))
+        cats_html = (
+            '<table class="ctable" hidden><tr><th>الفئة</th><th>منتجات</th>'
+            "<th>ظاهر</th><th>مخفي</th><th>متوفر</th></tr>" + crows + "</table>")
         detail_html += (
             f'<section class="panel" id="tab-s{sid}" hidden>'
             f"<h3>المورد {sid} - {names.get(sid, '')}</h3>"
@@ -5767,15 +5793,23 @@ async def shop_settings_sms_diag(request: Request):
             f"<div>مخفي<b>{hidden}</b></div>"
             f"<div>نافد<b>{out_stock}</b></div>"
             f"<div>سعر صفر<b>{zero}</b></div>"
+            f"<div>بيع بخسارة<b>{loss}</b></div>"
             f"<div>آخر تحديث<b>{s.get('updated', '')}</b></div></div>"
+            f'<form method="post" action="/shop/settings/sync/{sid}" '
+            'onsubmit="return confirm(\'مزامنة هذا المورد الآن؟\')">'
+            '<button class="syncbtn">🔄 زامن هذا المورد الآن</button></form>'
             '<input class="psearch" placeholder="🔍 ابحث باسم المنتج..." '
             'oninput="filterRows(this)">'
             '<div class="filters">'
             '<button onclick="filterSt(this,\'all\')">الكل</button>'
             '<button onclick="filterSt(this,\'bad\')">المخفية فقط</button>'
             '<button onclick="filterSt(this,\'warn\')">النافدة فقط</button></div>'
-            "<table><tr><th>اسم المنتج</th><th>الفئة</th><th>الحالة</th>"
-            "<th>السعر</th><th>المخزون</th><th>آخر تحديث</th></tr>"
+            '<div class="filters">'
+            '<button onclick="showView(this,\'products\')">📦 المنتجات</button>'
+            '<button onclick="showView(this,\'cats\')">🗂️ الفئات فقط</button></div>'
+            + cats_html +
+            "<table class=\"ptable\"><tr><th>اسم المنتج</th><th>الفئة</th><th>الحالة</th>"
+            "<th>سعر المورد</th><th>سعر بيعنا</th><th>المخزون</th><th>آخر تحديث</th></tr>"
             + prows + "</table>"
             + (extras if sid == "8" else "") + "</section>")
     sup_rows = "".join(
@@ -5789,7 +5823,7 @@ async def shop_settings_sms_diag(request: Request):
 body{{font-family:sans-serif;background:#0a0f1a;color:#eee;padding:16px;margin:0}}
 h2{{color:#e8c15a}}table{{width:100%;border-collapse:collapse;margin:8px 0 20px}}
 td,th{{border:1px solid #334;padding:8px;text-align:right}}
-a{{color:#e8c15a}}nav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}}nav a{{background:#16213a;padding:12px 16px;border-radius:12px;text-decoration:none;min-height:24px}}.wrap{{max-width:1000px;margin:auto}}.tabs{{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}}.tab{{background:#16213a;color:#eee;border:1px solid #334;padding:12px 16px;border-radius:12px;cursor:pointer;min-height:44px}}.tab.active{{background:#e8c15a;color:#111;font-weight:bold}}.cards{{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}}.cards div{{background:#16213a;border-radius:12px;padding:10px 14px;text-align:center}}.cards b{{display:block;font-size:20px;color:#e8c15a}}.ok{{color:#4ade80}}.warn{{color:#facc15}}.bad{{color:#f87171}}.psearch{{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;border:1px solid #334;background:#16213a;color:#eee;font-size:16px}}.filters{{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}}.filters button{{background:#16213a;color:#eee;border:1px solid #334;padding:10px 14px;border-radius:12px;min-height:44px;cursor:pointer}}</style></head><body><div class=wrap>
+a{{color:#e8c15a}}nav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}}nav a{{background:#16213a;padding:12px 16px;border-radius:12px;text-decoration:none;min-height:24px}}.wrap{{max-width:1000px;margin:auto}}.tabs{{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}}.tab{{background:#16213a;color:#eee;border:1px solid #334;padding:12px 16px;border-radius:12px;cursor:pointer;min-height:44px}}.tab.active{{background:#e8c15a;color:#111;font-weight:bold}}.cards{{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}}.cards div{{background:#16213a;border-radius:12px;padding:10px 14px;text-align:center}}.cards b{{display:block;font-size:20px;color:#e8c15a}}.ok{{color:#4ade80}}.warn{{color:#facc15}}.bad{{color:#f87171}}.psearch{{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;border:1px solid #334;background:#16213a;color:#eee;font-size:16px}}.filters{{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}}.syncbtn{{background:#e8c15a;color:#111;border:0;padding:12px 18px;border-radius:12px;min-height:44px;font-weight:bold;cursor:pointer;margin:8px 0}}.filters button{{background:#16213a;color:#eee;border:1px solid #334;padding:10px 14px;border-radius:12px;min-height:44px;cursor:pointer}}</style></head><body><div class=wrap>
 <nav><a href="/shop">🏠 المتجر</a><a href="/shop/settings">⚙️ الإعدادات</a><a href="/shop/settings/support">💬 محادثات الدعم</a><a href="/shop/settings">📸 إعلانات الواجهة</a><a href="/shop/settings/sms-diag">🩺 تشخيص المزامنة</a></nav>
 <h2>🩺 تشخيص مزامنة الموردين</h2>
 <div class="tabs">{tab_btns}</div><section class="panel" id="tab-all"><h3>كل الموردين عندنا</h3><table>
@@ -5804,6 +5838,9 @@ btn.classList.add('active');}}
 function filterRows(inp){{var q=inp.value.toLowerCase();
 inp.closest('.panel').querySelectorAll('.prow').forEach(function(r){{
 r.style.display=r.textContent.toLowerCase().includes(q)?'':'none'}});}}
+function showView(btn,v){{var p=btn.closest('.panel');
+p.querySelector('.ptable').hidden=(v!='products');
+p.querySelector('.ctable').hidden=(v!='cats');}}
 function filterSt(btn,st){{btn.closest('.panel').querySelectorAll('.prow')
 .forEach(function(r){{r.style.display=(st=='all'||r.dataset.st==st)?'':'none'}});}}
 </script></body></html>"""
@@ -5868,6 +5905,7 @@ shop_routes = [
     Route("/shop/settings/logout", shop_settings_logout, methods=["POST"]),
     Route("/shop/settings/save", shop_settings_save, methods=["POST"]),
     Route("/shop/settings/sms-diag", shop_settings_sms_diag, methods=["GET"]),
+    Route("/shop/settings/sync/{supplier_id:int}", shop_settings_sync_supplier, methods=["POST"]),
     Route("/shop/settings/hero/add", shop_hero_add, methods=["POST"]),
     Route("/shop/settings/hero/interval", shop_hero_interval, methods=["POST"]),
     Route("/shop/settings/hero/{slide_id:int}/update", shop_hero_update, methods=["POST"]),
