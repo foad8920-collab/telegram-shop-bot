@@ -5717,7 +5717,7 @@ async def shop_ai_ask(request: Request):
     api_key = (cfg.get("gemini_api_key") or "").strip()
     if api_key and candidates:
         try:
-            import httpx
+            import aiohttp
             listing = "\n".join(
                 f"{i+1}. {c['name']} | {c['category']} | ${c['price']:.2f}"
                 for i, c in enumerate(candidates))
@@ -5726,17 +5726,20 @@ async def shop_ai_ask(request: Request):
                 "رشّح للعميل من القائمة التالية فقط، ولا تخترع منتجات أو أسعاراً. "
                 "رد بالعربية باختصار: أفضل 3 خيارات ولماذا، بأسمائها كما هي.\n"
                 f"سؤال العميل: {question}\nالمنتجات:\n{listing}")
-            async with httpx.AsyncClient(timeout=25) as client:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as client:
                 for _model in ("gemini-2.5-flash", "gemini-2.0-flash",
                                "gemini-2.5-flash-lite"):
-                    resp = await client.post(
+                    async with client.post(
                         "https://generativelanguage.googleapis.com/v1beta/models/"
                         f"{_model}:generateContent",
                         headers={"x-goog-api-key": api_key},
-                        json={"contents": [{"parts": [{"text": prompt}]}]})
-                    _ai_error = f"{_model}: {resp.status_code} {resp.text[:160]}"
-                    if resp.status_code == 200:
-                        data = resp.json()
+                        json={"contents": [{"parts": [{"text": prompt}]}]}) as resp:
+                        _body = await resp.text()
+                        _status = resp.status
+                    _ai_error = f"{_model}: {_status} {_body[:160]}"
+                    if _status == 200:
+                        import json as _json
+                        data = _json.loads(_body)
                         answer = (data["candidates"][0]["content"]["parts"][0]
                                   ["text"].strip())
                         break
@@ -5764,25 +5767,26 @@ async def shop_settings_ai_test(request: Request):
     api_key = (cfg.get("gemini_api_key") or "").strip()
     if not api_key:
         return JSONResponse({"error": "لا يوجد مفتاح Gemini محفوظ"})
-    import httpx
+    import aiohttp
     results = {}
-    async with httpx.AsyncClient(timeout=20) as client:
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as client:
         try:
-            resp = await client.get(
+            async with client.get(
                 "https://generativelanguage.googleapis.com/v1beta/models",
-                headers={"x-goog-api-key": api_key})
-            models = [m["name"].split("/")[-1] for m in resp.json().get("models", [])
+                headers={"x-goog-api-key": api_key}) as resp:
+                _data = await resp.json()
+            models = [m["name"].split("/")[-1] for m in _data.get("models", [])
                       if "generateContent" in (m.get("supportedGenerationMethods") or [])]
         except Exception as e:
             return JSONResponse({"error": str(e)[:200]})
         for model in models[:25]:
             try:
-                r = await client.post(
+                async with client.post(
                     "https://generativelanguage.googleapis.com/v1beta/models/"
                     f"{model}:generateContent",
                     headers={"x-goog-api-key": api_key},
-                    json={"contents": [{"parts": [{"text": "قل: يعمل"}]}]})
-                results[model] = r.status_code
+                    json={"contents": [{"parts": [{"text": "قل: يعمل"}]}]}) as r:
+                    results[model] = r.status
             except Exception as e:
                 results[model] = str(e)[:80]
     return JSONResponse({"models": results})
