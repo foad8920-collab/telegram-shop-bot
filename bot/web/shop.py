@@ -5755,6 +5755,39 @@ async def shop_ai_ask(request: Request):
                          "ai_error": _ai_error if not answer else ""})
 
 
+
+async def shop_settings_ai_test(request: Request):
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    async with Database().session() as session:
+        cfg = await _site_settings_dict(session)
+    api_key = (cfg.get("gemini_api_key") or "").strip()
+    if not api_key:
+        return JSONResponse({"error": "لا يوجد مفتاح Gemini محفوظ"})
+    import httpx
+    results = {}
+    async with httpx.AsyncClient(timeout=20) as client:
+        try:
+            resp = await client.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                headers={"x-goog-api-key": api_key})
+            models = [m["name"].split("/")[-1] for m in resp.json().get("models", [])
+                      if "generateContent" in (m.get("supportedGenerationMethods") or [])]
+        except Exception as e:
+            return JSONResponse({"error": str(e)[:200]})
+        for model in models[:25]:
+            try:
+                r = await client.post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{model}:generateContent",
+                    headers={"x-goog-api-key": api_key},
+                    json={"contents": [{"parts": [{"text": "قل: يعمل"}]}]})
+                results[model] = r.status_code
+            except Exception as e:
+                results[model] = str(e)[:80]
+    return JSONResponse({"models": results})
+
+
 async def shop_settings_sync_supplier(request: Request):
     if not _is_shop_admin(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
@@ -6059,6 +6092,7 @@ shop_routes = [
     Route("/shop/settings/save", shop_settings_save, methods=["POST"]),
     Route("/shop/settings/sms-diag", shop_settings_sms_diag, methods=["GET"]),
     Route("/shop/ai-ask", shop_ai_ask, methods=["POST"]),
+    Route("/shop/settings/ai-test", shop_settings_ai_test, methods=["GET"]),
     Route("/shop/settings/sync/{supplier_id:int}", shop_settings_sync_supplier, methods=["POST"]),
     Route("/shop/settings/hero/add", shop_hero_add, methods=["POST"]),
     Route("/shop/settings/hero/interval", shop_hero_interval, methods=["POST"]),
