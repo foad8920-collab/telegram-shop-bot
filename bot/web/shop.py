@@ -5730,9 +5730,16 @@ async def shop_settings_sms_diag(request: Request):
         f"<tr><td>{k or 'واتساب'}</td><td>{v['count']}</td>"
         f"<td>{out.get('smm_platform_map', {}).get(k, '')}</td></tr>"
         for k, v in out.get("smm_categories", {}).items())
+    sec_labels = {"smm": "زيادة متابعين ومشاهدات", "telegram_accounts": "حسابات تيليجرام",
+                  "ready_whatsapp": "واتساب جاهز", "local_ai": "ذكاء اصطناعي محلي",
+                  "telegram_store": "متجر تيليجرام", "ai_products": "منتجات ذكاء اصطناعي",
+                  "digital_products": "منتجات رقمية", "games": "شحن ألعاب",
+                  "proxies": "بروكسي", "manual_accounts": "حسابات يدوية",
+                  "telegram_ready_inventory": "مخزون تيليجرام جاهز"}
     secs = "".join(
-        f"<tr><td>{k}</td><td>{v}</td></tr>"
-        for k, v in out.get("catalog_sections", {}).items())
+        f"<tr><td>{sec_labels.get(k, k)}</td><td>{v}</td></tr>"
+        for k, v in out.get("catalog_sections", {}).items()
+        if k not in ("success", "sms"))
     sms = out.get("sms_first_call", {})
     svcs = "".join(
         f"<tr><td>{s['name']}</td><td>{s['countries']}</td></tr>"
@@ -5749,7 +5756,9 @@ async def shop_settings_sms_diag(request: Request):
         "<h3>أقسام كتالوج Bot Rise عند المورد</h3><table>" + secs + "</table>"
         "<h3>فئات زيادة المتابعين وتصنيفنا لها</h3><table>" + cats + "</table>"
         "<h3>أرقام التفعيل — أول استدعاء</h3><p>حالة الكتالوج: "
-        + str(sms.get("meta")) + "</p><table>" + svcs + "</table>")
+        + ("غير مكتمل، التحديث معلّق، خدمات معلّقة: "
+           + str((sms.get("meta") or {}).get("pending_services", ""))
+           if sms.get("meta") else "") + "</p><table>" + svcs + "</table>")
     sup_map = {str(s["id"]): s for s in out.get("suppliers", [])}
     for sid, plist in out.get("products", {}).items():
         s = sup_map.get(sid, {})
@@ -5768,8 +5777,9 @@ async def shop_settings_sms_diag(request: Request):
             prows += (
                 f'<tr class="prow" data-st="{cls}">'
                 f"<td>{x['name']}</td><td>{x['category']}</td>"
-                f'<td class="{cls}">{st}</td><td>{x["price"]:.2f}$</td>'
-                f"<td>{x['stock']}</td><td>{x['updated']}</td></tr>")
+                f'<td class="{cls}">{st}</td><td>{x["cost"]:.2f}$</td>'
+                f"<td>{x['price']:.2f}$</td><td>{x['stock']}</td>"
+                f"<td>{x['updated']}</td></tr>")
         cat_map = {}
         for x in plist:
             c = cat_map.setdefault(x["category"] or "بلا فئة", [0, 0, 0, 0])
