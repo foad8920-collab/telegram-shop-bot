@@ -7,6 +7,15 @@
 .msg.admin{align-self:flex-end;background:var(--card);border:1px solid var(--card-border);border-bottom-left-radius:4px}
 .msg img{max-width:100%;border-radius:10px;display:block;margin-bottom:6px}
 .msg .t{display:block;font-size:11px;opacity:.75;margin-top:4px}
+.msg{position:relative}
+.react-btn{position:absolute;bottom:-10px;inset-inline-start:-8px;background:var(--card);border:1px solid var(--card-border);border-radius:50%;width:26px;height:26px;cursor:pointer;font-size:13px;line-height:1;padding:0}
+.reaction-badge{position:absolute;bottom:-12px;inset-inline-end:8px;background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:0 6px;font-size:14px}
+.react-menu{display:none;gap:4px;background:var(--card);border:1px solid var(--card-border);border-radius:24px;padding:6px 10px;position:absolute;bottom:calc(100% + 6px);inset-inline-start:0;z-index:5;box-shadow:0 4px 16px rgba(0,0,0,.35)}
+.react-menu.open{display:flex}
+.react-menu button{background:none;border:none;font-size:22px;cursor:pointer;padding:2px;min-width:36px;min-height:36px}
+.emoji-panel{display:none;flex-wrap:wrap;gap:2px;background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:10px;margin-top:8px}
+.emoji-panel.open{display:flex}
+.emoji-panel button{background:none;border:none;font-size:24px;cursor:pointer;padding:4px;min-width:44px;min-height:44px}
 .chat-form{display:flex;gap:8px;margin-top:12px}
 .chat-form textarea{flex:1;padding:12px;border-radius:12px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:16px;resize:none;min-height:48px}
 .chat-form button{min-height:48px;padding:0 22px}
@@ -30,17 +39,19 @@
 <p class="sub">{% if admin_mode %}محادثة العميل {{ open_uid }}{% else %}محادثتك خاصة، لا يراها أي عميل آخر. اكتب رقم الطلب واسم المنتج إن وجدا.{% endif %}</p>
 <div class="card chat-box" id="chatBox">
 {% for m in messages %}
-<div class="msg {{ m.sender }}">{% if m.has_image %}<a href="/shop/support/img/{{ m.id }}" target="_blank" rel="noopener"><img src="/shop/support/img/{{ m.id }}" alt="صورة مرفقة" loading="lazy"></a>{% endif %}{{ m.body }}<span class="t">{{ m.time or "" }}</span></div>
+<div class="msg {{ m.sender }}" data-id="{{ m.id }}">{% if m.has_image %}<a href="/shop/support/img/{{ m.id }}" target="_blank" rel="noopener"><img src="/shop/support/img/{{ m.id }}" alt="صورة مرفقة" loading="lazy"></a>{% endif %}{{ m.body }}<span class="t">{{ m.time or "" }}</span>{% if m.reaction %}<span class="reaction-badge">{{ m.reaction }}</span>{% endif %}<button type="button" class="react-btn" title="تفاعل">😊</button></div>
 {% else %}
 <p class="sub" id="chatEmpty">ابدأ المحادثة برسالتك الأولى 👋</p>
 {% endfor %}
 </div>
 <form class="chat-form" id="chatForm">
   <textarea id="chatInput" rows="2" maxlength="2000" placeholder="اكتب رسالتك هنا..."></textarea>
+  <button type="button" class="btn ghost" id="emojiBtn" title="إيموجي" style="min-height:48px">😀</button>
   <label class="btn ghost" for="chatImage" title="إرفاق صورة" style="min-height:48px;display:inline-flex;align-items:center;cursor:pointer">🖼️</label>
   <input type="file" id="chatImage" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
   <button type="submit" class="btn">إرسال</button>
 </form>
+<div class="emoji-panel" id="emojiPanel"></div>
 <p class="sub" id="chatErr" hidden></p>
 <script>
 (function () {
@@ -72,6 +83,61 @@
     box.appendChild(d);
     scrollDown();
   }
+
+  // WhatsApp-style emoji picker
+  var EMOJIS = ["😀","😁","😂","🤣","😊","😍","😘","😎","🤔","😅","😴","😢","😭","😡","🥺","🙏","👍","👎","👏","🙌","💪","❤️","🔥","⭐","✅","❌","⚠️","💰","📦","🚀","🎉","🌹","☕","📱","💻","🛒","👀","🤝","💯","🆗"];
+  var panel = document.getElementById("emojiPanel");
+  EMOJIS.forEach(function (e) {
+    var b = document.createElement("button");
+    b.type = "button"; b.textContent = e;
+    b.addEventListener("click", function () {
+      input.value += e; input.focus();
+    });
+    panel.appendChild(b);
+  });
+  document.getElementById("emojiBtn").addEventListener("click", function () {
+    panel.classList.toggle("open");
+  });
+  // WhatsApp-style reactions on bubbles
+  var REACTIONS = ["❤️","👍","😂","😮","😢","🙏","🔥","✅"];
+  box.addEventListener("click", function (ev) {
+    var btn = ev.target.closest(".react-btn");
+    document.querySelectorAll(".react-menu.open").forEach(function (m) {
+      m.classList.remove("open");
+    });
+    if (!btn) return;
+    var bubble = btn.closest(".msg");
+    var menu = bubble.querySelector(".react-menu");
+    if (!menu) {
+      menu = document.createElement("div");
+      menu.className = "react-menu";
+      REACTIONS.forEach(function (e) {
+        var rb = document.createElement("button");
+        rb.type = "button"; rb.textContent = e;
+        rb.addEventListener("click", function () {
+          fetch("/shop/support/react", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({msg_id: bubble.dataset.id, emoji: e})
+          }).then(function (r) { return r.json(); })
+            .then(function (d) {
+              if (!d.ok) return;
+              var badge = bubble.querySelector(".reaction-badge");
+              if (!badge) {
+                badge = document.createElement("span");
+                badge.className = "reaction-badge";
+                bubble.appendChild(badge);
+              }
+              badge.textContent = e;
+              menu.classList.remove("open");
+            }).catch(function () {});
+        });
+        menu.appendChild(rb);
+      });
+      bubble.appendChild(menu);
+    }
+    menu.classList.add("open");
+  });
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     var body = input.value.trim();

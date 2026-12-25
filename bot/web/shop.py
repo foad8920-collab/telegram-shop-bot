@@ -1943,6 +1943,9 @@ async def _ensure_site_tables(session):
             "ALTER TABLE site_support_messages "
             "ADD COLUMN IF NOT EXISTS image_mime TEXT NOT NULL DEFAULT ''"))
         await session.execute(text(
+            "ALTER TABLE site_support_messages "
+            "ADD COLUMN IF NOT EXISTS reaction TEXT NOT NULL DEFAULT ''"))
+        await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_service_buttons "
             "(id SERIAL PRIMARY KEY, label TEXT NOT NULL, query TEXT NOT NULL, "
             "sort_order INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1)"))
@@ -5288,11 +5291,12 @@ async def _support_rows(session, user_id, limit=100):
     await _ensure_site_tables(session)
     rows = (await session.execute(text(
         "SELECT id, sender, body, created_at, "
-        "(image IS NOT NULL) FROM site_support_messages "
+        "(image IS NOT NULL), reaction FROM site_support_messages "
         "WHERE user_id = :u ORDER BY id DESC LIMIT :n"),
         {"u": int(user_id), "n": limit})).all()
     return [{"id": r[0], "sender": r[1], "body": r[2],
-             "time": _fmt_dt(r[3]), "has_image": bool(r[4])}
+             "time": _fmt_dt(r[3]), "has_image": bool(r[4]),
+             "reaction": r[5] or ""}
             for r in reversed(rows)]
 
 
@@ -5338,7 +5342,7 @@ async def shop_support_send(request: Request):
             {"u": int(auth["telegram_id"]),
              "n": str(auth.get("name") or "")[:100], "b": body})
         await session.commit()
-    _monitor_site(auth, "💬 رسالة دعم جديدة في الموقع", target=body[:300])
+    _support_alert(auth, body[:300])
     return JSONResponse({"ok": True})
 
 
@@ -5480,8 +5484,7 @@ async def shop_support_send_image(request: Request):
             "customer", body, data)
     if err:
         return JSONResponse({"ok": False, "error": err}, status_code=400)
-    _monitor_site(auth, "🖼️ صورة جديدة في دعم الموقع",
-                  target=body[:300] or None)
+    _support_alert(auth, "🖼️ صورة مرفقة" + (": " + body[:300] if body else ""))
     return JSONResponse({"ok": True})
 
 
@@ -5527,6 +5530,70 @@ async def shop_support_image(request: Request):
                     headers={"Cache-Control": "private, max-age=86400"})
 
 
+
+def _support_alert(auth, text_body):
+    """Alert a dedicated support channel (SUPPORT_ALERT_CHAT_ID env);
+    falls back to the monitoring channel until it is configured."""
+    chat_id = (os.environ.get("SUPPORT_ALERT_CHAT_ID") or "").strip()
+    if not chat_id or _shop_bot is None:
+        _monitor_site(auth, "💬 رسالة دعم جديدة في الموقع",
+                      target=text_body)
+        return
+    name = str(auth.get("name") or auth["telegram_id"])
+    text = (f"💬 رسالة دعم جديدة في الموقع\n"
+            f"👤 {name} ({auth['telegram_id']})\n\n{text_body}\n\n"
+            f"الرد: https://yemen-subscriptions-bot.onrender.com"
+            f"/shop/settings/support?u={auth['telegram_id']}")
+
+    async def _send():
+        try:
+            await _shop_bot.send_message(chat_id, text)
+        except Exception:
+            logger.exception("support alert channel send failed")
+
+    try:
+        asyncio.get_running_loop().create_task(_send())
+    except RuntimeError:
+        pass
+
+
+_SUPPORT_REACTIONS = frozenset(
+    ["❤️", "👍", "😂", "😮", "😢", "🙏", "🔥", "✅"])
+
+
+async def shop_support_react(request: Request):
+    """React to a chat bubble (customer own chat, or admin any chat)."""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    emoji = str((data or {}).get("emoji") or "")
+    try:
+        msg_id = int((data or {}).get("msg_id") or 0)
+    except (TypeError, ValueError):
+        msg_id = 0
+    if emoji and emoji not in _SUPPORT_REACTIONS:
+        return JSONResponse({"ok": False}, status_code=400)
+    if not msg_id:
+        return JSONResponse({"ok": False}, status_code=400)
+    auth = _shop_auth(request)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        row = (await session.execute(text(
+            "SELECT user_id FROM site_support_messages WHERE id = :i"),
+            {"i": msg_id})).first()
+        if row is None:
+            return JSONResponse({"ok": False}, status_code=404)
+        owner = auth is not None and int(auth["telegram_id"]) == int(row[0])
+        if not owner and not _is_shop_admin(request):
+            return JSONResponse({"ok": False}, status_code=403)
+        await session.execute(text(
+            "UPDATE site_support_messages SET reaction = :e WHERE id = :i"),
+            {"e": emoji, "i": msg_id})
+        await session.commit()
+    return JSONResponse({"ok": True, "reaction": emoji})
+
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/manifest.webmanifest", shop_pwa_manifest, methods=["GET"]),
@@ -5565,6 +5632,7 @@ shop_routes = [
     Route("/shop/support/img/{msg_id:int}", shop_support_image, methods=["GET"]),
     Route("/shop/settings/support/reply-image", shop_settings_support_reply_image, methods=["POST"]),
     Route("/shop/support/messages", shop_support_messages, methods=["GET"]),
+    Route("/shop/support/react", shop_support_react, methods=["POST"]),
     Route("/shop/settings/support", shop_settings_support, methods=["GET"]),
     Route("/shop/settings/support/reply", shop_settings_support_reply, methods=["POST"]),
     Route("/shop/settings/support/messages", shop_settings_support_messages, methods=["GET"]),
