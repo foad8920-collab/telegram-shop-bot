@@ -5687,7 +5687,7 @@ async def shop_ai_ask(request: Request):
         _cat = cat or ""
         if not _want_smm and "زيادة متابعين" in _cat:
             continue
-        if not _want_tg and ("حسابات تيليجرام" in _cat or "أرقام تفعيل" in _cat):
+        if not _want_tg and ("حسابات تيليجرام" in _cat or "أرقام" in _cat):
             continue
         hay = _normalize_ar(f"{name} {cat or ''}")
         score = sum(1 for kw in keywords if _normalize_ar(kw) in hay)
@@ -5697,7 +5697,7 @@ async def shop_ai_ask(request: Request):
         # Generic question (e.g. "الاشتراكات المضمونة"): show diverse
         # available offers instead of nothing.
         for sid, pid, name, cat, price in rows:
-            if "زيادة متابعين" in (cat or "") or "حسابات تيليجرام" in (cat or ""):
+            if "زيادة متابعين" in (cat or "") or "حسابات تيليجرام" in (cat or "") or "أرقام" in (cat or ""):
                 continue
             scored.append((1, float(price), sid, pid, name, cat))
     scored.sort(key=lambda x: (-x[0], x[1]))
