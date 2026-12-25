@@ -5,6 +5,22 @@
 <p class="error">{{ error }}</p>
 {% elif item %}
 <article class="detail{% if item.stock.state == 'out' %} out{% endif %}">
+  {% if item.stock.state != 'out' %}
+  <div class="sticky-buy">
+    <span class="sticky-price">{{ item.prices.yer or item.prices.usd or '' }}</span>
+    <a class="btn sticky-btn" href="#buySection">🛒 شراء الآن</a>
+  </div>
+  <style>
+  .sticky-buy{display:none}
+  @media(max-width:900px){
+    .sticky-buy{display:flex;position:fixed;bottom:64px;inset-inline:10px;z-index:40;gap:10px;align-items:center;background:var(--card);border:1px solid var(--gold,#f5c542);border-radius:14px;padding:8px 12px;box-shadow:0 6px 24px rgba(0,0,0,.45)}
+    .sticky-price{font-weight:800;font-size:17px;flex:1}
+    .sticky-btn{min-height:48px;display:inline-flex;align-items:center;padding:0 22px}
+    body{padding-bottom:76px}
+  }
+  </style>
+  {% endif %}
+
   <button type="button" class="fav" data-fav="{{ item.fav_key }}" data-mon="fav" data-mon-target="{{ item.name }}" aria-label="إضافة إلى المفضلة" title="مفضلة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.7-9.8-9.2C.3 7.9 2.9 4 7 4c2.4 0 4 1.4 5 3 1-1.6 2.6-3 5-3 4.1 0 6.7 3.9 4.8 7.8C19.5 16.3 12 21 12 21z" fill="currentColor"/></svg></button>
   <h1>{{ item.name }}</h1>
   {% if item.supplier_name %}<p class="supplier">{{ item.supplier_name }}</p>{% endif %}
@@ -84,7 +100,7 @@
     <button type="button" class="btn ghost" data-copy="{{ item.share_url }}" data-mon="نسخ رابط المنتج">نسخ رابط المنتج</button>
   </p>
   {% if item.buy %}
-  <section class="card buy-card">
+  <section class="card buy-card" id="buySection">
     <h2>الشراء من الموقع</h2>
     <div class="buy-steps">
       <p><b>طريقة الشراء بثلاث خطوات:</b></p>
@@ -152,7 +168,7 @@
         <label>الكمية
           <input type="number" name="qty" class="txid-qty" value="{{ item.buy.default_qty }}" min="{{ item.buy.min_qty }}" max="{{ item.buy.max_qty }}" required>
         </label>
-        <p class="buy-total">الإجمالي: <b class="txid-total" data-usd="{{ item.buy.unit_usd }}" data-sar="{{ item.buy.unit_sar }}" data-yer="{{ item.buy.unit_yer }}"></b></p>
+        <p class="buy-total">الإجمالي: <b class="txid-total" data-usd="{{ item.buy.unit_usd }}" data-sar="{{ item.buy.unit_sar }}" data-yer="{{ item.buy.unit_yer }}"></b> <button type="button" class="btn ghost copy-btn copy-amount" data-copy="" data-mon="نسخ مبلغ الدفع">📋 نسخ المبلغ بالدولار</button></p>
         <label>رقم العملية (TxID)
           <input type="text" name="txid" required placeholder="{{ m.txid_hint }}">
         </label>
@@ -176,7 +192,7 @@
       <label>الكمية
         <input type="number" class="photo-qty" value="{{ item.buy.default_qty }}" min="{{ item.buy.min_qty }}" max="{{ item.buy.max_qty }}" required>
       </label>
-      <p class="buy-total">الإجمالي: <b class="photo-total" data-yer="{{ item.buy.unit_yer }}" data-sar="{{ item.buy.unit_sar }}" data-usd="{{ item.buy.unit_usd }}"></b></p>
+      <p class="buy-total">الإجمالي: <b class="photo-total" data-yer="{{ item.buy.unit_yer }}" data-sar="{{ item.buy.unit_sar }}" data-usd="{{ item.buy.unit_usd }}"></b> <button type="button" class="btn ghost copy-btn copy-amount-yer" data-copy="" data-mon="نسخ مبلغ الدفع">📋 نسخ المبلغ بالريال اليمني</button></p>
       <label class="upload-label">📎 اختر صورة السند
         <input type="file" class="photo-file upload-input" accept="image/jpeg,image/png" required>
       </label>
@@ -200,7 +216,7 @@
           var usd = parseFloat(t.getAttribute("data-usd"));
           var sar = parseFloat(t.getAttribute("data-sar"));
           var yer = parseFloat(t.getAttribute("data-yer"));
-          function upd() { var n = parseInt(q.value, 10) || 1; t.textContent = "$" + fmt(usd * n) + " — " + fmt(sar * n) + " ريال سعودي — " + fmt(yer * n) + " ريال يمني"; }
+          function upd() { var n = parseInt(q.value, 10) || 1; t.textContent = "$" + fmt(usd * n) + " — " + fmt(sar * n) + " ريال سعودي — " + fmt(yer * n) + " ريال يمني"; var cb = q.closest(".pay-panel").querySelector(".copy-amount"); if (cb) cb.setAttribute("data-copy", fmt(usd * n)); }
           q.addEventListener("input", upd);
           upd();
         });
@@ -210,7 +226,7 @@
           var yer = parseFloat(t.getAttribute("data-yer"));
           var sar = parseFloat(t.getAttribute("data-sar"));
           var usd = parseFloat(t.getAttribute("data-usd"));
-          function upd() { var n = parseInt(q.value, 10) || 1; t.textContent = "$" + fmt(usd * n) + " — " + fmt(sar * n) + " ريال سعودي — " + fmt(yer * n) + " ريال يمني"; }
+          function upd() { var n = parseInt(q.value, 10) || 1; t.textContent = "$" + fmt(usd * n) + " — " + fmt(sar * n) + " ريال سعودي — " + fmt(yer * n) + " ريال يمني"; var cb = panel.querySelector(".copy-amount-yer"); if (cb) cb.setAttribute("data-copy", String(Math.round(yer * n))); }
           q.addEventListener("input", upd);
           upd();
         });

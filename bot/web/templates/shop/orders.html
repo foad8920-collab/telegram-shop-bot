@@ -14,6 +14,7 @@
 .order-card.delivered{border-inline-start:4px solid var(--green)}
 .order-card.waiting{border-inline-start:4px solid var(--gold)}
 .order-card.failed{border-inline-start:4px solid var(--red)}
+.order-actions{display:flex;gap:8px;flex-wrap:wrap}.order-actions .btn{min-height:44px;display:inline-flex;align-items:center}
 </style>
 <h1>طلباتي</h1>
 {% if bought_id %}
@@ -35,6 +36,11 @@
   <p class="supplier">{{ o.supplier_name or "اشتراك محلي" }} — طلب #{{ o.id }} — {{ o.time or "" }}</p>
   <p>الكمية: {{ o.quantity }} — الإجمالي: {{ o.total }}</p>
   {% if o.payment_label %}<p>طريقة الدفع: {{ o.payment_label }}</p>{% endif %}
+  {% if o.expiry %}<p>⏰ انتهاء تقريبي للاشتراك: <b>{{ o.expiry }}</b></p>{% endif %}
+  <p class="order-actions">
+    {% if o.product_url %}<a class="btn" href="{{ o.product_url }}">🔄 تجديد / شراء مرة أخرى</a>{% endif %}
+    {% if o.track_url %}<button type="button" class="btn ghost" data-copy="{{ o.track_url }}" data-mon="نسخ رابط التتبع">🔗 نسخ رابط تتبع الطلب</button>{% endif %}
+  </p>
   {% if o.delivered %}
   <p>بيانات التسليم:</p>
   <div class="delivered-box">{{ o.delivered }}</div>

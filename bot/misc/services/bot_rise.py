@@ -440,7 +440,16 @@ class BotRiseClient:
             required = item.get("required_fields")
             desc = ""
             if isinstance(required, list) and required:
-                desc = "الحقول المطلوبة: " + "، ".join(str(r) for r in required)
+                # v91: fields arrive as dicts {name, label}; show the
+                # label, never the raw dict repr, to customers.
+                _labels = []
+                for r in required:
+                    if isinstance(r, dict):
+                        _labels.append(str(r.get("label") or r.get("name") or ""))
+                    else:
+                        _labels.append(str(r))
+                desc = "الحقول المطلوبة: " + "، ".join(
+                    x for x in _labels if x)
             out.append(self._make_product(
                 f"game-{sid}",
                 str(item.get("name") or f"خدمة لعبة {sid}"),

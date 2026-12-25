@@ -123,9 +123,52 @@ def _normalize_ar(text):
     return " ".join(text.split()).lower()
 
 
+# v91: search synonyms both ways (Arabic query finds Latin product
+# names and vice versa).
+_SEARCH_SYNONYMS = {
+    "ببجي": ("pubg",), "pubg": ("ببجي",),
+    "شدات": ("pubg", "uc"), "جواهر": ("freefire", "free fire"),
+    "فري": ("freefire",), "روبلوكس": ("roblox",), "roblox": ("روبلوكس",),
+    "فورتنايت": ("fortnite",), "fortnite": ("فورتنايت",),
+    "كلاش": ("clash",), "جينشين": ("genshin",),
+    "شات": ("chatgpt",), "جيميني": ("gemini",), "كلود": ("claude",),
+    "كانفا": ("canva",), "كاب": ("capcut",), "سبوتيفاي": ("spotify",),
+    "يوتيوب": ("youtube",), "تيك": ("tiktok",), "انستا": ("instagram",),
+    "انستجرام": ("instagram",), "فيسبوك": ("facebook",),
+    "واتساب": ("whatsapp",), "تيليجرام": ("telegram",),
+    "تليجرام": ("telegram",), "نجوم": ("stars",), "بريميوم": ("premium",),
+    "متابعين": ("followers",), "مشاهدات": ("views",),
+    "ألعاب": ("games", "game"), "العاب": ("games", "game"),
+    "شحن": ("topup", "recharge", "charge"),
+}
+
+
 def _matches_query(name, description_full, tokens):
     hay = _normalize_ar((name or "") + " " + (description_full or ""))
-    return all(t in hay for t in tokens)
+    for t in tokens:
+        if t in hay:
+            continue
+        if any(_normalize_ar(syn) in hay
+               for syn in _SEARCH_SYNONYMS.get(t, ())):
+            continue
+        return False
+    return True
+
+
+_DICT_REPR_RE = re.compile(
+    r"\{\s*['\"]name['\"]\s*:\s*['\"]([^'\"]+)['\"]"
+    r"(?:\s*,\s*['\"]label['\"]\s*:\s*['\"]([^'\"]+)['\"])?[^}]*\}")
+
+
+def _clean_description(text):
+    """v91: stored game descriptions carry raw dict reprs like
+    {'name': 'player_id', 'label': 'معرف اللاعب'}; show the label."""
+    text = str(text or "")
+
+    def _sub(m):
+        return m.group(2) or m.group(1)
+
+    return _DICT_REPR_RE.sub(_sub, text)
 
 
 def _is_new(created_at):
@@ -278,6 +321,23 @@ _BRANDS = (
     (("steam", "ستيم"), "steam"),
     (("playstation", "بلايستيشن", "ps5", "ps4"), "playstation"),
     (("xbox", "إكس بوكس", "اكس بوكس"), "xbox"),
+    (("roblox", "روبلوكس"), "roblox"),
+    (("fortnite", "فورتنايت"), "fortnite"),
+    (("clash", "كلاش"), "clash"),
+    (("brawl", "براول"), "brawl"),
+    (("genshin", "جينشين"), "genshin"),
+    (("mobile legends", "موبايل ليجندز"), "mobilelegends"),
+    (("lords mobile", "لوردز"), "lords"),
+    (("snapchat", "سناب"), "snapchat"),
+    (("proton", "بروتون"), "proton"),
+    (("notion", "نوشن"), "notion"),
+    (("coursera", "كورسيرا"), "coursera"),
+    (("udemy", "يوديمي"), "udemy"),
+    (("scribd", "سكريد"), "scribd"),
+    (("surfshark",), "surfshark"),
+    (("nordvpn", "nord vpn"), "nordvpn"),
+    (("outlook", "أوتلوك"), "outlook"),
+    (("hotmail", "هوتميل"), "hotmail"),
 )
 
 
@@ -295,8 +355,8 @@ def _brand_img_url(name):
         if any(k in low for k in keys):
             path = os.path.join(
                 os.path.dirname(__file__), "static", "brands",
-                slug + ".png")
-            return f"/brand-img/{slug}.png" if os.path.exists(path) else None
+                slug + ".svg")
+            return f"/brand-img/{slug}.svg" if os.path.exists(path) else None
     return None
 
 
@@ -413,8 +473,8 @@ def _supplier_card(prod, rates, supplier_name):
         "name": _display_product_name(prod.name),
         "_external_id": getattr(prod, "external_id", "") or "",
         "category": prod.category or "",
-        "description": _shorten(_display_product_name(prod.description), 160),
-        "description_full": _display_product_name(prod.description or ""),
+        "description": _shorten(_clean_description(_display_product_name(prod.description)), 160),
+        "description_full": _clean_description(_display_product_name(prod.description or "")),
         "image_url": (
             prod.image_url
             if isinstance(prod.image_url, str) and prod.image_url.startswith("http")
@@ -425,7 +485,7 @@ def _supplier_card(prod, rates, supplier_name):
         "stock": _supplier_stock(prod),
         "is_new": _is_new(getattr(prod, "created_at", None)),
         "last_synced": _fmt_dt(getattr(prod, "last_synced_at", None)),
-        "delivery": None,
+        "delivery": "تسليم بعد تأكيد الدفع",
         "fav_key": f"supplier:{prod.id}",
         "url": f"/shop/product/supplier/{prod.supplier_id}/{prod.id}",
     }
@@ -454,17 +514,24 @@ def _local_card(sub, rates):
     }
 
 
+def _available_first(cards):
+    """v91: stable partition, available cards before out-of-stock."""
+    return ([c for c in cards if c.get("stock", {}).get("state") != "out"]
+            + [c for c in cards if c.get("stock", {}).get("state") == "out"])
+
+
 def _sort_cards(cards, sort):
-    """Sort flat results. Priceless cards always go last."""
+    """Sort flat results. Available first; priceless cards go last."""
     if sort == "name":
-        return sorted(cards, key=lambda c: _normalize_ar(c["name"]))
+        return _available_first(
+            sorted(cards, key=lambda c: _normalize_ar(c["name"])))
     if sort in ("price_asc", "price_desc"):
         priced = [c for c in cards if c["usd_value"] is not None]
         unpriced = [c for c in cards if c["usd_value"] is None]
         priced.sort(key=lambda c: c["usd_value"],
                     reverse=(sort == "price_desc"))
-        return priced + unpriced
-    return cards
+        return _available_first(priced + unpriced)
+    return _available_first(cards)
 
 
 def _rank_search_cards(cards, tokens):
@@ -957,6 +1024,7 @@ async def shop_catalog(request: Request):
                     for p in (await session.execute(moved_q)).scalars().all()
                 ]
                 await _renumber_server_cards(session, combined)
+                combined = _available_first(combined)
                 has_more_local = len(combined) > PAGE_SIZE
                 local_items = combined[:PAGE_SIZE]
 
@@ -1115,7 +1183,7 @@ async def shop_supplier_detail(request: Request):
                 return _not_found(request, "المنتج غير موجود.")
             sup = await session.get(Supplier, supplier_id)
             supplier_name = (sup.display_name or sup.name) if sup is not None else ""
-            description = (prod.description or "").strip()
+            description = _clean_description((prod.description or "").strip())
             # v70: same delivery-time notice as the bot (v69), site detail.
             if str(getattr(prod, "external_id", "") or "").startswith("smm-"):
                 _notice = (
@@ -1406,7 +1474,8 @@ async def _help_img(request: Request):
     name = request.path_params.get("name") or ""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     media = {"png": "image/png", "jpg": "image/jpeg",
-             "jpeg": "image/jpeg", "webp": "image/webp"}
+             "jpeg": "image/jpeg", "webp": "image/webp",
+             "svg": "image/svg+xml"}
     if (
         not name
         or "/" in name
@@ -1431,7 +1500,8 @@ async def _wallet_img(request: Request):
     name = request.path_params.get("name") or ""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     media = {"png": "image/png", "jpg": "image/jpeg",
-             "jpeg": "image/jpeg", "webp": "image/webp"}
+             "jpeg": "image/jpeg", "webp": "image/webp",
+             "svg": "image/svg+xml"}
     if (
         not name
         or "/" in name
@@ -1457,7 +1527,8 @@ async def _brand_img(request: Request):
     name = request.path_params.get("name") or ""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     media = {"png": "image/png", "jpg": "image/jpeg",
-             "jpeg": "image/jpeg", "webp": "image/webp"}
+             "jpeg": "image/jpeg", "webp": "image/webp",
+             "svg": "image/svg+xml"}
     if (
         not name
         or "/" in name
@@ -1964,7 +2035,7 @@ async def _hero_slides(session, active_only=True):
     rows = (await session.execute(text(
         "SELECT id, title, link_url, duration_sec, is_active "
         "FROM site_hero_slides " + where +
-        "ORDER BY sort_order, id LIMIT 5"))).all()
+        "ORDER BY sort_order, id LIMIT 6"))).all()
     return [{"id": r[0], "title": r[1] or "", "link_url": r[2] or "",
              "duration_sec": _clamp_hero_duration(r[3]),
              "is_active": r[4]} for r in rows]
@@ -4672,6 +4743,48 @@ async def _soon(request, title, text):
     })
 
 
+def _track_signer():
+    from itsdangerous import URLSafeTimedSerializer
+
+    return URLSafeTimedSerializer(EnvKeys.SECRET_KEY, salt="shop-track-v91")
+
+
+def _track_url(kind, order_id):
+    """v91: signed guest tracking link (status only, no delivered data)."""
+    try:
+        token = _track_signer().dumps({"k": kind, "id": int(order_id)})
+    except Exception:
+        return None
+    return f"/shop/track/{token}"
+
+
+_DURATION_RE = re.compile(
+    r"(\d+)\s*(month|months|شهر|أشهر|اشهر|year|years|سنة|سنوات|day|days|يوم|أيام|ايام)",
+    re.IGNORECASE)
+
+
+def _expiry_estimate(name, created_at):
+    """v91: rough expiry from a duration in the product name."""
+    if not created_at:
+        return None
+    m = _DURATION_RE.search(str(name or ""))
+    if not m:
+        return None
+    n, unit = int(m.group(1)), m.group(2).lower()
+    if unit.startswith(("month", "شهر", "أشهر", "اشهر")):
+        days = n * 30
+    elif unit.startswith(("year", "سنة", "سنوات")):
+        days = n * 365
+    else:
+        days = n
+    if days <= 0 or days > 3650:
+        return None
+    try:
+        return (created_at + timedelta(days=days)).strftime("%Y-%m-%d")
+    except Exception:
+        return None
+
+
 async def shop_orders(request: Request):
     """Real orders page: local + supplier orders, newest first."""
     auth = _shop_auth(request)
@@ -4723,6 +4836,12 @@ async def shop_orders(request: Request):
                 "payment_method": o.payment_type or "balance",
                 "payment_label": _PAYMENT_METHOD_AR.get(o.payment_type or "balance", o.payment_type or "balance"),
                 "delivered": o.delivered_content,
+                "product_url": (f"/shop/product/local/{sub.id}"
+                                if sub is not None else None),
+                "track_url": _track_url("local", o.id),
+                "expiry": (_expiry_estimate(sub.name, o.created_at)
+                           if sub is not None and o.delivered_content
+                           else None),
                 "customer_data": o.customer_data,
                 "error": o.admin_note,
                 "time": _fmt_dt(o.created_at),
@@ -4781,6 +4900,11 @@ async def shop_orders(request: Request):
                 "payment_method": _sup_pm,
                 "payment_label": _PAYMENT_METHOD_AR.get(_sup_pm, _sup_pm),
                 "delivered": content,
+                "product_url": (f"/shop/product/supplier/{o.supplier_id}/{o.product_id}"
+                                if p is not None else None),
+                "track_url": _track_url("supplier", o.id),
+                "expiry": (_expiry_estimate(p.name, o.created_at)
+                           if p is not None and content else None),
                 "customer_data": None,
                 "error": o.error_message,
                 "time": _fmt_dt(o.created_at),
@@ -4939,6 +5063,79 @@ async def shop_help(request: Request):
     return resp
 
 
+async def shop_track(request: Request):
+    """v91: guest order tracking by signed link; status only."""
+    token = request.path_params.get("token") or ""
+    try:
+        data = _track_signer().loads(token, max_age=60 * 60 * 24 * 180)
+        kind, oid = data.get("k"), int(data.get("id"))
+    except Exception:
+        return _not_found(request, "رابط التتبع غير صالح أو منتهٍ.")
+    async with Database().session() as session:
+        resp = await _maintenance_response(request, session)
+        if resp is not None:
+            return resp
+        ui = await _site_ui_ctx(session)
+        order = None
+        if kind == "local":
+            o = (await session.execute(
+                select(LocalSubscriptionOrder)
+                .where(LocalSubscriptionOrder.id == oid)
+            )).scalars().first()
+            if o is not None:
+                sub = o.subscription
+                delivery_type = ((sub.delivery_type or "codes").lower()
+                                 if sub is not None else "codes")
+                status_ar, _nd, _fl = _local_order_display(o, delivery_type)
+                order = {
+                    "kind": "local", "id": o.id,
+                    "name": sub.name if sub is not None else "اشتراك محلي",
+                    "supplier_name": None, "quantity": o.quantity,
+                    "total": f"${o.total_price:.2f}",
+                    "status_ar": status_ar, "status_class": "waiting",
+                    "delivered": None, "needs_data": False,
+                    "waiting": status_ar in ("قيد التفعيل", "قيد المراجعة"),
+                    "error": None, "time": _fmt_dt(o.created_at),
+                    "product_url": (f"/shop/product/local/{sub.id}"
+                                    if sub is not None else None),
+                    "track_url": None, "expiry": None,
+                }
+        elif kind == "supplier":
+            o = (await session.execute(
+                select(SupplierOrder).where(SupplierOrder.id == oid)
+            )).scalars().first()
+            if o is not None:
+                p = (await session.execute(
+                    select(SupplierProduct)
+                    .where(SupplierProduct.id == o.product_id)
+                )).scalars().first()
+                total = (Decimal(str(o.selling_price or 0))
+                         * int(o.quantity or 0)).quantize(Decimal("0.01"))
+                order = {
+                    "kind": "supplier", "id": o.id,
+                    "name": (_display_product_name(p.name)
+                             if p is not None else "منتج مورد"),
+                    "supplier_name": "", "quantity": o.quantity,
+                    "total": f"${total:.2f}",
+                    "status_ar": _SUPPLIER_STATUS_AR.get(o.status, o.status),
+                    "status_class": "waiting", "delivered": None,
+                    "needs_data": False,
+                    "waiting": (o.status or "pending") == "pending",
+                    "error": None, "time": _fmt_dt(o.created_at),
+                    "product_url": (f"/shop/product/supplier/{o.supplier_id}/{o.product_id}"
+                                    if p is not None else None),
+                    "track_url": None, "expiry": None,
+                }
+    if order is None:
+        return _not_found(request, "الطلب غير موجود.")
+    return templates.TemplateResponse(request, "shop/orders.html", {
+        "title": "تتبع الطلب", "orders": [order], "bought_id": None,
+        "bought_waiting": False, "error": None,
+        "auth": _shop_auth(request), **ui,
+    })
+
+
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/shop/_mon", shop_monitor_beacon, methods=["POST"]),
@@ -4968,6 +5165,7 @@ shop_routes = [
     Route("/shop/wallet/topup-txid", shop_wallet_topup_txid, methods=["POST"]),
     Route("/shop/wallet/topup-photo", shop_wallet_topup_photo, methods=["POST"]),
     Route("/shop/orders", shop_orders, methods=["GET", "HEAD"]),
+    Route("/shop/track/{token}", shop_track, methods=["GET", "HEAD"]),
     Route("/shop/buy/local/{sub_id:int}", shop_buy_local, methods=["POST"]),
     Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}", shop_buy_supplier, methods=["POST"]),
     Route("/shop/orders/local/{order_id:int}/data", shop_order_local_data, methods=["POST"]),
