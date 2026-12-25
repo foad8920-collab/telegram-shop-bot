@@ -1933,6 +1933,12 @@ async def _ensure_site_tables(session):
             "sort_order INTEGER NOT NULL DEFAULT 0, "
             "is_active INTEGER NOT NULL DEFAULT 1)"))
         await session.execute(text(
+            "ALTER TABLE site_hero_slides "
+            "ADD COLUMN IF NOT EXISTS mobile_image BYTEA"))
+        await session.execute(text(
+            "ALTER TABLE site_hero_slides "
+            "ADD COLUMN IF NOT EXISTS mobile_mime TEXT NOT NULL DEFAULT ''"))
+        await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_support_messages "
             "(id SERIAL PRIMARY KEY, user_id BIGINT NOT NULL, "
             "user_name TEXT NOT NULL DEFAULT '', "
@@ -2070,12 +2076,12 @@ async def _hero_slides(session, active_only=True):
     await _ensure_site_tables(session)
     where = "WHERE is_active = 1 " if active_only else ""
     rows = (await session.execute(text(
-        "SELECT id, title, link_url, duration_sec, is_active "
+        "SELECT id, title, link_url, duration_sec, is_active, mobile_image IS NOT NULL "
         "FROM site_hero_slides " + where +
         "ORDER BY sort_order, id LIMIT 6"))).all()
     return [{"id": r[0], "title": r[1] or "", "link_url": r[2] or "",
              "duration_sec": _clamp_hero_duration(r[3]),
-             "is_active": r[4]} for r in rows]
+             "is_active": r[4], "has_mobile": bool(r[5])} for r in rows]
 
 
 async def _hero_ctx(session):
@@ -2278,6 +2284,15 @@ async def shop_hero_add(request: Request):
     mime = _hero_image_mime(data)
     if not mime:
         return _hero_redirect("badimage")
+    m_data, m_mime = None, ""
+    m_upload = form.get("mobile_image")
+    if m_upload is not None and getattr(m_upload, "filename", ""):
+        m_data = await m_upload.read()
+        if len(m_data) > HERO_MAX_IMAGE_BYTES:
+            return _hero_redirect("big")
+        m_mime = _hero_image_mime(m_data) or ""
+        if not m_mime:
+            return _hero_redirect("badimage")
     async with Database().session() as session:
         await _ensure_site_tables(session)
         count = (await session.execute(
@@ -2289,9 +2304,9 @@ async def shop_hero_add(request: Request):
         ))).scalar() or 0
         await session.execute(text(
             "INSERT INTO site_hero_slides "
-            "(image, mime, title, link_url, duration_sec, sort_order, is_active) "
-            "VALUES (:image, :mime, :title, :link, :dur, :so, 1)"),
-            {"image": data, "mime": mime,
+            "(image, mime, mobile_image, mobile_mime, title, link_url, duration_sec, sort_order, is_active) "
+            "VALUES (:image, :mime, :mimage, :mmime, :title, :link, :dur, :so, 1)"),
+            {"image": data, "mime": mime, "mimage": m_data, "mmime": m_mime,
              "title": (form.get("title") or "").strip()[:120],
              "link": _clean_hero_link(form.get("link_url")),
              "dur": _clamp_hero_duration(form.get("duration_sec")),
@@ -2304,8 +2319,20 @@ async def shop_hero_update(request: Request):
     if not _is_shop_admin(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     form = await request.form()
+    m_upload = form.get("mobile_image")
+    m_data = None
+    if m_upload is not None and getattr(m_upload, "filename", ""):
+        m_data = await m_upload.read()
+        if len(m_data) > HERO_MAX_IMAGE_BYTES or not _hero_image_mime(m_data):
+            return _hero_redirect("badimage")
     async with Database().session() as session:
         await _ensure_site_tables(session)
+        if m_data:
+            await session.execute(text(
+                "UPDATE site_hero_slides SET mobile_image = :mi, mobile_mime = :mm "
+                "WHERE id = :id"),
+                {"mi": m_data, "mm": _hero_image_mime(m_data),
+                 "id": request.path_params["slide_id"]})
         await session.execute(text(
             "UPDATE site_hero_slides SET title = :title, link_url = :link, "
             "duration_sec = :dur, is_active = :active WHERE id = :id"),
@@ -2370,13 +2397,16 @@ async def shop_hero_img(request: Request):
     try:
         async with Database().session() as session:
             await _ensure_site_tables(session)
+            _m = request.query_params.get("m") == "1"
             row = (await session.execute(text(
+                "SELECT mobile_image, mobile_mime FROM site_hero_slides WHERE id = :id"
+                if _m else
                 "SELECT image, mime FROM site_hero_slides WHERE id = :id"),
                 {"id": request.path_params["slide_id"]})).first()
     except Exception:
         logger.debug("hero image failed", exc_info=True)
         row = None
-    if not row:
+    if not row or not row[0]:
         return Response(status_code=404)
     return Response(content=bytes(row[0]), media_type=row[1] or "image/png",
                     headers={"Cache-Control": "public, max-age=86400"})
