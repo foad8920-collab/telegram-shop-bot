@@ -345,6 +345,13 @@ class BotRiseClient:
             platform = platform_by_hash.get(
                 str(item.get("category") or ""), "خدمات أخرى",
             )
+            # v92 (user decision): hide "مجانية" services and the
+            # whole no-platform "خدمات أخرى" category completely;
+            # skipped here, sync hides existing rows as missing.
+            if platform == "خدمات أخرى":
+                continue
+            if "مجاني" in str(item.get("name") or ""):
+                continue
             desc = str(item.get("description") or "").strip()
             limits = []
             if item.get("min") is not None:

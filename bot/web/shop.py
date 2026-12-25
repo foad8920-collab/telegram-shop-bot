@@ -514,6 +514,12 @@ def _local_card(sub, rates):
     }
 
 
+def _is_hidden_card(card):
+    """v92: مجانية services + خدمات أخرى category hidden fully."""
+    return ("مجاني" in str(card.get("name") or "")
+            or "خدمات أخرى" in str(card.get("category") or ""))
+
+
 def _available_first(cards):
     """v91: stable partition, available cards before out-of-stock."""
     return ([c for c in cards if c.get("stock", {}).get("state") != "out"]
@@ -966,6 +972,7 @@ async def shop_catalog(request: Request):
                         cards.append(_supplier_card(
                             prod, rates, supplier_names.get(prod.supplier_id)))
 
+                cards = [c for c in cards if not _is_hidden_card(c)]
                 # v79: unique server numbers before search/sort so
                 # names match what folder and detail pages show.
                 await _renumber_server_cards(session, cards)
@@ -1024,7 +1031,8 @@ async def shop_catalog(request: Request):
                     for p in (await session.execute(moved_q)).scalars().all()
                 ]
                 await _renumber_server_cards(session, combined)
-                combined = _available_first(combined)
+                combined = _available_first(
+                    [c for c in combined if not _is_hidden_card(c)])
                 has_more_local = len(combined) > PAGE_SIZE
                 local_items = combined[:PAGE_SIZE]
 
@@ -1046,8 +1054,10 @@ async def shop_catalog(request: Request):
                     prods = (await session.execute(prod_q)).scalars().all()
                     if prods:
                         _group_cards = [
-                            _supplier_card(p, rates, sup["name"])
-                            for p in prods[:PAGE_SIZE]
+                            c for c in (
+                                _supplier_card(p, rates, sup["name"])
+                                for p in prods[:PAGE_SIZE])
+                            if not _is_hidden_card(c)
                         ]
                         await _renumber_server_cards(
                             session, _group_cards)
@@ -1404,9 +1414,11 @@ async def shop_folders(request: Request):
                     page - 1, PAGE_SIZE,
                     q="" if _name_matched else folder_q)
                 product_cards = [
-                    _folder_product_card(p, rates, supplier_name)
-                    for p in prods
-                    if _sellable_price(p.selling_price)
+                    c for c in (
+                        _folder_product_card(p, rates, supplier_name)
+                        for p in prods
+                        if _sellable_price(p.selling_price))
+                    if not _is_hidden_card(c)
                 ]
                 # v79: unique server numbers across the whole
                 # country group, stable across folder pages.
