@@ -5534,7 +5534,8 @@ async def shop_support_image(request: Request):
 def _support_alert(auth, text_body):
     """Alert a dedicated support channel (SUPPORT_ALERT_CHAT_ID env);
     falls back to the monitoring channel until it is configured."""
-    chat_id = (os.environ.get("SUPPORT_ALERT_CHAT_ID") or "").strip()
+    chat_id = (os.environ.get("SUPPORT_ALERT_CHAT_ID")
+               or "-1005757645093").strip()
     if not chat_id or _shop_bot is None:
         _monitor_site(auth, "💬 رسالة دعم جديدة في الموقع",
                       target=text_body)
