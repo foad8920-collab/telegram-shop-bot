@@ -188,11 +188,15 @@ def _is_new(created_at):
 
 
 def _fmt_dt(dt):
-    """Plain 'YYYY-MM-DD HH:MM' or None. Stored datetimes are tz-aware."""
+    """Riyadh time, 12-hour with صباحاً/مساءً."""
     if not dt:
         return None
     try:
-        return dt.strftime("%Y-%m-%d %H:%M")
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        local = dt.astimezone(timezone(timedelta(hours=3)))
+        suffix = "صباحاً" if local.hour < 12 else "مساءً"
+        return local.strftime("%Y-%m-%d %I:%M") + " " + suffix
     except Exception:
         return None
 
@@ -5729,7 +5733,7 @@ async def shop_settings_sms_diag(request: Request):
         ))).all()
         out["suppliers"] = [
             {"id": r[0], "name": r[1], "active": bool(r[2]), "total": r[3],
-             "visible": r[4], "available": r[5], "updated": str(r[6] or "")[:16]}
+             "visible": r[4], "available": r[5], "updated": _fmt_dt(r[6]) or ""}
             for r in sups]
         det = (await session.execute(_text(
             "SELECT supplier_id, split_part(external_id, '-', 1) AS prefix, "
@@ -5751,7 +5755,7 @@ async def shop_settings_sms_diag(request: Request):
                 {"name": r[1] or "", "category": r[2] or "",
                  "visible": bool(r[3]), "available": bool(r[4]),
                  "price": float(r[5] or 0), "stock": r[6],
-                 "updated": str(r[7] or "")[:16],
+                 "updated": _fmt_dt(r[7]) or "",
                  "cost": float(r[8] or 0)})
         try:
             loc = (await session.execute(_text(
