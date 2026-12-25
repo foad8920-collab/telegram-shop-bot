@@ -5651,7 +5651,7 @@ async def shop_settings_sms_diag(request: Request):
         merged = {}
         progression = []
         data = None
-        for _i in range(40):
+        for _i in range(16):
             data = await client._get_json(client._sms_url)
             client._sms_merge(merged, data)
             meta = data.get("catalog") if isinstance(data, dict) else None
@@ -5709,7 +5709,7 @@ async def shop_settings_sms_diag(request: Request):
         for _code in ("wa", "gmsg", "tg"):
             seen = {}
             prog = []
-            for _i in range(15):
+            for _i in range(8):
                 try:
                     _payload = await client._get_json(
                         f"{client._sms_countries_url}&service={_qq(_code, safe='')}"
