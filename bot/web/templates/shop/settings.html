@@ -102,7 +102,7 @@ function maintPreset(s){for(var i=0;i<MAINT_PRESETS.length;i++){if(MAINT_PRESETS
 {% for sl in hero_slides %}
 <div class="set-sec">
 <div class="hero-item">
-<img src="/shop/hero-img/{{ sl.id }}" alt="{{ sl.title }}">
+<img src="/shop/hero-img/{{ sl.id }}?v={{ sl.ver }}" alt="{{ sl.title }}">
 <div class="hero-fields">
 <button class="btn" type="button" onclick="var f=document.getElementById('heroEdit{{ sl.id }}');f.hidden=!f.hidden">✏️ تعديل</button>
 <form class="set-form" id="heroEdit{{ sl.id }}" hidden method="post" enctype="multipart/form-data" action="/shop/settings/hero/{{ sl.id }}/update">

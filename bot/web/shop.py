@@ -1939,6 +1939,9 @@ async def _ensure_site_tables(session):
             "ALTER TABLE site_hero_slides "
             "ADD COLUMN IF NOT EXISTS mobile_mime TEXT NOT NULL DEFAULT ''"))
         await session.execute(text(
+            "ALTER TABLE site_hero_slides "
+            "ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()"))
+        await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_support_messages "
             "(id SERIAL PRIMARY KEY, user_id BIGINT NOT NULL, "
             "user_name TEXT NOT NULL DEFAULT '', "
@@ -2076,12 +2079,12 @@ async def _hero_slides(session, active_only=True):
     await _ensure_site_tables(session)
     where = "WHERE is_active = 1 " if active_only else ""
     rows = (await session.execute(text(
-        "SELECT id, title, link_url, duration_sec, is_active, mobile_image IS NOT NULL "
+        "SELECT id, title, link_url, duration_sec, is_active, EXTRACT(EPOCH FROM updated_at)::bigint "
         "FROM site_hero_slides " + where +
         "ORDER BY sort_order, id LIMIT 15"))).all()
     return [{"id": r[0], "title": r[1] or "", "link_url": r[2] or "",
              "duration_sec": _clamp_hero_duration(r[3]),
-             "is_active": r[4], "has_mobile": bool(r[5])} for r in rows]
+             "is_active": r[4], "ver": int(r[5] or 0)} for r in rows]
 
 
 async def _hero_ctx(session):
@@ -2329,7 +2332,7 @@ async def shop_hero_update(request: Request):
         await _ensure_site_tables(session)
         if m_data:
             await session.execute(text(
-                "UPDATE site_hero_slides SET image = :mi, mime = :mm "
+                "UPDATE site_hero_slides SET image = :mi, mime = :mm, updated_at = now() "
                 "WHERE id = :id"),
                 {"mi": m_data, "mm": _hero_image_mime(m_data),
                  "id": request.path_params["slide_id"]})
@@ -2409,7 +2412,7 @@ async def shop_hero_img(request: Request):
     if not row or not row[0]:
         return Response(status_code=404)
     return Response(content=bytes(row[0]), media_type=row[1] or "image/png",
-                    headers={"Cache-Control": "public, max-age=60"})
+                    headers={"Cache-Control": "public, max-age=86400"})
 
 
 async def shop_login(request: Request):
