@@ -159,3 +159,18 @@ function delRow(btn){var r=btn.closest('.row');if(r)r.remove();}
 function moveRow(btn,d){var r=btn.closest('.row');if(!r)return;if(d<0){var p=r.previousElementSibling;if(p)p.before(r);}else{var n=r.nextElementSibling;if(n)n.after(r);}}
 </script>
 {% endblock %}
+
+<script>
+document.querySelectorAll('input[type=file][name=image]').forEach(function(inp){
+ inp.addEventListener('change',function(){
+  var f=inp.files[0]; if(!f||!f.type.startsWith('image/'))return;
+  var img=new Image(); img.onload=function(){
+   var s=Math.min(1,1080/Math.max(img.width,img.height));
+   var c=document.createElement('canvas'); c.width=Math.round(img.width*s); c.height=Math.round(img.height*s);
+   c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+   c.toBlob(function(b){ if(b&&b.size<f.size){ var dt=new DataTransfer();
+     dt.items.add(new File([b],'hero.jpg',{type:'image/jpeg'})); inp.files=dt.files; } },'image/jpeg',0.82);
+  }; img.src=URL.createObjectURL(f);
+ });
+});
+</script>
