@@ -2409,7 +2409,7 @@ async def shop_hero_img(request: Request):
     if not row or not row[0]:
         return Response(status_code=404)
     return Response(content=bytes(row[0]), media_type=row[1] or "image/png",
-                    headers={"Cache-Control": "public, max-age=86400"})
+                    headers={"Cache-Control": "public, max-age=60"})
 
 
 async def shop_login(request: Request):
