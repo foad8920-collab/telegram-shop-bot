@@ -5649,10 +5649,23 @@ async def shop_settings_sms_diag(request: Request):
             "SELECT supplier_id, split_part(external_id, '-', 1) AS prefix, "
             "count(*), count(*) FILTER (WHERE is_visible), "
             "count(*) FILTER (WHERE is_available), "
-            "min(selling_price), max(selling_price) "
+            "min(selling_price), max(selling_price), "
+            "(array_agg(name ORDER BY is_visible DESC))[1] "
             "FROM supplier_products GROUP BY supplier_id, prefix "
             "ORDER BY supplier_id, prefix"
         ))).all()
+        prods = (await session.execute(_text(
+            "SELECT supplier_id, name, category, is_visible, is_available, "
+            "selling_price, stock, updated_at FROM supplier_products "
+            "WHERE supplier_id != 5 ORDER BY supplier_id, is_visible DESC, name"
+        ))).all()
+        out["products"] = {}
+        for r in prods:
+            out["products"].setdefault(str(r[0]), []).append(
+                {"name": r[1] or "", "category": r[2] or "",
+                 "visible": bool(r[3]), "available": bool(r[4]),
+                 "price": float(r[5] or 0), "stock": r[6],
+                 "updated": str(r[7] or "")[:16]})
         try:
             loc = (await session.execute(_text(
                 "SELECT count(*) FROM local_subscriptions"))).scalar()
@@ -5665,7 +5678,7 @@ async def shop_settings_sms_diag(request: Request):
                 out["supplier_detail"].setdefault(str(r[0]), []).append(
                     {"section": r[1], "total": r[2], "visible": r[3],
                      "available": r[4], "min_price": str(r[5] or ""),
-                     "max_price": str(r[6] or "")})
+                     "max_price": str(r[6] or ""), "sample": r[7] or ""})
     if not row:
         return JSONResponse({**out, "error": "supplier 8 not found"})
     from bot.misc.services.bot_rise import BotRiseClient
@@ -5717,6 +5730,8 @@ async def shop_settings_sms_diag(request: Request):
     detail_html = ""
     tab_btns = '<button class="tab active" onclick="showTab(\'all\',this)">كل الموردين</button>'
     for s in out.get("suppliers", []):
+        if s["id"] == 5:
+            continue
         tab_btns += (f'<button class="tab" onclick="showTab(\'s{s["id"]}\',this)">'
                      f'{s["id"]} - {s["name"]}</button>')
     extras = (
@@ -5724,24 +5739,45 @@ async def shop_settings_sms_diag(request: Request):
         "<h3>فئات زيادة المتابعين وتصنيفنا لها</h3><table>" + cats + "</table>"
         "<h3>أرقام التفعيل — أول استدعاء</h3><p>حالة الكتالوج: "
         + str(sms.get("meta")) + "</p><table>" + svcs + "</table>")
-    for sid, sections in out.get("supplier_detail", {}).items():
-        srows = "".join(
-            f"<tr><td>{x['section']}</td><td>{x['total']}</td><td>{x['visible']}</td>"
-            f"<td>{x['available']}</td><td>{x['min_price']}</td><td>{x['max_price']}</td></tr>"
-            for x in sections)
+    sup_map = {str(s["id"]): s for s in out.get("suppliers", [])}
+    for sid, plist in out.get("products", {}).items():
+        s = sup_map.get(sid, {})
+        hidden = sum(1 for x in plist if not x["visible"])
+        out_stock = sum(1 for x in plist if x["visible"] and not x["available"])
+        zero = sum(1 for x in plist if x["price"] <= 0)
+        prows = ""
+        for x in plist:
+            if not x["visible"]:
+                st, cls = "مخفي", "bad"
+            elif not x["available"]:
+                st, cls = "نافد", "warn"
+            else:
+                st, cls = "ظاهر ومتوفر", "ok"
+            prows += (
+                f'<tr class="prow" data-st="{cls}">'
+                f"<td>{x['name']}</td><td>{x['category']}</td>"
+                f'<td class="{cls}">{st}</td><td>{x["price"]:.2f}$</td>'
+                f"<td>{x['stock']}</td><td>{x['updated']}</td></tr>")
         detail_html += (
             f'<section class="panel" id="tab-s{sid}" hidden>'
-            f"<h3>المورد {sid} - {names.get(sid, '')}</h3><table>"
-            "<tr><th>القسم</th><th>إجمالي</th><th>ظاهر</th><th>متوفر</th>"
-            f"<th>أقل سعر $</th><th>أعلى سعر $</th></tr>{srows}</table>"
+            f"<h3>المورد {sid} - {names.get(sid, '')}</h3>"
+            '<div class="cards">'
+            f"<div>إجمالي<b>{s.get('total', len(plist))}</b></div>"
+            f"<div>ظاهر<b>{s.get('visible', '')}</b></div>"
+            f"<div>مخفي<b>{hidden}</b></div>"
+            f"<div>نافد<b>{out_stock}</b></div>"
+            f"<div>سعر صفر<b>{zero}</b></div>"
+            f"<div>آخر تحديث<b>{s.get('updated', '')}</b></div></div>"
+            '<input class="psearch" placeholder="🔍 ابحث باسم المنتج..." '
+            'oninput="filterRows(this)">'
+            '<div class="filters">'
+            '<button onclick="filterSt(this,\'all\')">الكل</button>'
+            '<button onclick="filterSt(this,\'bad\')">المخفية فقط</button>'
+            '<button onclick="filterSt(this,\'warn\')">النافدة فقط</button></div>'
+            "<table><tr><th>اسم المنتج</th><th>الفئة</th><th>الحالة</th>"
+            "<th>السعر</th><th>المخزون</th><th>آخر تحديث</th></tr>"
+            + prows + "</table>"
             + (extras if sid == "8" else "") + "</section>")
-    for s in out.get("suppliers", []):
-        if str(s["id"]) not in out.get("supplier_detail", {}):
-            detail_html += (
-                f'<section class="panel" id="tab-s{s["id"]}" hidden>'
-                f"<h3>المورد {s['id']} - {s['name']}</h3>"
-                f"<p>اشتراكات المميزة المحلية: {out.get('local_subscriptions')}</p>"
-                "</section>")
     sup_rows = "".join(
         f"<tr><td>{s['id']} - {s['name']}</td>"
         f"<td>{'مفعّل' if s['active'] else 'متوقف'}</td><td>{s['total']}</td>"
@@ -5753,7 +5789,7 @@ async def shop_settings_sms_diag(request: Request):
 body{{font-family:sans-serif;background:#0a0f1a;color:#eee;padding:16px;margin:0}}
 h2{{color:#e8c15a}}table{{width:100%;border-collapse:collapse;margin:8px 0 20px}}
 td,th{{border:1px solid #334;padding:8px;text-align:right}}
-a{{color:#e8c15a}}nav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}}nav a{{background:#16213a;padding:12px 16px;border-radius:12px;text-decoration:none;min-height:24px}}.wrap{{max-width:1000px;margin:auto}}.tabs{{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}}.tab{{background:#16213a;color:#eee;border:1px solid #334;padding:12px 16px;border-radius:12px;cursor:pointer;min-height:44px}}.tab.active{{background:#e8c15a;color:#111;font-weight:bold}}</style></head><body><div class=wrap>
+a{{color:#e8c15a}}nav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}}nav a{{background:#16213a;padding:12px 16px;border-radius:12px;text-decoration:none;min-height:24px}}.wrap{{max-width:1000px;margin:auto}}.tabs{{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}}.tab{{background:#16213a;color:#eee;border:1px solid #334;padding:12px 16px;border-radius:12px;cursor:pointer;min-height:44px}}.tab.active{{background:#e8c15a;color:#111;font-weight:bold}}.cards{{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}}.cards div{{background:#16213a;border-radius:12px;padding:10px 14px;text-align:center}}.cards b{{display:block;font-size:20px;color:#e8c15a}}.ok{{color:#4ade80}}.warn{{color:#facc15}}.bad{{color:#f87171}}.psearch{{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;border:1px solid #334;background:#16213a;color:#eee;font-size:16px}}.filters{{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}}.filters button{{background:#16213a;color:#eee;border:1px solid #334;padding:10px 14px;border-radius:12px;min-height:44px;cursor:pointer}}</style></head><body><div class=wrap>
 <nav><a href="/shop">🏠 المتجر</a><a href="/shop/settings">⚙️ الإعدادات</a><a href="/shop/settings/support">💬 محادثات الدعم</a><a href="/shop/settings">📸 إعلانات الواجهة</a><a href="/shop/settings/sms-diag">🩺 تشخيص المزامنة</a></nav>
 <h2>🩺 تشخيص مزامنة الموردين</h2>
 <div class="tabs">{tab_btns}</div><section class="panel" id="tab-all"><h3>كل الموردين عندنا</h3><table>
@@ -5765,6 +5801,11 @@ function showTab(id,btn){{document.querySelectorAll('.panel').forEach(function(e
 var el=document.getElementById('tab-'+id);if(el)el.hidden=false;
 document.querySelectorAll('.tab').forEach(function(e){{e.classList.remove('active')}});
 btn.classList.add('active');}}
+function filterRows(inp){{var q=inp.value.toLowerCase();
+inp.closest('.panel').querySelectorAll('.prow').forEach(function(r){{
+r.style.display=r.textContent.toLowerCase().includes(q)?'':'none'}});}}
+function filterSt(btn,st){{btn.closest('.panel').querySelectorAll('.prow')
+.forEach(function(r){{r.style.display=(st=='all'||r.dataset.st==st)?'':'none'}});}}
 </script></body></html>"""
     return HTMLResponse(html)
 
