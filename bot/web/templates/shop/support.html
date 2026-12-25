@@ -16,9 +16,11 @@
 .emoji-panel{display:none;flex-wrap:wrap;gap:2px;background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:10px;margin-top:8px}
 .emoji-panel.open{display:flex}
 .emoji-panel button{background:none;border:none;font-size:24px;cursor:pointer;padding:4px;min-width:44px;min-height:44px}
-.chat-form{display:flex;gap:8px;margin-top:12px}
-.chat-form textarea{flex:1;padding:12px;border-radius:12px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:16px;resize:none;min-height:48px}
-.chat-form button{min-height:48px;padding:0 22px}
+.chat-form{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
+.chat-form textarea{flex:1 1 140px;min-width:0;padding:12px;border-radius:12px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:16px;resize:none;min-height:48px}
+.chat-form button{min-height:48px;padding:0 16px;flex:none}
+.chat-form .btn{flex:none}
+@media (max-width:600px){.chat-box{max-height:48vh;padding:10px}.msg{max-width:88%}}
 .conv{display:flex;justify-content:space-between;gap:8px;padding:12px 14px;border:1px solid var(--card-border);border-radius:12px;margin-bottom:8px;color:var(--text);background:var(--card);min-height:48px;align-items:center}
 .unread{background:var(--red);color:#fff;border-radius:12px;padding:1px 9px;font-size:12px;font-weight:700}
 </style>
