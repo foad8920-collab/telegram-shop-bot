@@ -1448,6 +1448,35 @@ def _autobuy_result_markup(order_id, section):
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def _autobuy_success_text(order_id, external_id, status_line, delivery,
+                          section) -> str:
+    """Admin success message. SMM has no delivery data: one short tidy
+    message, the customer follows the live progress message himself."""
+    lines = [
+        f"✅ <b>تم الشراء من المورد - الطلب #{order_id}</b>",
+        f"رقم طلب المورد: <code>{html.escape(str(external_id or '-'))}</code>",
+    ]
+    if status_line:
+        lines.append(status_line)
+    if section != "smm":
+        lines += ["", "<b>بيانات التسليم:</b>",
+                  f"<code>{html.escape(delivery or 'لم ترجع بيانات بعد، استخدم زر جلب الكود/متابعة الحالة')}</code>"]
+    return NL.join(lines)
+
+
+async def _edit_or_send(call, text, reply_markup=None):
+    """Edit the admin message in place; fall back to a new message only
+    when editing is impossible (deleted / too old)."""
+    try:
+        await call.message.edit_text(text, parse_mode="HTML",
+                                     reply_markup=reply_markup)
+    except TelegramBadRequest as e:
+        if "message is not modified" in str(e).lower():
+            return
+        await call.message.answer(text, parse_mode="HTML",
+                                  reply_markup=reply_markup)
+
+
 def _autobuy_order_id(call):
     try:
         return int((call.data or "").split(":", 1)[1])
@@ -1474,12 +1503,20 @@ async def supplier_autobuy_start(call: CallbackQuery) -> None:
     state = _autobuy_state(order)
     if state == "done":
         delivery = _autobuy_delivery_text(order.response_data or {})
-        await call.message.answer(NL.join([
-            f"<b>تم شراء هذا الطلب من المورد مسبقاً (#{order_id})</b>",
-            f"رقم طلب المورد: <code>{html.escape(str(order.external_order_id or '-'))}</code>",
-            "", "<b>بيانات التسليم:</b>",
-            f"<code>{html.escape(delivery or 'لا بيانات محفوظة بعد، اجلب الحالة')}</code>",
-        ]), parse_mode="HTML",
+        if section == "smm":
+            text = NL.join([
+                f"✅ <b>تم شراء هذا الطلب من المورد مسبقاً (#{order_id})</b>",
+                f"رقم طلب المورد: <code>{html.escape(str(order.external_order_id or '-'))}</code>",
+            ])
+        else:
+            text = NL.join([
+                f"<b>تم شراء هذا الطلب من المورد مسبقاً (#{order_id})</b>",
+                f"رقم طلب المورد: <code>{html.escape(str(order.external_order_id or '-'))}</code>",
+                "", "<b>بيانات التسليم:</b>",
+                f"<code>{html.escape(delivery or 'لا بيانات محفوظة بعد، اجلب الحالة')}</code>",
+            ])
+        await _edit_or_send(
+            call, text,
             reply_markup=_autobuy_result_markup(order_id, section))
         return
     if state == "started":
@@ -1636,12 +1673,10 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
     status_line = ""
     if isinstance(data, dict) and data.get("status"):
         status_line = f"حالة المورد: <b>{html.escape(str(data['status']))}</b>"
-    await call.message.answer(NL.join([
-        f"✅ <b>تم الشراء من المورد - الطلب #{order_id}</b>",
-        f"رقم طلب المورد: <code>{html.escape(external_id or '-')}</code>",
-        status_line, "", "<b>بيانات التسليم:</b>",
-        f"<code>{html.escape(delivery or 'لم ترجع بيانات بعد، استخدم زر جلب الكود/متابعة الحالة')}</code>",
-    ]), parse_mode="HTML",
+    await _edit_or_send(
+        call,
+        _autobuy_success_text(order_id, external_id, status_line,
+                              delivery, section),
         reply_markup=_autobuy_result_markup(order_id, section))
 
 
@@ -1678,15 +1713,16 @@ async def supplier_autobuy_status(call: CallbackQuery) -> None:
                 data = await resp.json(content_type=None)
     except Exception as e:
         logger.exception("Bot Rise autobuy status failed order=%s", order_id)
-        await call.message.answer(
+        await _edit_or_send(
+            call,
             f"تعذر جلب الحالة من المورد: <code>{html.escape(str(e)[:300])}</code>",
-            parse_mode="HTML")
+            reply_markup=_autobuy_result_markup(order_id, section))
         return
     ok, _eid, _delivery, error_text = _autobuy_parse_response(data)
     if not ok:
-        await call.message.answer(NL.join([
+        await _edit_or_send(call, NL.join([
             f"<b>حالة الطلب #{order_id} عند المورد</b>",
-            f"السبب: {html.escape(error_text)}"]), parse_mode="HTML",
+            f"السبب: {html.escape(error_text)}"]),
             reply_markup=_autobuy_result_markup(order_id, section))
         return
     if section == "smm":
@@ -1702,9 +1738,11 @@ async def supplier_autobuy_status(call: CallbackQuery) -> None:
                 saved["status_checked_at"] = datetime.now(timezone.utc).isoformat()
                 fresh.response_data = saved
                 await session.commit()
-    await call.message.answer(NL.join([
-        f"<b>حالة الطلب #{order_id} عند المورد</b>",
-        _autobuy_status_text(data)]), parse_mode="HTML",
+    await _edit_or_send(call, NL.join([
+        f"✅ <b>تم الشراء من المورد - الطلب #{order_id}</b>",
+        f"رقم طلب المورد: <code>{html.escape(str(order.external_order_id or '-'))}</code>",
+        "", f"<b>حالة الطلب عند المورد</b>",
+        _autobuy_status_text(data)]),
         reply_markup=_autobuy_result_markup(order_id, section))
 
 
