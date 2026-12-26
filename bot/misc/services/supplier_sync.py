@@ -513,7 +513,7 @@ async def _section_status_alerts(supplier, products, bot) -> None:
     import json as _json
     counts = {pfx: 0 for pfx in _SECTION_NAMES}
     for prod in products:
-        ext = str(prod.get("external_id") or "")
+        ext = str(prod.get("id") or prod.get("external_id") or "")
         for pfx in counts:
             if ext.startswith(pfx):
                 counts[pfx] += 1
