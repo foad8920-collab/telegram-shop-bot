@@ -31,6 +31,25 @@ router = Router()
 NL = chr(10)
 
 
+def _supplier_start_param(supplier_id, external_id):
+    """Deep-link start param for the supplier bot button.
+
+    Bot Rise (8) opens a service by its own numeric service id
+    (verified live 2026-12-26: ?start=store-stars-100 answered
+    "service not found, service id: store-stars-100"). Our external
+    ids carry an invented section prefix, so strip it for the
+    numeric sections (smm/digital/game). Other Bot Rise sections
+    (sms/store/tg) have no known service id: plain bot link.
+    """
+    ext = str(external_id or "")
+    if int(supplier_id or 0) == 8:
+        for prefix in ("smm-", "digital-", "game-"):
+            if ext.startswith(prefix) and ext[len(prefix):].isdigit():
+                return ext[len(prefix):]
+        return ""
+    return ext
+
+
 async def _safe_answer(call: CallbackQuery):
     try:
         await call.answer()
@@ -532,7 +551,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
     if supplier_telegram_bot:
-        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={product_external_id}" if product_external_id else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
+        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
     admin_kb_rows.append([
         InlineKeyboardButton(
             text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
@@ -744,7 +763,7 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(int(supplier_id), "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
     if supplier_telegram_bot:
-        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={product_external_id}" if product_external_id else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
+        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
     admin_kb_rows.append([
         InlineKeyboardButton(
             text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
@@ -944,7 +963,7 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(int(supplier_id), "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
     if supplier_telegram_bot:
-        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={product_external_id}" if product_external_id else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
+        admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
     admin_kb_rows.append([
         InlineKeyboardButton(
             text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
