@@ -1218,6 +1218,8 @@ async def shop_supplier_detail(request: Request):
             if prod is None or prod.supplier_id != supplier_id:
                 return _not_found(request, "المنتج غير موجود.")
             sup = await session.get(Supplier, supplier_id)
+            if sup is None or not sup.is_active:
+                return _not_found(request, "هذا الاشتراك غير متوفر حالياً.")
             supplier_name = (sup.display_name or sup.name) if sup is not None else ""
             description = _clean_description((prod.description or "").strip())
             # v70: same delivery-time notice as the bot (v69), site detail.
@@ -3416,6 +3418,8 @@ _BUY_ERROR_AR = {
     "no_codes": "الأكواد المتاحة لا تكفي حالياً — حاول بكمية أقل.",
     "failed": "حدث خطأ غير متوقع. لم يتم الخصم. حاول لاحقاً.",
     "data": "أرسل البيانات المطلوبة (نص غير فارغ حتى 500 حرف).",
+    "target_required": "أدخل رابط الحساب أو المنشور المستهدف أولاً — لم يتم الخصم.",
+    "unavailable": "هذا الاشتراك غير متوفر حالياً — لم يتم الخصم.",
     "txid_invalid": "رقم العملية غير صحيح — انسخ الايدي كاملاً من تفاصيل التحويل في تطبيق بينانس أو محفظتك.",
     "txid_used": "هذا الايدي مستخدم من قبل — لا يمكن الشراء به مرة أخرى.",
     "txid_amount_low": "المبلغ المحوَّل أقل من المطلوب — أكمل الفرق بعملية جديدة أو أرسل صورة السند.",
@@ -3568,6 +3572,34 @@ def _smm_qty_ok(prod, qty):
 def _clean_target_url(value):
     """SMM target link from the buy form; plain text, capped (v75)."""
     return str(value or "").strip()[:500]
+
+
+def _target_kind(prod):
+    """Bot Rise sections unfulfillable without a target (mirrors bot)."""
+    if int(getattr(prod, "supplier_id", 0) or 0) != 8:
+        return ""
+    ext = str(getattr(prod, "external_id", "") or "")
+    for prefix, kind in (("smm-", "smm"), ("game-", "game"), ("store-", "store")):
+        if ext.startswith(prefix):
+            return kind
+    return ""
+
+
+def _target_ok(prod, target_url):
+    """Server-side target validation; returns cleaned target or None."""
+    kind = _target_kind(prod)
+    value = _clean_target_url(target_url)
+    if not kind:
+        return value
+    if not value or value == "/cancel":
+        return None
+    if kind == "smm":
+        return value if "." in value and " " not in value else None
+    if kind == "store":
+        value = value.replace("https://t.me/", "").replace("http://t.me/", "")
+        value = value.replace("t.me/", "").lstrip("@").strip()
+        return value if value and " " not in value else None
+    return value
 
 
 def _target_admin_lines(target_url):
@@ -3733,6 +3765,9 @@ def _supplier_buy_info(prod, rates):
         "min_qty": _min_qty,
         "default_qty": _min_qty,
         "is_smm": _is_smm,
+        "target_kind": _target_kind(prod),
+        "target_label": {"smm": "رابط الحساب أو المنشور المستهدف", "game": "معرف اللاعب", "store": "اسم مستخدم تيليجرام المستلم"}.get(_target_kind(prod), ""),
+        "target_placeholder": {"smm": "الصق رابط الحساب أو المنشور هنا", "game": "اكتب معرف اللاعب هنا", "store": "اكتب اسم المستخدم هنا"}.get(_target_kind(prod), ""),
         "unit_usd": str(Decimal(str(prod.selling_price)) / _div),
         "unit_sar": str(Decimal(str(prices["sar"])) / _div),
         "unit_yer": str(Decimal(int(prices["yer"])) / _div),
@@ -4007,6 +4042,12 @@ async def shop_buy_supplier(request: Request):
             )).scalar_one_or_none()
             if product is None or product.supplier_id != supplier_id or not product.is_visible:
                 return _fail("not_found")
+            _sup = await session.get(Supplier, supplier_id)
+            if _sup is None or not _sup.is_active:
+                return _fail("unavailable")
+            target_url = _target_ok(product, target_url)
+            if target_url is None:
+                return _fail("target_required")
             if not _sellable_price(product.selling_price):
                 return _fail("not_found")
             if not _smm_qty_ok(product, qty):
@@ -4390,6 +4431,12 @@ async def shop_buy_supplier_txid(request: Request):
             )).scalar_one_or_none()
             if product is None or product.supplier_id != supplier_id or not product.is_visible:
                 return _fail("not_found")
+            _sup = await session.get(Supplier, supplier_id)
+            if _sup is None or not _sup.is_active:
+                return _fail("unavailable")
+            target_url = _target_ok(product, target_url)
+            if target_url is None:
+                return _fail("target_required")
             if not _sellable_price(product.selling_price):
                 return _fail("not_found")
             pm = await session.get(PaymentMethod, method_id)
@@ -4441,8 +4488,11 @@ async def shop_buy_supplier_txid(request: Request):
             product = (await session.execute(
                 select(SupplierProduct).where(SupplierProduct.id == product_id).with_for_update()
             )).scalar_one_or_none()
-            if product is None or product.supplier_id != supplier_id:
+            if product is None or product.supplier_id != supplier_id or not product.is_visible:
                 return _fail("not_found")
+            _sup = await session.get(Supplier, supplier_id)
+            if _sup is None or not _sup.is_active:
+                return _fail("unavailable")
             if not _is_smm_product(product) and not product.is_unlimited and int(product.stock or 0) < qty:
                 return _fail("out_of_stock")
             session.add(VerifiedTransaction(
@@ -4728,6 +4778,12 @@ async def shop_buy_supplier_photo(request: Request):
             )).scalar_one_or_none()
             if product is None or product.supplier_id != supplier_id or not product.is_visible:
                 return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
+            _sup = await session.get(Supplier, supplier_id)
+            if _sup is None or not _sup.is_active:
+                return JSONResponse({"ok": False, "error": "هذا الاشتراك غير متوفر حالياً — لم يتم الخصم."}, status_code=400)
+            target_url = _target_ok(product, target_url)
+            if target_url is None:
+                return JSONResponse({"ok": False, "error": "أدخل رابط الحساب أو المنشور المستهدف أولاً — لم يتم الخصم."}, status_code=400)
             if not _sellable_price(product.selling_price):
                 return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
             pm = await session.get(PaymentMethod, method_id)

@@ -497,6 +497,7 @@ async def supplier_buy_qty_manual(call: CallbackQuery, state: FSMContext) -> Non
 
     max_qty = int(data.get("sb_max_qty", 0))
     min_qty = int(data.get("sb_min_qty", 1) or 1)
+    supplier_id = int(data.get("sb_supplier_id", 0))
 
     await state.set_state(SupplierBuy.waiting_manual_quantity)
 
