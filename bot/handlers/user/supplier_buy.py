@@ -1,6 +1,7 @@
 """Supplier product purchase flow."""
 from __future__ import annotations
 
+import html
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -10,6 +11,7 @@ from aiogram.types import (
     CallbackQuery, Message, InlineKeyboardButton, InlineKeyboardMarkup,
 )
 from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.exceptions import TelegramBadRequest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -59,6 +61,93 @@ def _supplier_start_param(supplier_id, external_id):
                 return ext[len(prefix):]
         return ""
     return ext
+
+
+class _TargetBuy(StatesGroup):
+    waiting_target = State()
+
+
+def _target_kind(supplier_id, external_id):
+    """Bot Rise sections that cannot be fulfilled without a target."""
+    ext = str(external_id or "")
+    if int(supplier_id or 0) != 8:
+        return ""
+    for prefix, kind in (("smm-", "smm"), ("game-", "game"), ("store-", "store")):
+        if ext.startswith(prefix):
+            return kind
+    return ""
+
+
+def _clean_target(kind, raw):
+    value = str(raw or "").strip()
+    if not value or value == "/cancel":
+        return ""
+    if kind == "smm":
+        # Accept any link-ish value with a dot (post/reel/page/profile).
+        return value if "." in value and " " not in value else ""
+    if kind == "store":
+        value = value.replace("https://t.me/", "").replace("http://t.me/", "")
+        value = value.replace("t.me/", "").lstrip("@").strip()
+        return value if value and " " not in value else ""
+    return value  # game: player id / required fields as typed
+
+
+def _target_prompt(kind):
+    en = get_current_locale() == "en"
+    if kind == "smm":
+        body = ("Send the link of the post, reel, page or account to boost:"
+                if en else "أرسل رابط المنشور أو الريلز أو الصفحة أو الحساب المطلوب:")
+    elif kind == "game":
+        body = ("Send your player ID (and any required fields, one per line):"
+                if en else "أرسل معرف اللاعب (وأي بيانات مطلوبة، كل واحدة في سطر):")
+    else:
+        body = ("Send the Telegram username to receive it:"
+                if en else "أرسل اسم مستخدم تيليجرام الذي سيستلم:")
+    cancel = "To cancel: /cancel" if en else "للإلغاء: /cancel"
+    return NL.join(["<b>" + body + "</b>", "", cancel])
+
+
+async def _payment_screen(state, user_id, data, qty, total):
+    """Build payment-method screen; shared after quantity/target."""
+    balance = await _get_user_balance(user_id)
+    async with Database().session() as session:
+        r = await session.execute(
+            select(PaymentMethod).where(PaymentMethod.is_active == True).order_by(PaymentMethod.id)  # noqa: E712
+        )
+        methods = sorted(list(r.scalars().all()), key=payment_method_order_key)
+    await state.set_state(SupplierBuy.choosing_payment)
+    en = get_current_locale() == "en"
+    product_name = data.get("sb_product_name", "-")
+    product_id = data.get("sb_product_id")
+    supplier_id = int(data.get("sb_supplier_id", 0))
+    warning = (NL + ("Your balance is insufficient - choose another payment method." if en else "رصيدك غير كاف - اختر طريقة دفع اخرى.")) if balance < total else ""
+    text = NL.join([
+        ("<b>Choose payment method</b>" if en else "<b>اختر طريقة الدفع</b>"),
+        "====================",
+        (f"Product: <b>{product_name}</b>" if en else f"المنتج: <b>{product_name}</b>"),
+        (f"Quantity: <b>{qty}</b>" if en else f"الكمية: <b>{qty}</b>"),
+        *([f"رابط الهدف: <code>{html.escape(str(data.get('sb_target')))}</code>"] if data.get("sb_target") else []),
+        (await format_price_arabic_async(total)).replace("السعر:", "الاجمالي:") if not en else f"Total: <b>{_fmt_money(total)}</b>",
+        (f"Your balance: <b>{_fmt(balance)}</b>" if en else f"رصيدك: <b>{_fmt(balance)}</b>") + warning,
+        "====================",
+        ("<b>Available methods:</b>" if en else "<b>الطرق المتاحة:</b>"),
+    ])
+    return text, _payment_keyboard(product_id, qty, total, balance, methods, supplier_id)
+
+
+async def _after_quantity(state, user_id, data, qty, total, send):
+    """Ask target first when needed, else payment screen. send(text, markup)."""
+    kind = _target_kind(data.get("sb_supplier_id"), data.get("sb_external_id"))
+    if kind and not data.get("sb_target"):
+        await state.set_state(_TargetBuy.waiting_target)
+        markup = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=("🔙 Back" if get_current_locale() == "en" else "🔙 رجوع"),
+                                 callback_data=f"sv_prod:{data.get('sb_supplier_id')}:{data.get('sb_product_id')}", style="primary"),
+        ]])
+        await send(_target_prompt(kind), markup)
+        return
+    text, markup = await _payment_screen(state, user_id, data, qty, total)
+    await send(text, markup)
 
 
 async def _safe_answer(call: CallbackQuery):
@@ -321,6 +410,8 @@ async def supplier_buy_start(call: CallbackQuery, state: FSMContext) -> None:
         sb_max_qty=max_qty,
         sb_min_qty=min_qty,
         sb_is_smm=is_smm,
+        sb_external_id=str(getattr(product, 'external_id', '') or ''),
+        sb_target='',
     )
     await state.set_state(SupplierBuy.choosing_quantity)
 
@@ -378,38 +469,15 @@ async def supplier_buy_qty_selected(call: CallbackQuery, state: FSMContext) -> N
     total = _order_total(unit_price, qty, bool(data.get("sb_is_smm")))
 
     await state.update_data(sb_qty=qty, sb_total=str(total))
+    data = await state.get_data()
 
-    balance = await _get_user_balance(call.from_user.id)
+    async def _send(text, markup):
+        try:
+            await call.message.edit_text(text, parse_mode="HTML", reply_markup=markup)
+        except TelegramBadRequest:
+            await call.message.answer(text, parse_mode="HTML", reply_markup=markup)
 
-    async with Database().session() as session:
-        r = await session.execute(
-            select(PaymentMethod).where(PaymentMethod.is_active == True).order_by(PaymentMethod.id)  # noqa: E712
-        )
-        methods = list(r.scalars().all())
-        methods = sorted(methods, key=payment_method_order_key)
-
-    await state.set_state(SupplierBuy.choosing_payment)
-
-    product_name = data.get("sb_product_name", "-")
-    insufficient = balance < total
-    warning = (NL + ("Your balance is insufficient - choose another payment method." if get_current_locale() == "en" else "رصيدك غير كاف - اختر طريقة دفع اخرى.")) if insufficient else ""
-
-    text = NL.join([
-        ("<b>Choose payment method</b>" if get_current_locale() == "en" else "<b>اختر طريقة الدفع</b>"),
-        "====================",
-        (f"Product: <b>{product_name}</b>" if get_current_locale() == "en" else f"المنتج: <b>{product_name}</b>"),
-        (f"Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f"الكمية: <b>{qty}</b>"),
-        (await format_price_arabic_async(total)).replace("السعر:", "الاجمالي:") if get_current_locale() != "en" else f"Total: <b>{_fmt_money(total)}</b>",
-        (f"Your balance: <b>{_fmt(balance)}</b>" if get_current_locale() == "en" else f"رصيدك: <b>{_fmt(balance)}</b>") + warning,
-        "====================",
-        ("<b>Available methods:</b>" if get_current_locale() == "en" else "<b>الطرق المتاحة:</b>"),
-    ])
-
-    try:
-        await call.message.edit_text(text, parse_mode="HTML",
-            reply_markup=_payment_keyboard(product_id, qty, total, balance, methods, supplier_id))
-    except TelegramBadRequest:
-        pass
+    await _after_quantity(state, call.from_user.id, data, qty, total, _send)
 
 
 @router.callback_query(F.data.startswith("sb_qty_manual:"))
@@ -487,34 +555,36 @@ async def supplier_buy_qty_manual_receive(message: Message, state: FSMContext) -
     total = _order_total(unit_price, qty, bool(data.get("sb_is_smm")))
 
     await state.update_data(sb_qty=qty, sb_total=str(total))
-    await state.set_state(SupplierBuy.choosing_payment)
+    data = await state.get_data()
 
-    balance = await _get_user_balance(message.from_user.id)
+    async def _send(text, markup):
+        await message.answer(text, parse_mode="HTML", reply_markup=markup)
 
-    async with Database().session() as session:
-        r = await session.execute(
-            select(PaymentMethod).where(PaymentMethod.is_active == True).order_by(PaymentMethod.id)  # noqa: E712
-        )
-        methods = list(r.scalars().all())
-        methods = sorted(methods, key=payment_method_order_key)
+    await _after_quantity(state, message.from_user.id, data, qty, total, _send)
 
-    product_name = data.get("sb_product_name", "-")
-    insufficient = balance < total
-    warning = (NL + ("Your balance is insufficient." if get_current_locale() == "en" else "رصيدك غير كاف.")) if insufficient else ""
 
-    text = NL.join([
-        ("<b>Choose payment method</b>" if get_current_locale() == "en" else "<b>اختر طريقة الدفع</b>"),
-        "====================",
-        (f"Product: <b>{product_name}</b>" if get_current_locale() == "en" else f"المنتج: <b>{product_name}</b>"),
-        (f"Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f"الكمية: <b>{qty}</b>"),
-        (await format_price_arabic_async(total)).replace("السعر:", "الاجمالي:") if get_current_locale() != "en" else f"Total: <b>{_fmt_money(total)}</b>",
-        (f"Your balance: <b>{_fmt(balance)}</b>" if get_current_locale() == "en" else f"رصيدك: <b>{_fmt(balance)}</b>") + warning,
-        "====================",
-        ("<b>Available methods:</b>" if get_current_locale() == "en" else "<b>الطرق المتاحة:</b>"),
-    ])
-
-    await message.answer(text, parse_mode="HTML",
-        reply_markup=_payment_keyboard(product_id, qty, total, balance, methods, supplier_id))
+@router.message(_TargetBuy.waiting_target, F.text)
+async def supplier_buy_target_receive(message: Message, state: FSMContext) -> None:
+    """Receive target link / player id / username, then payment screen."""
+    raw = (message.text or "").strip()
+    if raw == "/cancel":
+        await state.clear()
+        await message.answer("❌ Cancelled." if get_current_locale() == "en" else "تم الالغاء.")
+        return
+    data = await state.get_data()
+    kind = _target_kind(data.get("sb_supplier_id"), data.get("sb_external_id"))
+    target = _clean_target(kind, raw)
+    if not target:
+        await message.answer(
+            "Please send a valid link." if get_current_locale() == "en"
+            else "الرجاء إرسال رابط صحيح للمنشور أو الريلز أو الصفحة.")
+        return
+    await state.update_data(sb_target=target)
+    data = await state.get_data()
+    qty = int(data.get("sb_qty") or 0)
+    total = Decimal(str(data.get("sb_total") or "0"))
+    text, markup = await _payment_screen(state, message.from_user.id, data, qty, total)
+    await message.answer(text, parse_mode="HTML", reply_markup=markup)
 
 
 @router.callback_query(F.data == "sb_insufficient")
@@ -592,6 +662,12 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
                 selling_price=unit_price,
                 profit=(unit_price - _cost_unit(product)) * qty,
                 status="pending",
+                response_data={
+                    "payment_method": "balance",
+                    "target_url": data.get("sb_target") or "",
+                    "total_usd": str(total.quantize(Decimal("0.000001"))),
+                    "unit_price_usd": str(unit_price.quantize(Decimal("0.000001"))),
+                },
             )
             session.add(order)
             await session.commit()
@@ -635,6 +711,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
         f"اسم المورد الداخلي: <b>{supplier_internal_name}</b> (ID: {supplier_id})",
         f"المعرّف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
+        *([f"رابط الهدف: <code>{html.escape(str(data.get('sb_target')))}</code>"] if data.get("sb_target") else []),
         f"الاجمالي: <b>{_fmt_money(total)}</b>",
         f"طريقة الدفع: <b>رصيد البوت</b>",
         "====================",
@@ -677,6 +754,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
         "====================",
         f"المنتج: <b>{product_name}</b>",
         f"الكمية: <b>{qty}</b>",
+        *([f"رابط الهدف: <code>{html.escape(str(data.get('sb_target')))}</code>"] if data.get("sb_target") else []),
         f"الاجمالي: <b>{_fmt_money(total)}</b>",
         f"رقم الطلب: <code>#{order_id}</code>",
         f"رصيدك الجديد: <b>{_fmt(new_balance)}</b>",
@@ -812,11 +890,14 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
                 profit=(unit_price - _cost_unit(product)) * int(qty),
                 status="pending",
                 response_data={
+                    "target_url": data.get("sb_target") or "",
                     "payment_method": "wallet",
                     "payment_method_id": int(payment_method_id),
                     "payment_method_name": str(payment_method_name),
                     "payment_proof_file_id": file_id,
                     "total": str(total),
+                    "total_usd": str(total.quantize(Decimal("0.000001"))),
+                    "unit_price_usd": str(unit_price.quantize(Decimal("0.000001"))),
                 },
             )
             session.add(order)
@@ -851,6 +932,7 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
         f"اسم المورد الداخلي: <b>{supplier_internal_name}</b> (ID: {supplier_id})",
         f"المعرف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
+        *([f"رابط الهدف: <code>{html.escape(str(data.get('sb_target')))}</code>"] if data.get("sb_target") else []),
         f"الاجمالي: <b>{_fmt_money(total)}</b>",
         f"طريقة الدفع: <b>{payment_method_name}</b> (تحويل يدوي - بانتظار مراجعة السند)",
         "====================",
@@ -1019,12 +1101,15 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
                 profit=(unit_price - _cost_unit(product)) * int(qty),
                 status="pending",
                 response_data={
+                    "target_url": data.get("sb_target") or "",
                     "payment_method": "txid",
                     "payment_method_id": int(payment_method_id),
                     "payment_method_name": str(payment_method_name),
                     "txid": txid,
                     "verified_amount": str(received),
                     "total": str(total),
+                    "total_usd": str(total.quantize(Decimal("0.000001"))),
+                    "unit_price_usd": str(unit_price.quantize(Decimal("0.000001"))),
                 },
             )
             session.add(order)

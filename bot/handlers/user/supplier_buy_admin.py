@@ -38,9 +38,33 @@ NL = chr(10)
 
 def _fmt(value) -> str:
     try:
-        return f"{Decimal(str(value)).quantize(Decimal(chr(39) + chr(48) + chr(46) + chr(48) + chr(49) + chr(39)))}" + chr(36)
+        d = Decimal(str(value))
+        if d == d.quantize(Decimal("0.01")):
+            return f"{d.quantize(Decimal('0.01'))}$"
+        return f"{d.quantize(Decimal('0.000001')).normalize()}$"
     except Exception:
         return f"{value}$"
+
+
+def _order_refund_amount(order) -> Decimal:
+    """Exact amount paid for a supplier order.
+
+    supplier_orders.selling_price is numeric(10,2): an SMM unit price
+    like 0.00044 is stored as 0.00, so selling_price*quantity refunds
+    nothing. Order creation now stores the exact total in
+    response_data.total_usd (6dp); legacy orders fall back to
+    selling_price*quantity with NO cent quantization (balance is 10dp).
+    """
+    rd = order.response_data if isinstance(order.response_data, dict) else {}
+    raw = rd.get("total_usd") or rd.get("total")
+    if raw not in (None, ""):
+        try:
+            return Decimal(str(raw))
+        except Exception:
+            pass
+    if order.selling_price and order.quantity:
+        return Decimal(str(order.selling_price)) * int(order.quantity)
+    return Decimal("0")
 
 
 async def _safe_answer(call: CallbackQuery):
@@ -409,34 +433,41 @@ async def supplier_reject_reason_receive(message: Message, state: FSMContext) ->
                 await state.clear()
                 return
 
-            # Refund only if paid via balance
-            if order.selling_price and order.quantity:
-                refund_amount = (Decimal(str(order.selling_price)) * order.quantity).quantize(Decimal("0.01"))
+            # Exact refund (sub-cent SMM totals included). Balance and
+            # TxID orders actually deducted/paid, so credit the balance.
+            # Wallet receipt orders never deducted balance and the receipt
+            # was never approved here, so do NOT credit (external refund
+            # is manual; admin choice design is separate future work).
+            _rrd = order.response_data if isinstance(order.response_data, dict) else {}
+            _is_wallet = (_rrd.get("payment_method") or "") == "wallet"
+            refund_amount = Decimal("0") if _is_wallet else _order_refund_amount(order)
 
+            if refund_amount > 0:
                 user = (await session.execute(
                     select(User).where(User.telegram_id == buyer_id).with_for_update()
                 )).scalar_one_or_none()
 
                 if user is not None:
                     current = Decimal(str(user.balance or 0))
-                    user.balance = (current + refund_amount).quantize(Decimal("0.01"))
+                    user.balance = current + refund_amount
 
-                # Restore stock — but only if it was decremented. Balance /
-                # TxID orders decrement at creation; wallet orders decrement
-                # at delivery (v14.4), so a never-delivered wallet order has
-                # nothing to restore.
-                _rrd = order.response_data if isinstance(order.response_data, dict) else {}
-                _restore_stock = True
-                if (_rrd.get("payment_method") or "") == "wallet":
-                    _restore_stock = bool(_rrd.get("stock_decremented"))
-                product = (await session.execute(
-                    select(SupplierProduct).where(SupplierProduct.id == order.product_id).with_for_update()
-                )).scalar_one_or_none()
+            # Restore stock — but only if it was decremented. Balance /
+            # TxID orders decrement at creation; wallet orders decrement
+            # at delivery (v14.4), so a never-delivered wallet order has
+            # nothing to restore. SMM quantity is a service count, never
+            # stock, so restoring it would inflate stock (999999).
+            _restore_stock = True
+            if _is_wallet:
+                _restore_stock = bool(_rrd.get("stock_decremented"))
+            product = (await session.execute(
+                select(SupplierProduct).where(SupplierProduct.id == order.product_id).with_for_update()
+            )).scalar_one_or_none()
 
-                if product is not None and not product.is_unlimited:
-                    if _restore_stock:
-                        product.stock = int(product.stock or 0) + int(order.quantity or 1)
-                    product_name = str(product.name)
+            if product is not None:
+                product_name = str(product.name)
+                _is_smm = str(getattr(product, "external_id", "") or "").startswith("smm-")
+                if _restore_stock and not _is_smm and not product.is_unlimited:
+                    product.stock = int(product.stock or 0) + int(order.quantity or 1)
 
             order.status = "failed"
             order.completed_at = datetime.now(timezone.utc)

@@ -4017,6 +4017,8 @@ async def shop_buy_supplier(request: Request):
                 response_data={
                     "payment_method": "balance",
                     "target_url": target_url,
+                    "total_usd": str(total.quantize(Decimal("0.000001"))),
+                    "unit_price_usd": str(unit.quantize(Decimal("0.000001"))),
                 },
             )
             session.add(order)
@@ -4448,6 +4450,8 @@ async def shop_buy_supplier_txid(request: Request):
                     "txid": txid,
                     "verified_amount": str(received_2dp),
                     "total": str(total),
+                    "total_usd": str(total.quantize(Decimal("0.000001"))),
+                    "unit_price_usd": str(unit.quantize(Decimal("0.000001"))),
                     "target_url": target_url,
                 },
             )
@@ -4766,6 +4770,8 @@ async def shop_buy_supplier_photo(request: Request):
                     "payment_method_name": pm_name,
                     "payment_proof_file_id": file_id,
                     "total": str(total),
+                    "total_usd": str(total.quantize(Decimal("0.000001"))),
+                    "unit_price_usd": str(unit.quantize(Decimal("0.000001"))),
                     "target_url": target_url,
                 },
             )
