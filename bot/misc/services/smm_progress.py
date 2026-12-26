@@ -206,7 +206,7 @@ async def refresh_smm_progress(order_id, *, bot=None, force=False):
 import asyncio
 import html as _html
 
-LIVE_POLL_SECONDS = 180          # every 3 minutes
+LIVE_POLL_SECONDS = 60           # every minute - customers have no patience
 LIVE_BATCH_LIMIT = 20            # orders per poll cycle
 LIVE_PER_ORDER_DELAY = 2         # seconds between supplier calls
 _live_task = None
