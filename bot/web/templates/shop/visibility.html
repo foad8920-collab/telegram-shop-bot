@@ -17,15 +17,26 @@
 .vis-path{color:var(--muted);font-size:12px;display:block}
 .vis-blocked{opacity:.55}
 .vis-note{color:var(--muted);font-size:13px;line-height:1.7}
+.vis-tabs{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px;margin-bottom:8px;-webkit-overflow-scrolling:touch}
+.vis-tab{flex:0 0 auto;min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--card-border);background:transparent;color:var(--text);cursor:pointer;font-weight:700;font-size:14px}
+.vis-tab.active{background:#14532d;color:#bbf7d0;border-color:#1d7a3d}
+.vis-scope{display:flex;gap:8px;margin-bottom:12px}
+.vis-scope .vis-tab{flex:1}
 </style>
 <p><a class="btn ghost" href="/shop/settings">← الإعدادات</a> <a class="btn ghost" href="/shop">المتجر</a></p>
 <h1>👁️ التحكم بالظهور</h1>
 <p class="vis-note">أوقف قسماً كاملاً أو فئة أو اشتراكاً واحداً، فيختفي عن العملاء في الموقع والبوت فوراً، ولا تعيده المزامنة. إعادة تفعيل القسم تعيد كل اشتراك كما كان.</p>
+<div class="vis-tabs" id="visTabs"></div>
 <input class="vis-search" id="visSearch" type="search" placeholder="ابحث باسم الاشتراك…" autocomplete="off">
+<div class="vis-scope">
+<button type="button" class="vis-tab active" id="scopeCurrent">🔍 في هذا المورد</button>
+<button type="button" class="vis-tab" id="scopeAll">🌐 كل الموردين</button>
+</div>
 <div id="visTree">جارٍ التحميل…</div>
 <div id="visResults"></div>
 <script>
-const treeEl=document.getElementById('visTree'),resEl=document.getElementById('visResults');
+const treeEl=document.getElementById('visTree'),resEl=document.getElementById('visResults'),tabsEl=document.getElementById('visTabs');
+let treeData=[],activeTab=0,searchAll=false;
 function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML}
 async function toggle(key,enabled,btn){
   btn.disabled=true;
@@ -86,20 +97,41 @@ async function loadProducts(node,q){
   resEl.replaceChildren(...prods.map(renderProduct));
   if(q&&!prods.length)resEl.textContent='لا نتائج';
 }
+function renderTabs(){
+  tabsEl.replaceChildren();
+  treeData.forEach((n,i)=>{
+    const b=document.createElement('button');b.type='button';
+    b.className='vis-tab'+(i===activeTab?' active':'');
+    b.textContent=n.label+' ('+n.visible+'/'+n.total+')';
+    b.onclick=()=>{activeTab=i;renderTabs();renderActive();rerunSearch()};
+    tabsEl.append(b);
+  });
+}
+function renderActive(){
+  treeEl.replaceChildren();
+  const n=treeData[activeTab];if(!n)return;
+  treeEl.append(renderNode(n,0));
+  (n.children||[]).forEach(c=>treeEl.append(renderNode(c,1)));
+}
 async function loadTree(){
   const r=await fetch('/shop/settings/visibility/tree');const d=await r.json();
-  treeEl.replaceChildren();
   if(!d.ok){treeEl.textContent='تعذر التحميل';return}
-  d.tree.forEach(n=>treeEl.append(renderNode(n,0)));
+  treeData=d.tree;if(activeTab>=treeData.length)activeTab=0;
+  renderTabs();renderActive();
 }
+function rerunSearch(){
+  const q=document.getElementById('visSearch').value.trim();
+  treeEl.hidden=!!q;
+  if(q){const n=treeData[activeTab];loadProducts(searchAll?'':(n?n.key:''),q)}
+  else resEl.replaceChildren();
+}
+document.getElementById('scopeCurrent').onclick=e=>{searchAll=false;e.target.classList.add('active');document.getElementById('scopeAll').classList.remove('active');rerunSearch()};
+document.getElementById('scopeAll').onclick=e=>{searchAll=true;e.target.classList.add('active');document.getElementById('scopeCurrent').classList.remove('active');rerunSearch()};
 let searchTimer=null;
 document.getElementById('visSearch').addEventListener('input',e=>{
   clearTimeout(searchTimer);
   const q=e.target.value.trim();
-  searchTimer=setTimeout(()=>{
-    treeEl.hidden=!!q;
-    if(q)loadProducts('',q);else resEl.replaceChildren();
-  },350);
+  searchTimer=setTimeout(rerunSearch,350);
 });
 loadTree();
 </script>

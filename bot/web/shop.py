@@ -5884,7 +5884,7 @@ async def shop_settings_visibility_products(request: Request):
     out = []
     async with Database().session() as session:
         overrides = await load_overrides(session)
-        if q or node_key.startswith("sup:"):
+        if (q and not node_key.startswith("local")) or node_key.startswith("sup:"):
             where, params = "1=1", {}
             if node_key.startswith("sup:"):
                 where = "supplier_id = :sid"
@@ -5912,7 +5912,7 @@ async def shop_settings_visibility_products(request: Request):
                                    for k in keys)})
                 if len(out) >= limit:
                     break
-        if q or node_key.startswith("local"):
+        if (q and not node_key.startswith("sup:")) or node_key.startswith("local"):
             where, params = "1=1", {}
             if q:
                 where += " AND name ILIKE :q"
