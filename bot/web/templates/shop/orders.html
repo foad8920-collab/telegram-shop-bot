@@ -33,7 +33,11 @@
 {% if bought_id %}
 <p class="buy-ok">تم استلام طلبك بنجاح — رقم الطلب #{{ bought_id }}.</p>
 {% if bought_waiting %}
+{% if bought_smm %}
+<p class="wait-note">⏳ التنفيذ تدريجي وقد يستغرق من ساعات إلى أيام حسب الخدمة والكمية، تابع التقدم هنا أو في رسالة البوت الحية، وستصلك رسالة عند الاكتمال.</p>
+{% else %}
 <p class="wait-note">⏳ بيانات اشتراكك في الطريق إليك — قد يستغرق الإرسال من 5 إلى 15 دقيقة أحياناً، لا تقلق، طلبك مؤكد وستظهر البيانات هنا في صفحة طلباتي فور وصولها.</p>
+{% endif %}
 {% endif %}
 {% endif %}
 {% if error %}
@@ -106,7 +110,13 @@
   {% elif o.error %}
   <p class="error">{{ o.error }}</p>
   {% elif o.waiting %}
+  {% if o.smm %}
+  {% if not (o.smm.progress and o.smm.progress.status in ("completed", "partial", "cancelled")) %}
+  <p class="wait-note smm-wait-note">⏳ التنفيذ تدريجي وقد يستغرق من ساعات إلى أيام حسب الخدمة والكمية، تابع التقدم هنا أو في رسالة البوت الحية، وستصلك رسالة عند الاكتمال.</p>
+  {% endif %}
+  {% else %}
   <p class="wait-note">⏳ بيانات اشتراكك في الطريق إليك — قد يستغرق الإرسال من 5 إلى 15 دقيقة أحياناً، لا تقلق، طلبك مؤكد وستظهر البيانات هنا فور وصولها.</p>
+  {% endif %}
   {% endif %}
 </article>
 {% endfor %}
@@ -149,6 +159,11 @@ document.querySelectorAll('[data-smm-order]').forEach(function (box) {
           setF('pct', p.percent + '٪');
           setF('checked', p.checked_ar || '');
           var banner = box.querySelector('.smm-banner');
+          if (banner && (p.status === 'completed' || p.status === 'partial' || p.status === 'cancelled')) {
+            var card = box.closest('.order-card');
+            var waitNote = card ? card.querySelector('.smm-wait-note') : null;
+            if (waitNote) waitNote.remove();
+          }
           if (banner && p.status === 'completed') {
             banner.className = 'smm-banner done'; banner.hidden = false;
             banner.innerHTML = '✅ اكتمل طلبك كاملاً 🎉<br>شكراً لثقتك بمنصة اليمن الإلكترونية 🌟';

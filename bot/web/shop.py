@@ -5178,6 +5178,7 @@ async def shop_orders(request: Request):
         orders.sort(key=lambda r: r["ts"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
         orders = orders[:40]
         bought_waiting = False
+        bought_smm = False
         if bought_id:
             try:
                 _bid = int(bought_id)
@@ -5185,11 +5186,13 @@ async def shop_orders(request: Request):
                 _bid = None
             if _bid is not None:
                 bought_waiting = any(o["id"] == _bid and o.get("waiting") for o in orders)
+                bought_smm = any(o["id"] == _bid and o.get("smm") for o in orders)
     if request.query_params.get("auto") != "1":
         _monitor_site(auth, "فتح طلباتي")
     return templates.TemplateResponse(request, "shop/orders.html", {
         "auth": auth, "title": "طلباتي", "orders": orders,
-        "bought_id": bought_id, "bought_waiting": bought_waiting, "error": error,
+        "bought_id": bought_id, "bought_waiting": bought_waiting,
+        "bought_smm": bought_smm, "error": error,
         **ui,
     })
 
