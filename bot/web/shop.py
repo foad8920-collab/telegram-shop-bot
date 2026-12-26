@@ -5894,10 +5894,12 @@ async def shop_settings_visibility_products(request: Request):
                 params["q"] = f"%{q}%"
             rows = (await session.execute(text(
                 "SELECT id, supplier_id, name, category, is_visible, "
-                "is_available, selling_price FROM supplier_products "
+                "is_available, selling_price, stock, "
+                "(created_at > now() - interval '24 hours') AS is_new "
+                "FROM supplier_products "
                 f"WHERE {where} ORDER BY is_visible DESC, name "
                 f"LIMIT {limit * 4}"), params)).all()
-            for pid, sid, name, category, vis, avail, price in rows:
+            for pid, sid, name, category, vis, avail, price, stock, is_new in rows:
                 keys = supplier_node_keys(sid, category)
                 if node_key and not q and node_key not in keys:
                     continue
@@ -5906,7 +5908,8 @@ async def shop_settings_visibility_products(request: Request):
                     "key": f"prod:{pid}", "name": name or "",
                     "path": " / ".join(x for x in (section, sub) if x),
                     "visible": bool(vis), "available": bool(avail),
-                    "price": float(price or 0),
+                    "price": float(price or 0), "stock": int(stock or 0),
+                    "is_new": bool(is_new),
                     "enabled": overrides.get(f"prod:{pid}", True),
                     "blocked": any(overrides.get(k) is False
                                    for k in keys)})
@@ -5934,13 +5937,57 @@ async def shop_settings_visibility_products(request: Request):
                     "key": f"lprod:{pid}", "name": name or "",
                     "path": str(category or ""),
                     "visible": bool(active), "available": True,
-                    "price": float(price or 0),
+                    "price": float(price or 0), "stock": 999999,
+                    "is_new": False,
                     "enabled": overrides.get(f"lprod:{pid}", True),
                     "blocked": any(overrides.get(k) is False
                                    for k in keys)})
                 if len(out) >= limit:
                     break
     return JSONResponse({"ok": True, "products": out})
+
+
+
+async def shop_settings_visibility_bulk(request: Request):
+    """Set every product override under a node on/off at once."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=403)
+    from bot.misc.services.visibility import (
+        CREATE_SQL, load_overrides, local_node_keys, supplier_node_keys)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    node_key = str(data.get("node") or "")
+    enabled = bool(data.get("enabled"))
+    if not node_key:
+        return JSONResponse({"ok": False}, status_code=400)
+    async with Database().session() as session:
+        await session.execute(text(CREATE_SQL))
+        keys = []
+        if node_key.startswith("sup:"):
+            sid = int(node_key.split("|")[0][4:])
+            rows = (await session.execute(text(
+                "SELECT id, category FROM supplier_products "
+                "WHERE supplier_id = :sid"), {"sid": sid})).all()
+            keys = [f"prod:{pid}" for pid, cat in rows
+                    if node_key in supplier_node_keys(sid, cat)]
+        elif node_key.startswith("local"):
+            rows = (await session.execute(text(
+                "SELECT id, category FROM local_subscriptions"))).all()
+            keys = [f"lprod:{pid}" for pid, cat in rows
+                    if node_key in local_node_keys(cat)]
+        for k in keys:
+            await session.execute(text(
+                "INSERT INTO visibility_overrides (node_key, enabled) "
+                "VALUES (:k, :e) ON CONFLICT (node_key) "
+                "DO UPDATE SET enabled = EXCLUDED.enabled, "
+                "updated_at = now()"), {"k": k, "e": enabled})
+        await session.commit()
+        overrides = await load_overrides(session)
+        changed = await _visibility_apply(session, overrides, node_key)
+    return JSONResponse({"ok": True, "changed": changed,
+                         "products": len(keys)})
 
 
 async def shop_settings_visibility_toggle(request: Request):
@@ -6336,6 +6383,7 @@ shop_routes = [
     Route("/shop/settings/visibility/tree", shop_settings_visibility_tree, methods=["GET"]),
     Route("/shop/settings/visibility/products", shop_settings_visibility_products, methods=["GET"]),
     Route("/shop/settings/visibility/toggle", shop_settings_visibility_toggle, methods=["POST"]),
+    Route("/shop/settings/visibility/bulk", shop_settings_visibility_bulk, methods=["POST"]),
     Route("/shop/settings/render-log", shop_settings_render_log, methods=["GET"]),
     Route("/shop/settings/sync/{supplier_id:int}", shop_settings_sync_supplier, methods=["POST"]),
     Route("/shop/settings/hero/add", shop_hero_add, methods=["POST"]),

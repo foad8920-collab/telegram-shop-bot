@@ -15,7 +15,17 @@
 .vis-prod{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--card-border)}
 .vis-prod .vis-name{font-weight:400;font-size:14px}
 .vis-path{color:var(--muted);font-size:12px;display:block}
-.vis-blocked{opacity:.55}
+.vis-blocked{opacity:.75}
+.vis-prod{border-inline-start:4px solid transparent;padding-inline-start:8px;border-radius:6px}
+.st-new{border-inline-start-color:#22c55e;background:rgba(34,197,94,.08)}
+.st-manual{border-inline-start-color:#ef4444;background:rgba(239,68,68,.08)}
+.st-auto{border-inline-start-color:#ec4899;background:rgba(236,72,153,.08)}
+.st-unavail{border-inline-start-color:#f59e0b;background:rgba(245,158,11,.08)}
+.vis-badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.b-new{background:#14532d;color:#bbf7d0}.b-manual{background:#4a1414;color:#fecaca}
+.b-auto{background:#500f2e;color:#fbcfe8}.b-unavail{background:#4a3205;color:#fde68a}
+.b-price{background:#1e3a5f;color:#bfdbfe}
+.vis-total{font-weight:700;margin-bottom:10px}
 .vis-note{color:var(--muted);font-size:13px;line-height:1.7}
 .vis-tabs{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px;margin-bottom:8px;-webkit-overflow-scrolling:touch}
 .vis-tab{flex:0 0 auto;min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--card-border);background:transparent;color:var(--text);cursor:pointer;font-weight:700;font-size:14px}
@@ -26,17 +36,19 @@
 <p><a class="btn ghost" href="/shop/settings">← الإعدادات</a> <a class="btn ghost" href="/shop">المتجر</a></p>
 <h1>👁️ التحكم بالظهور</h1>
 <p class="vis-note">أوقف قسماً كاملاً أو فئة أو اشتراكاً واحداً، فيختفي عن العملاء في الموقع والبوت فوراً، ولا تعيده المزامنة. إعادة تفعيل القسم تعيد كل اشتراك كما كان.</p>
+<div class="vis-total" id="visTotal"></div>
 <div class="vis-tabs" id="visTabs"></div>
 <input class="vis-search" id="visSearch" type="search" placeholder="ابحث باسم الاشتراك…" autocomplete="off">
 <div class="vis-scope">
 <button type="button" class="vis-tab active" id="scopeCurrent">🔍 في هذا المورد</button>
 <button type="button" class="vis-tab" id="scopeAll">🌐 كل الموردين</button>
+<button type="button" class="vis-tab" id="onlyStopped">⏸️ الموقوف فقط</button>
 </div>
 <div id="visTree">جارٍ التحميل…</div>
 <div id="visResults"></div>
 <script>
 const treeEl=document.getElementById('visTree'),resEl=document.getElementById('visResults'),tabsEl=document.getElementById('visTabs');
-let treeData=[],activeTab=0,searchAll=false;
+let treeData=[],activeTab=parseInt(localStorage.getItem('visTab')||'0')||0,searchAll=false,onlyStopped=false;
 function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML}
 async function toggle(key,enabled,btn){
   btn.disabled=true;
@@ -46,6 +58,15 @@ async function toggle(key,enabled,btn){
     if(!d.ok)throw new Error('failed');
     loadTree();
     if(resEl.dataset.node)loadProducts(resEl.dataset.node,resEl.dataset.q||'');
+  }catch(e){alert('تعذر الحفظ، حاول مجدداً');btn.disabled=false}
+}
+async function bulkToggle(node,enabled,btn){
+  if(!confirm(enabled?'تفعيل كل اشتراكات هذا القسم؟':'إيقاف كل اشتراكات هذا القسم؟'))return;
+  btn.disabled=true;
+  try{
+    const r=await fetch('/shop/settings/visibility/bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({node:node,enabled:enabled})});
+    const d=await r.json();if(!d.ok)throw new Error('failed');
+    loadTree();rerunSearch();
   }catch(e){alert('تعذر الحفظ، حاول مجدداً');btn.disabled=false}
 }
 function toggleBtn(key,enabled){
@@ -63,6 +84,12 @@ function renderNode(nd,depth){
   const count=document.createElement('span');count.className='vis-count';
   count.textContent=nd.visible+'/'+nd.total+' ظاهر';
   row.append(open,name,count,toggleBtn(nd.key,nd.enabled));
+  const bulk=document.createElement('button');bulk.type='button';bulk.className='vis-open';
+  bulk.textContent='الكل ⏸️';bulk.title='إيقاف كل اشتراكات هذا القسم';
+  bulk.onclick=()=>bulkToggle(nd.key,false,bulk);row.append(bulk);
+  const bulkOn=document.createElement('button');bulkOn.type='button';bulkOn.className='vis-open';
+  bulkOn.textContent='الكل ▶️';bulkOn.title='تفعيل كل اشتراكات هذا القسم';
+  bulkOn.onclick=()=>bulkToggle(nd.key,true,bulkOn);row.append(bulkOn);
   wrap.append(row);
   const kids=document.createElement('div');kids.className='vis-children';kids.hidden=true;
   wrap.append(kids);
@@ -74,7 +101,7 @@ function renderNode(nd,depth){
     const box=document.createElement('div');box.textContent='جارٍ تحميل الاشتراكات…';kids.append(box);
     const prods=await fetchProducts(nd.key,'');
     box.remove();
-    if(prods.length)box.append(...prods.map(renderProduct)),kids.append(box);
+    const fp=filterProds(prods);if(fp.length)box.append(...fp.map(renderProduct)),kids.append(box);
     else if(!(nd.children||[]).length)box.textContent='لا اشتراكات هنا',kids.append(box);
   };
   return wrap;
@@ -84,17 +111,31 @@ async function fetchProducts(node,q){
   const r=await fetch(u);const d=await r.json();
   return d.ok?d.products:[];
 }
+function prodState(p){
+  if(!p.enabled)return['st-manual','b-manual','⏸️ موقوف يدوياً'];
+  if(p.blocked)return['st-auto','b-auto','⏸️ موقوف من القسم'];
+  if(!p.available||p.stock<=0)return['st-unavail','b-unavail','⚠️ غير متوفر'];
+  if(p.is_new)return['st-new','b-new','🆕 جديد'];
+  return['','',''];
+}
 function renderProduct(p){
-  const row=document.createElement('div');row.className='vis-prod'+(p.blocked?' vis-blocked':'');
+  const st=prodState(p);
+  const row=document.createElement('div');row.className='vis-prod '+st[0];
   const name=document.createElement('span');name.className='vis-name';
-  name.innerHTML=esc(p.name)+'<span class="vis-path">'+esc(p.path)+(p.blocked?' — موقوف من القسم/الفئة':'')+(p.visible?'':' — مخفي الآن')+'</span>';
-  row.append(name,toggleBtn(p.key,p.enabled));
+  name.innerHTML=esc(p.name)+'<span class="vis-path">'+esc(p.path)+(p.visible?'':' — مخفي الآن')+'</span>';
+  row.append(name);
+  if(st[1]){const b=document.createElement('span');b.className='vis-badge '+st[1];b.textContent=st[2];row.append(b)}
+  if(p.price){const b=document.createElement('span');b.className='vis-badge b-price';b.textContent='$'+p.price;row.append(b)}
+  row.append(toggleBtn(p.key,p.enabled));
   return row;
+}
+function filterProds(prods){
+  return onlyStopped?prods.filter(p=>!p.enabled||p.blocked||!p.visible):prods;
 }
 async function loadProducts(node,q){
   resEl.dataset.node=node||'';resEl.dataset.q=q||'';
   const prods=await fetchProducts(node,q);
-  resEl.replaceChildren(...prods.map(renderProduct));
+  resEl.replaceChildren(...filterProds(prods).map(renderProduct));
   if(q&&!prods.length)resEl.textContent='لا نتائج';
 }
 function renderTabs(){
@@ -103,7 +144,7 @@ function renderTabs(){
     const b=document.createElement('button');b.type='button';
     b.className='vis-tab'+(i===activeTab?' active':'');
     b.textContent=n.label+' ('+n.visible+'/'+n.total+')';
-    b.onclick=()=>{activeTab=i;renderTabs();renderActive();rerunSearch()};
+    b.onclick=()=>{activeTab=i;localStorage.setItem('visTab',i);renderTabs();renderActive();rerunSearch()};
     tabsEl.append(b);
   });
 }
@@ -117,6 +158,8 @@ async function loadTree(){
   const r=await fetch('/shop/settings/visibility/tree');const d=await r.json();
   if(!d.ok){treeEl.textContent='تعذر التحميل';return}
   treeData=d.tree;if(activeTab>=treeData.length)activeTab=0;
+  const tv=treeData.reduce((a,n)=>a+n.visible,0),tt=treeData.reduce((a,n)=>a+n.total,0);
+  document.getElementById('visTotal').textContent='👁️ ظاهر '+tv+' من '+tt+' اشتراكاً — موقوف/مخفي '+(tt-tv);
   renderTabs();renderActive();
 }
 function rerunSearch(){
@@ -125,6 +168,7 @@ function rerunSearch(){
   if(q){const n=treeData[activeTab];loadProducts(searchAll?'':(n?n.key:''),q)}
   else resEl.replaceChildren();
 }
+document.getElementById('onlyStopped').onclick=e=>{onlyStopped=!onlyStopped;e.target.classList.toggle('active',onlyStopped);loadTree();rerunSearch()};
 document.getElementById('scopeCurrent').onclick=e=>{searchAll=false;e.target.classList.add('active');document.getElementById('scopeAll').classList.remove('active');rerunSearch()};
 document.getElementById('scopeAll').onclick=e=>{searchAll=true;e.target.classList.add('active');document.getElementById('scopeCurrent').classList.remove('active');rerunSearch()};
 let searchTimer=null;
