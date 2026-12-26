@@ -5868,7 +5868,13 @@ async def shop_settings_visibility_tree(request: Request):
         return JSONResponse({"ok": False}, status_code=403)
     async with Database().session() as session:
         tree = await _visibility_tree(session)
-    return JSONResponse({"ok": True, "tree": tree})
+        try:
+            last = (await session.execute(text(
+                "SELECT max(updated_at) FROM visibility_overrides"))).scalar()
+        except Exception:
+            await session.rollback(); last = None
+    return JSONResponse({"ok": True, "tree": tree,
+                         "last_change": last.isoformat() if last else None})
 
 
 async def shop_settings_visibility_products(request: Request):

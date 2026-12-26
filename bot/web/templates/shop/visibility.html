@@ -42,13 +42,26 @@
 <div class="vis-scope">
 <button type="button" class="vis-tab active" id="scopeCurrent">🔍 في هذا المورد</button>
 <button type="button" class="vis-tab" id="scopeAll">🌐 كل الموردين</button>
-<button type="button" class="vis-tab" id="onlyStopped">⏸️ الموقوف فقط</button>
+<select class="vis-tab" id="visFilter" style="flex:1">
+<option value="all">👁️ الكل</option>
+<option value="visible">✅ الظاهر فقط</option>
+<option value="manual">🔴 الموقوف يدوياً</option>
+<option value="hidden">🙈 المخفي فقط</option>
+<option value="new">🆕 الجديد فقط</option>
+<option value="unavail">🟠 غير المتوفر</option>
+</select>
+<select class="vis-tab" id="visSort" style="flex:1">
+<option value="default">↕️ الترتيب الافتراضي</option>
+<option value="price">💲 بالسعر</option>
+<option value="name">🔤 بالاسم</option>
+<option value="new">🆕 الأحدث أولاً</option>
+</select>
 </div>
 <div id="visTree">جارٍ التحميل…</div>
 <div id="visResults"></div>
 <script>
 const treeEl=document.getElementById('visTree'),resEl=document.getElementById('visResults'),tabsEl=document.getElementById('visTabs');
-let treeData=[],activeTab=parseInt(localStorage.getItem('visTab')||'0')||0,searchAll=false,onlyStopped=false;
+let treeData=[],activeTab=parseInt(localStorage.getItem('visTab')||'0')||0,searchAll=false,visFilter='all',visSort='default';
 function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML}
 async function toggle(key,enabled,btn){
   btn.disabled=true;
@@ -73,7 +86,7 @@ function toggleBtn(key,enabled){
   const b=document.createElement('button');b.type='button';
   b.className='vis-toggle '+(enabled?'vis-on':'vis-off');
   b.textContent=enabled?'▶️ مفعّل':'⏸️ موقوف';
-  b.onclick=()=>toggle(key,!enabled,b);
+  b.onclick=()=>{if(enabled&&!key.startsWith('prod:')&&!key.startsWith('lprod:')&&!confirm('إيقاف هذا القسم/الفئة كاملاً؟ سيختفي كل ما تحته عن العملاء.'))return;toggle(key,!enabled,b)};
   return b;
 }
 function renderNode(nd,depth){
@@ -130,7 +143,17 @@ function renderProduct(p){
   return row;
 }
 function filterProds(prods){
-  return onlyStopped?prods.filter(p=>!p.enabled||p.blocked||!p.visible):prods;
+  let out=prods;
+  if(visFilter==='visible')out=out.filter(p=>p.visible&&p.enabled&&!p.blocked);
+  else if(visFilter==='manual')out=out.filter(p=>!p.enabled);
+  else if(visFilter==='hidden')out=out.filter(p=>!p.visible);
+  else if(visFilter==='new')out=out.filter(p=>p.is_new);
+  else if(visFilter==='unavail')out=out.filter(p=>!p.available||p.stock<=0);
+  out=[...out];
+  if(visSort==='price')out.sort((a,b)=>(a.price||0)-(b.price||0));
+  else if(visSort==='name')out.sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+  else if(visSort==='new')out.sort((a,b)=>(b.is_new?1:0)-(a.is_new?1:0));
+  return out;
 }
 async function loadProducts(node,q){
   resEl.dataset.node=node||'';resEl.dataset.q=q||'';
@@ -159,7 +182,7 @@ async function loadTree(){
   if(!d.ok){treeEl.textContent='تعذر التحميل';return}
   treeData=d.tree;if(activeTab>=treeData.length)activeTab=0;
   const tv=treeData.reduce((a,n)=>a+n.visible,0),tt=treeData.reduce((a,n)=>a+n.total,0);
-  document.getElementById('visTotal').textContent='👁️ ظاهر '+tv+' من '+tt+' اشتراكاً — موقوف/مخفي '+(tt-tv);
+  document.getElementById('visTotal').textContent='👁️ ظاهر '+tv+' من '+tt+' اشتراكاً — موقوف/مخفي '+(tt-tv)+(d.last_change?' — آخر تعديل: '+new Date(d.last_change).toLocaleString('ar-SA',{dateStyle:'short',timeStyle:'short'}):'');
   renderTabs();renderActive();
 }
 function rerunSearch(){
@@ -168,7 +191,8 @@ function rerunSearch(){
   if(q){const n=treeData[activeTab];loadProducts(searchAll?'':(n?n.key:''),q)}
   else resEl.replaceChildren();
 }
-document.getElementById('onlyStopped').onclick=e=>{onlyStopped=!onlyStopped;e.target.classList.toggle('active',onlyStopped);loadTree();rerunSearch()};
+document.getElementById('visFilter').onchange=e=>{visFilter=e.target.value;loadTree();rerunSearch()};
+document.getElementById('visSort').onchange=e=>{visSort=e.target.value;loadTree();rerunSearch()};
 document.getElementById('scopeCurrent').onclick=e=>{searchAll=false;e.target.classList.add('active');document.getElementById('scopeAll').classList.remove('active');rerunSearch()};
 document.getElementById('scopeAll').onclick=e=>{searchAll=true;e.target.classList.add('active');document.getElementById('scopeCurrent').classList.remove('active');rerunSearch()};
 let searchTimer=null;
