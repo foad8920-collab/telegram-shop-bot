@@ -310,8 +310,11 @@ def live_keyboard(order_id, prog):
 
 def _live_signature(prog) -> str:
     prog = prog or {}
-    return "|".join(str(prog.get(k)) for k in
-                    ("status", "done", "remains", "percent", "quantity"))
+    # Include displayed last-update minute: every successful fetch must
+    # visibly refresh «آخر تحديث» even when progress itself is unchanged.
+    return "|".join([str(prog.get(k)) for k in
+                     ("status", "done", "remains", "percent", "quantity")]
+                    + [_saudi_time_text(prog.get("checked_at"))])
 
 
 async def _save_live(order_id, live: dict) -> None:

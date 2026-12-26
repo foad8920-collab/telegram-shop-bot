@@ -1726,8 +1726,10 @@ async def supplier_autobuy_status(call: CallbackQuery) -> None:
             reply_markup=_autobuy_result_markup(order_id, section))
         return
     if section == "smm":
-        from bot.misc.services.smm_progress import refresh_smm_progress
+        from bot.misc.services.smm_progress import (
+            edit_live_progress, refresh_smm_progress)
         await refresh_smm_progress(order_id, bot=call.bot, force=True)
+        await edit_live_progress(call.bot, order_id)
     else:
         async with Database().session() as session:
             fresh = await session.get(SupplierOrder, order_id)

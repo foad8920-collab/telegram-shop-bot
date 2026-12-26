@@ -502,9 +502,12 @@ async def smm_refresh_handler(call: CallbackQuery, state: FSMContext) -> None:
     if not await _is_smm_order(order_id, call.from_user.id):
         await call.answer("الطلب غير موجود.", show_alert=True)
         return
-    from bot.misc.services.smm_progress import refresh_smm_progress
+    from bot.misc.services.smm_progress import (
+        edit_live_progress, refresh_smm_progress)
     _prog, error, limited = await refresh_smm_progress(
         order_id, bot=call.bot)
+    if _prog and not limited:
+        await edit_live_progress(call.bot, order_id)
     if limited:
         await call.answer("الحالة محدثة قبل قليل، انتظر دقيقة ثم حدّث.",
                           show_alert=True)
@@ -653,7 +656,7 @@ async def smm_live_refresh_handler(call: CallbackQuery) -> None:
         before = stored_progress(order) if order else None
     prog, error, limited = await refresh_smm_progress(
         order_id, bot=call.bot, min_seconds=LIVE_BUTTON_MIN_SECONDS)
-    if prog:
+    if prog and not limited:
         await edit_live_progress(call.bot, order_id)
     if limited:
         await call.answer("حدّثنا قبل لحظات، انتظر ثواني ثم جرّب 🔄")

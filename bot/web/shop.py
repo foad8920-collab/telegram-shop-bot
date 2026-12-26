@@ -5039,7 +5039,7 @@ async def shop_order_smm_refresh(request: Request):
                                 status_code=400)
     from bot.misc.services.smm_progress import refresh_smm_progress
     prog, error, limited = await refresh_smm_progress(
-        order_id, bot=_shop_bot)
+        order_id, bot=_shop_bot, min_seconds=20)
     if error and not prog:
         return JSONResponse({"ok": False, "error": error}, status_code=502)
     if prog and prog.get("checked_at"):
