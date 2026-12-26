@@ -806,7 +806,20 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                 if "netflix" in str(name or "").lower():
                     existing.is_visible = False
                     existing.is_available = False
-                elif _old_available is False and _old_visible is False and is_available:
+                elif (
+                    _old_visible is False and is_available
+                    and "خدمات أخرى" not in str(category or "")
+                    and "مجاني" not in str(name or "")
+                ):
+                    # 2026-12-26: a product hidden while still
+                    # available (partial-fetch hiding, section
+                    # glitches) never revived, because the old
+                    # condition also required _old_available False.
+                    # Whole Bot Rise sections sat hidden-but-
+                    # available (smm 210, tg 170, digital 30).
+                    # Anything the supplier lists again and is
+                    # available shows again; the user-hidden
+                    # «خدمات أخرى»/«مجانية» stay hidden.
                     existing.is_visible = True
                 existing.raw_data = product
                 existing.last_synced_at = now
@@ -874,10 +887,14 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                     # them when the games section first returned empty
                     # and preservation kept that zero forever. Restore
                     # availability for preserved game-* products.
-                    if ext_id.startswith("game-") and (
-                            not prod.is_available or (prod.stock or 0) <= 0):
+                    if ext_id.startswith("game-"):
+                        # Preserved games stay sellable and visible
+                        # while the supplier section returns empty;
+                        # hidden-but-available games never revived
+                        # under the old condition (91 hidden).
                         prod.is_available = True
-                        prod.stock = 999999
+                        if (prod.stock or 0) <= 0:
+                            prod.stock = 999999
                         prod.is_visible = True
                     continue
                 if prod.is_available:
@@ -900,7 +917,7 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
         # own id was not is merged away or delisted, so it is
         # hidden at once; a card whose whole group was absent
         # (partial fetch, missing platform) is kept until it has
-        # not refreshed for over 2 hours. Only when this sync
+        # not refreshed for over 24 hours. Only when this sync
         # fetched a substantial SMS catalog (>=100), so an SMS
         # outage can never hide the section. Hidden, never
         # deleted here; a card that returns revives on its next
@@ -972,7 +989,7 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                         _old = (
                             _last is None
                             or (now - _last).total_seconds()
-                            > 2 * 3600
+                            > 24 * 3600
                         )
                         if _group in _seen_groups or _old:
                             _stale_ids.append(_row.id)
