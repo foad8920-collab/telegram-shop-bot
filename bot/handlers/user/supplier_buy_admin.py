@@ -1065,15 +1065,27 @@ async def buy_reject_reason_receive(message: Message, state: FSMContext) -> None
 
 
 # ============================================================
-#  AUTO-PURCHASE FROM SUPPLIER (phase 1: Bot Rise digital)
+#  AUTO-PURCHASE FROM SUPPLIER (Bot Rise, all sections)
 #  Admin presses «شراء من المورد الآن» -> confirmation with
-#  supplier cost -> confirm buys via supplier API. Delivery is
-#  shown to the admin only; customer delivery stays the manual
-#  sb_send_content flow. Failure leaves the order pending.
+#  supplier cost -> confirm buys via supplier API (docs:
+#  vnvccv.shop/Ayma/api/v2 + api_sms.php). Delivery/code/status
+#  shown to admin only; customer delivery stays manual
+#  sb_send_content. Failure leaves order pending/manual.
+#  Sections: digital, sms, tg, game, store, smm.
 # ============================================================
 
+_AUTOBUY_SECTIONS = ("digital", "sms", "tg", "game", "store", "smm")
+
+
+def _autobuy_section(external_id) -> str:
+    ext = str(external_id or "")
+    for section in _AUTOBUY_SECTIONS:
+        if ext.startswith(section + "-"):
+            return section
+    return ""
+
+
 def _autobuy_digital_id(external_id):
-    """Supplier numeric product id for digital-<digits>, else None."""
     ext = str(external_id or "")
     if ext.startswith("digital-") and ext[len("digital-"):].isdigit():
         return int(ext[len("digital-"):])
@@ -1081,32 +1093,204 @@ def _autobuy_digital_id(external_id):
 
 
 def _autobuy_api_url(supplier_api_url) -> str:
-    """Bot Rise API v2 endpoint derived from the supplier record."""
     url = str(supplier_api_url or "").strip()
     if "/Ayma/" in url:
         return url.split("/Ayma/")[0] + "/Ayma/api/v2/index.php"
     return url.split("?")[0]
 
 
+def _autobuy_sms_url(supplier_api_url) -> str:
+    url = str(supplier_api_url or "").strip()
+    if "/Ayma/" in url:
+        return url.split("/Ayma/")[0] + "/Ayma/api_sms.php"
+    return url.split("?")[0]
+
+
+def _autobuy_raw(product) -> dict:
+    data = getattr(product, "raw_data", None)
+    if isinstance(data, dict):
+        raw = data.get("raw")
+        return raw if isinstance(raw, dict) else data
+    return {}
+
+
+def _autobuy_target(order) -> str:
+    data = getattr(order, "response_data", None)
+    if isinstance(data, dict):
+        for key in ("target_url", "target", "username", "player_id", "link"):
+            value = str(data.get(key) or "").strip()
+            if value:
+                return value
+    return ""
+
+
 def _autobuy_payload(product_id, quantity, unit_cost) -> dict:
-    """digital_product_order body; expected price guards repricing."""
     qty = max(1, int(quantity or 1))
     total = (Decimal(str(unit_cost or 0)) * qty).quantize(Decimal("0.000001"))
-    return {
-        "action": "digital_product_order",
-        "product_id": int(product_id),
-        "quantity": qty,
-        "expected_price_usd": float(total),
-    }
+    return {"action": "digital_product_order", "product_id": int(product_id),
+            "quantity": qty, "expected_price_usd": float(total)}
+
+
+def _autobuy_plan(order, product):
+    """(plan, error). Pure purchase-request builder per section.
+
+    plan: section, endpoint ('v2'|'sms'), payload, cost_total
+    (Decimal supplier USD), detail_lines for confirmation.
+    """
+    ext = str(getattr(product, "external_id", "") or "")
+    section = _autobuy_section(ext)
+    raw = _autobuy_raw(product)
+    qty = max(1, int(getattr(order, "quantity", 1) or 1))
+    unit_cost = Decimal(str(getattr(product, "cost_price", 0) or 0))
+    target = _autobuy_target(order)
+    parts = ext.split("-")
+
+    def plan(payload, cost_total, endpoint="v2", detail=()):
+        return {"section": section, "endpoint": endpoint,
+                "payload": payload, "cost_total": cost_total,
+                "detail_lines": list(detail)}, ""
+
+    if section == "digital":
+        pid = _autobuy_digital_id(ext)
+        if pid is None:
+            return None, "معرّف المنتج الرقمي غير رقمي."
+        return plan(_autobuy_payload(pid, qty, unit_cost), unit_cost * qty)
+
+    if qty != 1 and section in ("sms", "tg", "game", "store"):
+        return None, ("الشراء التلقائي لهذا القسم لكمية 1 فقط حالياً؛ "
+                      "هذا الطلب كميته أكثر، اشترِه يدوياً.")
+
+    if section == "sms":
+        service = str(raw.get("service_code") or
+                      (parts[1] if len(parts) > 1 else "")).strip()
+        country = ""
+        if isinstance(raw.get("country"), dict):
+            country = str(raw["country"].get("country_code") or "").strip()
+        if not country and len(parts) > 2:
+            country = parts[2]
+        if not service or not country:
+            return None, "بيانات خدمة/دولة الرقم غير مكتملة عندنا."
+        payload = {"action": "getNumber", "service": service,
+                   "country": country}
+        detail = [
+            f"الخدمة: <b>{html.escape(str(raw.get('service_name') or service))}</b>",
+            f"الدولة: <b>{html.escape(country)}</b>"]
+        offers = raw.get("offers")
+        if isinstance(offers, list) and offers and isinstance(offers[0], dict):
+            server = str(offers[0].get("server") or "").strip()
+            if server:
+                # Merged price-tier card: ask for its first server.
+                payload["server"] = server
+                detail.append("سيُطلب الرقم من سيرفر بطاقة السعر المختارة إن قبله المورد.")
+        return plan(payload, unit_cost, endpoint="sms", detail=detail)
+
+    if section == "tg":
+        country = str(raw.get("country_code") or
+                      (parts[1] if len(parts) > 1 else "")).strip()
+        if not country:
+            return None, "دولة حساب تيليجرام غير معروفة."
+        return plan({"action": "tg_account_order", "country": country},
+                    unit_cost,
+                    detail=[f"الدولة: <b>{html.escape(country)}</b>"])
+
+    if section == "game":
+        sid = parts[1] if len(parts) > 1 else ""
+        if not sid.isdigit():
+            return None, "معرّف خدمة اللعبة غير رقمي."
+        names = []
+        for field in raw.get("required_fields") or []:
+            if isinstance(field, dict) and field.get("name"):
+                names.append(str(field["name"]))
+            elif isinstance(field, str):
+                names.append(field)
+        if not names:
+            names = ["player_id"]
+        data = getattr(order, "response_data", None)
+        saved = data.get("fields") if isinstance(data, dict) else None
+        fields = {}
+        if isinstance(saved, dict):
+            fields = {k: str(v) for k, v in saved.items() if str(v).strip()}
+        if not fields and target:
+            if len(names) == 1:
+                fields = {names[0]: target}
+            else:
+                for chunk in target.replace(",", NL).splitlines():
+                    if "=" in chunk:
+                        k, v = chunk.split("=", 1)
+                        if k.strip() in names and v.strip():
+                            fields[k.strip()] = v.strip()
+        missing = [n for n in names if not fields.get(n)]
+        if missing:
+            return None, ("بيانات الشحن ناقصة في الطلب ("
+                          + "، ".join(missing)
+                          + "). اطلبها من العميل واشترِ يدوياً، أو "
+                          "أعد الطلب بها في رابط الهدف بصيغة name=value.")
+        detail = [f"{html.escape(k)}: <code>{html.escape(v)}</code>"
+                  for k, v in fields.items()]
+        return plan({"action": "game_order", "service_id": int(sid),
+                     "fields": fields}, unit_cost, detail=detail)
+
+    if section == "store":
+        kind = str(raw.get("kind") or
+                   (parts[1] if len(parts) > 1 else "")).strip().lower()
+        if kind not in ("stars", "premium", "ton"):
+            return None, "نوع منتج متجر تيليجرام غير معروف."
+        value = raw.get("quote_value")
+        if value is None and len(parts) > 2 and parts[2].isdigit():
+            value = int(parts[2])
+        if value is None:
+            value = {"stars": 100, "premium": 3, "ton": 1}[kind]
+        username = target.strip()
+        if "t.me/" in username:
+            username = username.split("t.me/", 1)[1].split("/")[0]
+        username = username.lstrip("@").strip()
+        if not username:
+            return None, ("اسم مستخدم تيليجرام للعميل غير موجود في "
+                          "الطلب (رابط الهدف). اطلبه منه واشترِ يدوياً.")
+        payload = {"action": "telegram_store_order", "kind": kind,
+                   "username": username}
+        payload["duration" if kind == "premium" else "amount"] = int(value)
+        return plan(payload, unit_cost, detail=[
+            f"المستخدم: <code>@{html.escape(username)}</code>",
+            f"النوع: <b>{html.escape(kind)} {html.escape(str(value))}</b>"])
+
+    if section == "smm":
+        sid = parts[1] if len(parts) > 1 else ""
+        if not sid.isdigit():
+            return None, "معرّف خدمة الرشق غير رقمي."
+        if not target:
+            return None, "رابط الهدف غير موجود في الطلب. اطلبه من العميل واشترِ يدوياً."
+        try:
+            min_qty = int(raw.get("min") or 0)
+        except (TypeError, ValueError):
+            min_qty = 0
+        try:
+            max_qty = int(raw.get("max") or 0)
+        except (TypeError, ValueError):
+            max_qty = 0
+        if min_qty and qty < min_qty:
+            return None, f"كمية الطلب {qty} أقل من حد المورد الأدنى {min_qty}."
+        if max_qty and qty > max_qty:
+            return None, f"كمية الطلب {qty} أكثر من حد المورد الأقصى {max_qty}."
+        # SMM cost_price is supplier price per 1000.
+        cost_total = (unit_cost * qty / Decimal(1000)).quantize(
+            Decimal("0.000001"))
+        return plan({"action": "order", "service_id": int(sid),
+                     "quantity": qty, "link": target}, cost_total,
+                    detail=[f"رابط الهدف: <code>{html.escape(target)}</code>",
+                            f"الكمية: <b>{qty}</b>"])
+
+    return None, "هذا القسم غير مدعوم في الشراء التلقائي بعد."
 
 
 def _autobuy_delivery_text(data) -> str:
-    """Delivery content from a supplier response, '' if none yet."""
     if not isinstance(data, dict):
         return ""
     parts = []
     for key in ("delivery", "delivery_data", "activation_link",
-                "code", "codes", "key", "keys", "content", "data"):
+                "number", "phone", "code", "codes", "twofa",
+                "key", "keys", "content", "data", "purchase",
+                "status_check"):
         value = data.get(key)
         if isinstance(value, (list, tuple)):
             parts.extend(str(v).strip() for v in value if str(v).strip())
@@ -1116,9 +1300,7 @@ def _autobuy_delivery_text(data) -> str:
                 parts.append(nested)
         elif value is not None and str(value).strip():
             parts.append(str(value).strip())
-    # De-duplicate, keep order.
-    seen = set()
-    out = []
+    seen, out = set(), []
     for part in parts:
         if part not in seen:
             seen.add(part)
@@ -1127,23 +1309,22 @@ def _autobuy_delivery_text(data) -> str:
 
 
 def _autobuy_parse_response(data):
-    """(ok, external_order_id, delivery_text, error_text)."""
+    """(ok, external_order_id, delivery, error). v2: success, SMS: ok."""
     if not isinstance(data, dict):
         return False, "", "", "رد غير مفهوم من المورد"
-    if not data.get("success"):
-        error = str(
-            data.get("message") or data.get("error")
-            or data.get("description") or "رفض المورد الشراء"
-        )
-        return False, "", "", error
-    external_id = str(
-        data.get("order_number") or data.get("order_id") or ""
-    )
+    ok = data.get("success")
+    if ok is None:
+        ok = data.get("ok")
+    if not ok:
+        return False, "", "", str(
+            data.get("message") or data.get("description")
+            or data.get("error") or "رفض المورد الشراء")
+    external_id = str(data.get("activation_id") or data.get("order_id")
+                      or data.get("order_number") or "")
     return True, external_id, _autobuy_delivery_text(data), ""
 
 
 def _autobuy_state(order) -> str:
-    """'', 'started', 'done' or 'failed' from response_data marker."""
     data = getattr(order, "response_data", None)
     if isinstance(data, dict) and data.get("autobuy"):
         return str(data.get("autobuy"))
@@ -1152,15 +1333,55 @@ def _autobuy_state(order) -> str:
     return ""
 
 
+def _autobuy_status_request(section, external_id, supplier_api_url):
+    """(url, label) polling this section's order, or ('','')."""
+    ext = str(external_id or "").strip()
+    if not ext:
+        return "", ""
+    v2 = _autobuy_api_url(supplier_api_url)
+    sms = _autobuy_sms_url(supplier_api_url)
+    routes = {
+        "sms": (f"{sms}?action=getStatus&id={ext}", "📩 جلب الكود"),
+        "tg": (f"{v2}?action=tg_account_code&order_id={ext}", "📩 جلب الكود"),
+        "game": (f"{v2}?action=game_status&order_number={ext}", "📊 متابعة الحالة"),
+        "store": (f"{v2}?action=telegram_store_status&order_id={ext}", "📊 متابعة الحالة"),
+        "smm": (f"{v2}?action=order_status&order_number={ext}", "📊 متابعة الحالة"),
+        "digital": (f"{v2}?action=order_status&order_number={ext}", "📊 متابعة الحالة"),
+    }
+    return routes.get(section, ("", ""))
+
+
+def _autobuy_status_text(data) -> str:
+    if not isinstance(data, dict):
+        return "رد غير مفهوم من المورد."
+    lines, seen = [], set()
+    for key, label in (
+            ("status", "الحالة"), ("number", "الرقم"), ("phone", "الرقم"),
+            ("code", "الكود"), ("twofa", "التحقق بخطوتين"),
+            ("start_count", "العدد عند البدء"), ("remains", "المتبقي"),
+            ("quantity", "الكمية"), ("charge", "التكلفة"),
+            ("price_usd", "السعر"), ("expires_in", "ينتهي بعد (ثانية)"),
+            ("elapsed", "مرّ (ثانية)"), ("message", "رسالة المورد"),
+            ("description", "رسالة المورد")):
+        value = data.get(key)
+        if value is None or str(value).strip() == "" or label in seen:
+            continue
+        seen.add(label)
+        lines.append(f"{label}: <code>{html.escape(str(value))}</code>")
+    delivery = _autobuy_delivery_text(data)
+    if delivery:
+        lines.append("<b>بيانات التسليم:</b>")
+        lines.append(f"<code>{html.escape(delivery)}</code>")
+    return NL.join(lines) or "لا تفاصيل بعد من المورد."
+
+
 async def _autobuy_load(order_id):
-    """(order, product, supplier) or (None, None, None)."""
     async with Database().session() as session:
         order = await session.get(SupplierOrder, order_id)
         if order is None:
             return None, None, None
         product = await session.get(SupplierProduct, order.product_id)
         supplier = await session.get(Supplier, order.supplier_id)
-        # Detach plain values before the session closes.
         for obj in (order, product, supplier):
             if obj is not None:
                 session.expunge(obj)
@@ -1168,81 +1389,94 @@ async def _autobuy_load(order_id):
 
 
 def _autobuy_validate(order, product):
-    """Error text if this order must not auto-buy, else ''."""
     if order is None:
         return "الطلب غير موجود."
     if int(order.supplier_id or 0) != 8:
         return "الشراء التلقائي متاح لمورد Bot Rise فقط حالياً."
     if order.status not in ("pending", "processing"):
         return f"الطلب في حالة: {order.status}."
-    if product is None or _autobuy_digital_id(product.external_id) is None:
-        return "الشراء التلقائي متاح للمنتجات الرقمية فقط حالياً."
+    if product is None or not _autobuy_section(product.external_id):
+        return "قسم هذا المنتج غير مدعوم في الشراء التلقائي بعد."
     return ""
+
+
+def _autobuy_result_markup(order_id, section):
+    rows = [[InlineKeyboardButton(
+        text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
+        callback_data=f"sb_send_content:{order_id}", style="success")]]
+    label = "📩 جلب الكود" if section in ("sms", "tg") else "📊 متابعة الحالة"
+    rows.append([InlineKeyboardButton(
+        text=label, callback_data=f"sb_autobuy_status:{order_id}",
+        style="primary")])
+    if section == "sms":
+        rows.append([InlineKeyboardButton(
+            text="❌ إلغاء الرقم عند المورد",
+            callback_data=f"sb_autobuy_cancel_number:{order_id}",
+            style="danger")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _autobuy_order_id(call):
+    try:
+        return int((call.data or "").split(":", 1)[1])
+    except (IndexError, ValueError):
+        return None
 
 
 @router.callback_query(F.data.startswith("sb_autobuy:"))
 async def supplier_autobuy_start(call: CallbackQuery) -> None:
-    """First press: show cost confirmation, buy nothing yet."""
     await _safe_answer(call)
     if not _is_admin(call.from_user.id):
         await call.answer("ليس لديك صلاحية.", show_alert=True)
         return
-    try:
-        order_id = int((call.data or "").split(":", 1)[1])
-    except (IndexError, ValueError):
+    order_id = _autobuy_order_id(call)
+    if order_id is None:
         await call.answer("معرّف غير صالح.", show_alert=True)
         return
-
     order, product, _supplier = await _autobuy_load(order_id)
     error = _autobuy_validate(order, product)
     if error:
         await call.answer(error, show_alert=True)
         return
-
+    section = _autobuy_section(product.external_id)
     state = _autobuy_state(order)
     if state == "done":
         delivery = _autobuy_delivery_text(order.response_data or {})
-        text = NL.join([
+        await call.message.answer(NL.join([
             f"<b>تم شراء هذا الطلب من المورد مسبقاً (#{order_id})</b>",
             f"رقم طلب المورد: <code>{html.escape(str(order.external_order_id or '-'))}</code>",
-            "",
-            "<b>بيانات التسليم:</b>",
-            f"<code>{html.escape(delivery or 'لا توجد بيانات تسليم محفوظة')}</code>",
-        ])
-        await call.message.answer(text, parse_mode="HTML")
+            "", "<b>بيانات التسليم:</b>",
+            f"<code>{html.escape(delivery or 'لا بيانات محفوظة بعد، اجلب الحالة')}</code>",
+        ]), parse_mode="HTML",
+            reply_markup=_autobuy_result_markup(order_id, section))
         return
     if state == "started":
         await call.answer(
             "شراء سابق بدأ ولم تُعرف نتيجته. تحقق من طلباتك عند المورد قبل أي محاولة جديدة.",
-            show_alert=True,
-        )
+            show_alert=True)
         return
-
+    plan, plan_error = _autobuy_plan(order, product)
+    if plan_error:
+        await call.answer(plan_error, show_alert=True)
+        return
     qty = max(1, int(order.quantity or 1))
-    # Product cost_price is the raw supplier unit price (12,6);
-    # order.cost_price is rounded to 2dp in the DB, do not use it.
-    unit_cost = Decimal(str(product.cost_price or 0))
-    total_cost = unit_cost * qty
     text = NL.join([
         f"{chr(0x1F6D2)} <b>تأكيد الشراء من المورد - الطلب #{order_id}</b>",
         "====================",
         f"المنتج: <b>{html.escape(str(product.name))}</b>",
         f"الكمية: <b>{qty}</b>",
-        f"تكلفة المورد: <b>{_fmt(total_cost)}</b> ({_fmt(unit_cost)} للوحدة)",
+        *plan["detail_lines"],
+        f"تكلفة المورد التقريبية: <b>{_fmt(plan['cost_total'])}</b>",
         "",
         "سيُخصم المبلغ من رصيدك عند Bot Rise فور التأكيد.",
-        "إن تغيّر سعر المورد سيرفض الشراء ولن يُخصم شيء.",
+        "إن رفض المورد الشراء يبقى الطلب للشراء اليدوي.",
     ])
     markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="✅ تأكيد الشراء",
-            callback_data=f"sb_autobuy_confirm:{order_id}",
-            style="success",
-        )],
-        [InlineKeyboardButton(
-            text="إلغاء",
-            callback_data=f"sb_autobuy_cancel:{order_id}",
-        )],
+        [InlineKeyboardButton(text="✅ تأكيد الشراء",
+                              callback_data=f"sb_autobuy_confirm:{order_id}",
+                              style="success")],
+        [InlineKeyboardButton(text="إلغاء",
+                              callback_data=f"sb_autobuy_cancel:{order_id}")],
     ])
     await call.message.answer(text, parse_mode="HTML", reply_markup=markup)
 
@@ -1261,52 +1495,47 @@ async def supplier_autobuy_cancel(call: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("sb_autobuy_confirm:"))
 async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
-    """Confirm press: buy from Bot Rise API, show delivery to admin."""
     await _safe_answer(call)
     if not _is_admin(call.from_user.id):
         await call.answer("ليس لديك صلاحية.", show_alert=True)
         return
-    try:
-        order_id = int((call.data or "").split(":", 1)[1])
-    except (IndexError, ValueError):
+    order_id = _autobuy_order_id(call)
+    if order_id is None:
         await call.answer("معرّف غير صالح.", show_alert=True)
         return
-
     order, product, supplier = await _autobuy_load(order_id)
     error = _autobuy_validate(order, product)
     if error:
         await call.answer(error, show_alert=True)
         return
-    state = _autobuy_state(order)
-    if state in ("done", "started"):
-        await call.answer(
-            "هذا الطلب اشتري أو بدأ شراؤه مسبقاً، لن يُشترى مرة ثانية.",
-            show_alert=True,
-        )
+    if _autobuy_state(order) in ("done", "started"):
+        await call.answer("هذا الطلب اشتري أو بدأ شراؤه مسبقاً، لن يُشترى مرة ثانية.",
+                          show_alert=True)
         return
     if supplier is None or not supplier.api_key:
         await call.answer("بيانات API المورد غير موجودة.", show_alert=True)
         return
+    plan, plan_error = _autobuy_plan(order, product)
+    if plan_error:
+        await call.answer(plan_error, show_alert=True)
+        return
+    section, payload = plan["section"], plan["payload"]
+    api_url = (_autobuy_sms_url(supplier.api_url)
+               if plan["endpoint"] == "sms"
+               else _autobuy_api_url(supplier.api_url))
 
-    qty = max(1, int(order.quantity or 1))
-    payload = _autobuy_payload(
-        _autobuy_digital_id(product.external_id), qty, product.cost_price,
-    )
-    api_url = _autobuy_api_url(supplier.api_url)
-
-    # Claim the order before calling the supplier: if the response
-    # is lost, the marker blocks a second purchase (no idempotency
-    # key is documented for digital_product_order).
+    # Claim before calling supplier; preserve target_url etc.
     async with Database().session() as session:
         fresh = await session.get(SupplierOrder, order_id)
         if fresh is None or _autobuy_state(fresh) in ("done", "started"):
             await call.answer("هذا الطلب قيد الشراء أو اشتري مسبقاً.", show_alert=True)
             return
-        fresh.response_data = {
-            "autobuy": "started",
-            "payload": payload,
-            "started_at": datetime.now(timezone.utc).isoformat(),
-        }
+        saved = dict(fresh.response_data) if isinstance(
+            fresh.response_data, dict) else {}
+        saved.update({"autobuy": "started", "section": section,
+                      "payload": payload,
+                      "started_at": datetime.now(timezone.utc).isoformat()})
+        fresh.response_data = saved
         await session.commit()
 
     try:
@@ -1314,89 +1543,180 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
     except TelegramBadRequest:
         pass
 
-    data = None
-    network_error = ""
+    data, network_error = None, ""
     try:
         timeout = aiohttp.ClientTimeout(total=30)
-        headers = {
-            "Authorization": f"Bearer {supplier.api_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
+        headers = {"Authorization": f"Bearer {supplier.api_key}",
+                   "Content-Type": "application/json",
+                   "Accept": "application/json"}
         async with aiohttp.ClientSession(timeout=timeout) as http:
             async with http.post(api_url, json=payload, headers=headers) as resp:
                 data = await resp.json(content_type=None)
-            ok, external_id, delivery, _err = _autobuy_parse_response(data)
-            # Delivery may only appear on the status endpoint.
-            if ok and not delivery and external_id:
-                status_url = f"{api_url}?action=order_status&order_number={external_id}"
-                async with http.get(status_url, headers=headers) as resp:
-                    status_data = await resp.json(content_type=None)
-                ok2, _eid2, delivery2, _err2 = _autobuy_parse_response(status_data)
-                if ok2 and delivery2:
-                    delivery = delivery2
-                    data = {"purchase": data, "status": status_data}
     except Exception as e:
         logger.exception("Bot Rise autobuy failed order=%s", order_id)
         network_error = str(e)
 
     if network_error:
-        # Unknown outcome: keep the 'started' marker, never auto-retry.
-        text = NL.join([
+        await call.message.answer(NL.join([
             f"<b>انقطع الاتصال بالمورد أثناء شراء الطلب #{order_id}</b>",
             "قد يكون الشراء تم والخصم حدث. تحقق من طلباتك عند Bot Rise أولاً.",
             "لن يسمح النظام بمحاولة ثانية حتى تتحقق يدوياً.",
             f"<code>{html.escape(network_error[:300])}</code>",
-        ])
-        await call.message.answer(text, parse_mode="HTML")
+        ]), parse_mode="HTML")
         return
 
-    ok, external_id, delivery, error_text = _autobuy_parse_response(
-        data.get("purchase") if isinstance(data, dict) and "purchase" in data else data
-    )
-    if isinstance(data, dict) and "status" in data and not delivery:
-        delivery = _autobuy_delivery_text(data["status"])
+    ok, external_id, delivery, error_text = _autobuy_parse_response(data)
+    # review = charge may have happened; never mark retryable.
+    review = isinstance(data, dict) and str(data.get("status")) == "review"
 
     async with Database().session() as session:
         fresh = await session.get(SupplierOrder, order_id)
         if fresh is not None:
-            if ok:
-                fresh.external_order_id = external_id or fresh.external_order_id
-                saved = dict(data) if isinstance(data, dict) else {"raw": str(data)}
-                saved["autobuy"] = "done"
-                fresh.response_data = saved
+            saved = dict(fresh.response_data) if isinstance(
+                fresh.response_data, dict) else {}
+            if ok or review:
+                if external_id:
+                    fresh.external_order_id = external_id
+                saved.update({"autobuy": "done", "section": section,
+                              "purchase": data})
                 fresh.error_message = None
             else:
-                # Clean refusal (e.g. price changed): allow retry/manual.
-                fresh.response_data = {
-                    "autobuy": "failed",
-                    "payload": payload,
-                    "response": data,
-                }
+                saved.update({"autobuy": "failed", "section": section,
+                              "payload": payload, "response": data})
                 fresh.error_message = error_text
+            fresh.response_data = saved
             await session.commit()
 
-    if not ok:
-        text = NL.join([
+    if not ok and not review:
+        await call.message.answer(NL.join([
             f"<b>رفض المورد شراء الطلب #{order_id}</b>",
             f"السبب: {html.escape(error_text)}",
             "لم يُخصم شيء على الأرجح، والطلب باقٍ للشراء اليدوي أو إعادة المحاولة.",
-        ])
-        await call.message.answer(text, parse_mode="HTML")
+        ]), parse_mode="HTML")
         return
 
-    text = NL.join([
+    status_line = ""
+    if isinstance(data, dict) and data.get("status"):
+        status_line = f"حالة المورد: <b>{html.escape(str(data['status']))}</b>"
+    await call.message.answer(NL.join([
         f"✅ <b>تم الشراء من المورد - الطلب #{order_id}</b>",
         f"رقم طلب المورد: <code>{html.escape(external_id or '-')}</code>",
-        "",
-        "<b>بيانات التسليم (انسخها للعميل بزر إرسال الاشتراك):</b>",
-        f"<code>{html.escape(delivery or 'لم ترجع بيانات تسليم بعد، تحقق من حالة الطلب عند المورد')}</code>",
-    ])
-    markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
-            callback_data=f"sb_send_content:{order_id}",
-            style="success",
-        )],
-    ])
-    await call.message.answer(text, parse_mode="HTML", reply_markup=markup)
+        status_line, "", "<b>بيانات التسليم:</b>",
+        f"<code>{html.escape(delivery or 'لم ترجع بيانات بعد، استخدم زر جلب الكود/متابعة الحالة')}</code>",
+    ]), parse_mode="HTML",
+        reply_markup=_autobuy_result_markup(order_id, section))
+
+
+@router.callback_query(F.data.startswith("sb_autobuy_status:"))
+async def supplier_autobuy_status(call: CallbackQuery) -> None:
+    await _safe_answer(call)
+    if not _is_admin(call.from_user.id):
+        await call.answer("ليس لديك صلاحية.", show_alert=True)
+        return
+    order_id = _autobuy_order_id(call)
+    if order_id is None:
+        await call.answer("معرّف غير صالح.", show_alert=True)
+        return
+    order, product, supplier = await _autobuy_load(order_id)
+    if order is None or product is None or supplier is None:
+        await call.answer("الطلب غير موجود.", show_alert=True)
+        return
+    section = _autobuy_section(product.external_id)
+    url, _label = _autobuy_status_request(
+        section, order.external_order_id, supplier.api_url)
+    if not url:
+        await call.answer("لا يوجد رقم طلب مورد محفوظ لهذا الطلب بعد.",
+                          show_alert=True)
+        return
+    if not supplier.api_key:
+        await call.answer("بيانات API المورد غير موجودة.", show_alert=True)
+        return
+    try:
+        timeout = aiohttp.ClientTimeout(total=30)
+        headers = {"Authorization": f"Bearer {supplier.api_key}",
+                   "Accept": "application/json"}
+        async with aiohttp.ClientSession(timeout=timeout) as http:
+            async with http.get(url, headers=headers) as resp:
+                data = await resp.json(content_type=None)
+    except Exception as e:
+        logger.exception("Bot Rise autobuy status failed order=%s", order_id)
+        await call.message.answer(
+            f"تعذر جلب الحالة من المورد: <code>{html.escape(str(e)[:300])}</code>",
+            parse_mode="HTML")
+        return
+    ok, _eid, _delivery, error_text = _autobuy_parse_response(data)
+    if not ok:
+        await call.message.answer(NL.join([
+            f"<b>حالة الطلب #{order_id} عند المورد</b>",
+            f"السبب: {html.escape(error_text)}"]), parse_mode="HTML",
+            reply_markup=_autobuy_result_markup(order_id, section))
+        return
+    async with Database().session() as session:
+        fresh = await session.get(SupplierOrder, order_id)
+        if fresh is not None:
+            saved = dict(fresh.response_data) if isinstance(
+                fresh.response_data, dict) else {}
+            saved["status_check"] = data
+            saved["status_checked_at"] = datetime.now(timezone.utc).isoformat()
+            fresh.response_data = saved
+            await session.commit()
+    await call.message.answer(NL.join([
+        f"<b>حالة الطلب #{order_id} عند المورد</b>",
+        _autobuy_status_text(data)]), parse_mode="HTML",
+        reply_markup=_autobuy_result_markup(order_id, section))
+
+
+@router.callback_query(F.data.startswith("sb_autobuy_cancel_number:"))
+async def supplier_autobuy_cancel_number(call: CallbackQuery) -> None:
+    await _safe_answer(call)
+    if not _is_admin(call.from_user.id):
+        await call.answer("ليس لديك صلاحية.", show_alert=True)
+        return
+    order_id = _autobuy_order_id(call)
+    if order_id is None:
+        await call.answer("معرّف غير صالح.", show_alert=True)
+        return
+    order, product, supplier = await _autobuy_load(order_id)
+    if order is None or product is None or supplier is None:
+        await call.answer("الطلب غير موجود.", show_alert=True)
+        return
+    if _autobuy_section(product.external_id) != "sms" or \
+            not order.external_order_id:
+        await call.answer("لا يوجد رقم SMS مشترى لهذا الطلب.", show_alert=True)
+        return
+    try:
+        timeout = aiohttp.ClientTimeout(total=30)
+        headers = {"Authorization": f"Bearer {supplier.api_key}",
+                   "Content-Type": "application/json",
+                   "Accept": "application/json"}
+        payload = {"action": "cancelNumber",
+                   "id": str(order.external_order_id)}
+        async with aiohttp.ClientSession(timeout=timeout) as http:
+            async with http.post(_autobuy_sms_url(supplier.api_url),
+                                 json=payload, headers=headers) as resp:
+                data = await resp.json(content_type=None)
+    except Exception as e:
+        logger.exception("Bot Rise sms cancel failed order=%s", order_id)
+        await call.message.answer(
+            f"تعذر الإلغاء عند المورد: <code>{html.escape(str(e)[:300])}</code>",
+            parse_mode="HTML")
+        return
+    ok, _eid, _d, error_text = _autobuy_parse_response(data)
+    if ok:
+        async with Database().session() as session:
+            fresh = await session.get(SupplierOrder, order_id)
+            if fresh is not None:
+                saved = dict(fresh.response_data) if isinstance(
+                    fresh.response_data, dict) else {}
+                saved.update({"autobuy": "failed", "cancel_response": data})
+                fresh.response_data = saved
+                fresh.external_order_id = None
+                await session.commit()
+        await call.message.answer(
+            f"تم إلغاء الرقم عند المورد للطلب #{order_id}. "
+            "يمكنك إعادة الشراء التلقائي أو اليدوي.", parse_mode="HTML")
+    else:
+        await call.message.answer(NL.join([
+            f"<b>رفض المورد إلغاء رقم الطلب #{order_id}</b>",
+            f"السبب: {html.escape(error_text)}"]), parse_mode="HTML",
+            reply_markup=_autobuy_result_markup(order_id, "sms"))

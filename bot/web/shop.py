@@ -3463,13 +3463,14 @@ def _supplier_start_param(supplier_id, external_id):
 
 
 
-def _is_botrise_digital(supplier_id, external_id) -> bool:
-    """Phase 1 auto-purchase: Bot Rise digital products only."""
+def _is_botrise_autobuy(supplier_id, external_id) -> bool:
+    """Auto-purchase: all Bot Rise sections."""
     ext = str(external_id or "")
     return (
         int(supplier_id or 0) == 8
-        and ext.startswith("digital-")
-        and ext[len("digital-"):].isdigit()
+        and ext.split("-", 1)[0] in
+        ("digital", "sms", "tg", "game", "store", "smm")
+        and "-" in ext
     )
 
 def _buy_error_text(request):
@@ -4036,7 +4037,7 @@ async def shop_buy_supplier(request: Request):
     try:
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         rows = []
-        if _is_botrise_digital(supplier_id, product_external_id):
+        if _is_botrise_autobuy(supplier_id, product_external_id):
             rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
@@ -4465,7 +4466,7 @@ async def shop_buy_supplier_txid(request: Request):
     try:
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         rows = []
-        if _is_botrise_digital(supplier_id, product_external_id):
+        if _is_botrise_autobuy(supplier_id, product_external_id):
             rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
@@ -4771,7 +4772,7 @@ async def shop_buy_supplier_photo(request: Request):
     try:
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         rows = []
-        if _is_botrise_digital(supplier_id, product_external_id):
+        if _is_botrise_autobuy(supplier_id, product_external_id):
             rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
@@ -4784,7 +4785,7 @@ async def shop_buy_supplier_photo(request: Request):
         try:
             from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
             rows = []
-            if _is_botrise_digital(supplier_id, product_external_id):
+            if _is_botrise_autobuy(supplier_id, product_external_id):
                 rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
             bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
             if bot_handle:
