@@ -31,6 +31,16 @@ router = Router()
 NL = chr(10)
 
 
+def _is_botrise_digital(supplier_id, external_id) -> bool:
+    """Phase 1 auto-purchase: Bot Rise digital products only."""
+    ext = str(external_id or "")
+    return (
+        int(supplier_id or 0) == 8
+        and ext.startswith("digital-")
+        and ext[len("digital-"):].isdigit()
+    )
+
+
 def _supplier_start_param(supplier_id, external_id):
     """Deep-link start param for the supplier bot button.
 
@@ -550,6 +560,8 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
     SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot", 8: "YEMENONlNEBOT"}
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
+    if _is_botrise_digital(supplier_id, product_external_id):
+        admin_kb_rows.append([InlineKeyboardButton(text=chr(0x1F6D2) + " شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
     if supplier_telegram_bot:
         admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
     admin_kb_rows.append([
@@ -762,6 +774,8 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
     SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot", 8: "YEMENONlNEBOT"}
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(int(supplier_id), "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
+    if _is_botrise_digital(supplier_id, product_external_id):
+        admin_kb_rows.append([InlineKeyboardButton(text=chr(0x1F6D2) + " شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
     if supplier_telegram_bot:
         admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
     admin_kb_rows.append([
@@ -962,6 +976,8 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
     SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot", 8: "YEMENONlNEBOT"}
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(int(supplier_id), "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
+    if _is_botrise_digital(supplier_id, product_external_id):
+        admin_kb_rows.append([InlineKeyboardButton(text=chr(0x1F6D2) + " شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
     if supplier_telegram_bot:
         admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
     admin_kb_rows.append([

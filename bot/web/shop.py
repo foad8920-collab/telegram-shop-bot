@@ -3462,6 +3462,16 @@ def _supplier_start_param(supplier_id, external_id):
     return ext
 
 
+
+def _is_botrise_digital(supplier_id, external_id) -> bool:
+    """Phase 1 auto-purchase: Bot Rise digital products only."""
+    ext = str(external_id or "")
+    return (
+        int(supplier_id or 0) == 8
+        and ext.startswith("digital-")
+        and ext[len("digital-"):].isdigit()
+    )
+
 def _buy_error_text(request):
     err = (request.query_params.get("err") or "").strip()
     if err.startswith("txid_"):
@@ -4026,6 +4036,8 @@ async def shop_buy_supplier(request: Request):
     try:
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         rows = []
+        if _is_botrise_digital(supplier_id, product_external_id):
+            rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
@@ -4453,6 +4465,8 @@ async def shop_buy_supplier_txid(request: Request):
     try:
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         rows = []
+        if _is_botrise_digital(supplier_id, product_external_id):
+            rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
@@ -4757,6 +4771,8 @@ async def shop_buy_supplier_photo(request: Request):
     try:
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         rows = []
+        if _is_botrise_digital(supplier_id, product_external_id):
+            rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"), style="primary")])
@@ -4768,6 +4784,8 @@ async def shop_buy_supplier_photo(request: Request):
         try:
             from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
             rows = []
+            if _is_botrise_digital(supplier_id, product_external_id):
+                rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
             bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
             if bot_handle:
                 rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
