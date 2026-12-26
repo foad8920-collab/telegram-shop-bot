@@ -12,23 +12,16 @@ from bot.misc.env import EnvKeys
 
 logger = logging.getLogger(__name__)
 
-# Flood-control guard (v184): ONE bounded priority queue + ONE worker.
-# Before, every event spawned a task waiting on a shared lock with a 3s
-# gap, so a burst of visitor events built an unbounded backlog: posts
-# arrived minutes late (looking "stopped"), important supplier alerts
-# queued behind visitor noise, and a flood-control sleep held the lock
-# for everyone. Now: important alerts jump the queue, visitor noise is
-# deduped and capped (oldest dropped, counted in the log), the worker
-# survives any exception, and flood waits retry instead of dropping.
+# Flood-control guard (v184/v185): ONE priority queue + ONE worker.
+# Important alerts jump ahead of visitor posts, the worker survives any
+# exception, and flood waits retry until delivered. NOTHING is deduped
+# or dropped: the owner relies on monitoring for everything, so every
+# visitor post is delivered eventually, in order.
 _MONITORING_MIN_GAP = 3.2
-_QUEUE_MAX_LOW = 60
-_DEDUPE_SECONDS = 45.0
 _queue = None          # asyncio.PriorityQueue, created on first use
 _worker_task = None
 _seq = 0
 _last_sent_mono = 0.0
-_dropped_low = 0
-_recent_low = {}       # normalized text -> monotonic time
 
 
 def monitoring_chat_id():
@@ -88,13 +81,6 @@ def format_monitoring_post(*, user_id, username=None, first_name=None,
     return chr(10).join(lines)
 
 
-def _normalized(text):
-    # Ignore the time/date lines so the same action dedupes.
-    return "\n".join(
-        ln for ln in str(text).splitlines()
-        if "الوقت:" not in ln and "التاريخ:" not in ln
-    )
-
 
 def _ensure_worker(bot):
     global _queue, _worker_task
@@ -115,7 +101,9 @@ async def _worker(bot):
             _prio, _n, chat_id, text, fut = await _queue.get()
             try:
                 ok = False
-                for attempt in (1, 2, 3):
+                attempt = 0
+                while True:
+                    attempt += 1
                     try:
                         wait = _MONITORING_MIN_GAP - (time.monotonic() - _last_sent_mono)
                         if wait > 0:
@@ -129,8 +117,7 @@ async def _worker(bot):
                         logger.warning(
                             "monitoring flood control: retry in %s s (attempt %s)",
                             delay, attempt)
-                        if attempt < 3:
-                            await asyncio.sleep(delay)
+                        await asyncio.sleep(delay)
                     except (TelegramBadRequest, TelegramForbiddenError) as e:
                         logger.warning("monitoring send failed: %s", e)
                         break
@@ -149,28 +136,15 @@ async def _worker(bot):
 
 
 def _enqueue(bot, text, priority):
-    """Queue one post. Returns a Future for priority sends, else None."""
-    global _seq, _dropped_low
+    """Queue one post. Returns a Future for priority sends, else None.
+
+    No dedupe, no cap, nothing dropped: every post is delivered.
+    """
+    global _seq
     chat_id = monitoring_chat_id()
     if chat_id is None or bot is None:
         return None
     _ensure_worker(bot)
-    now = time.monotonic()
-    if not priority:
-        key = _normalized(text)
-        if now - _recent_low.get(key, 0.0) < _DEDUPE_SECONDS:
-            return None
-        if len(_recent_low) > 2000:
-            _recent_low.clear()
-        _recent_low[key] = now
-        low_waiting = sum(1 for item in list(_queue._queue) if item[0] > 0)
-        if low_waiting >= _QUEUE_MAX_LOW:
-            _dropped_low += 1
-            if _dropped_low % 20 == 1:
-                logger.warning(
-                    "monitoring queue full: dropped %s low-priority posts",
-                    _dropped_low)
-            return None
     _seq += 1
     fut = asyncio.get_event_loop().create_future() if priority else None
     _queue.put_nowait((0 if priority else 1, _seq, chat_id, text, fut))
@@ -196,8 +170,8 @@ async def send_monitoring(bot, text) -> bool:
 def send_monitoring_bg(bot, text) -> None:
     """Queue a visitor-activity post (never blocks a handler).
 
-    Low priority: deduped for 45s and dropped (counted) when the queue
-    is full, so bursts can never bury important alerts or grow forever.
+    Low priority behind important alerts, but never deduped or dropped:
+    every visitor post reaches the channel eventually, in order.
     """
     try:
         _enqueue(bot, text, priority=False)
