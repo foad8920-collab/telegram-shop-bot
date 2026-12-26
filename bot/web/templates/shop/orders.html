@@ -19,6 +19,15 @@
 .smm-bar{height:12px;border-radius:8px;background:rgba(255,255,255,.12);overflow:hidden;margin:8px 0}
 .smm-fill{height:100%;background:var(--green,#2c9e5f);border-radius:8px}
 .smm-refresh{min-height:44px;width:100%}
+.smm-banner{border-radius:10px;padding:12px;margin:8px 0;font-weight:700;text-align:center}
+.smm-banner.done{background:#12351f;border:1px solid #2c6b3f;color:#b9f0c9}
+.smm-banner.warn{background:#3a2a12;border:1px solid #8a6420;color:#ffe1a8}
+.smm-title{font-size:1.05rem;margin:0 0 6px}
+.smm-row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:3px 0}
+.smm-row span:first-child{color:var(--muted,#9aa)}
+.smm-link{word-break:break-all;direction:ltr;text-align:left}
+.smm-pct{font-weight:800;font-size:1.1rem;text-align:center;margin:2px 0}
+.smm-sep{border:0;border-top:1px solid var(--card-border);margin:8px 0}
 </style>
 <h1>طلباتي</h1>
 {% if bought_id %}
@@ -47,21 +56,41 @@
   </p>
   {% if o.smm %}
   <div class="smm-box" data-smm-order="{{ o.id }}">
-    <b>📊 متابعة التنفيذ</b>
+    <p class="smm-title">✨ <b>تحديث طلبك</b></p>
+    <div class="smm-row"><span>♻️ الخدمة</span><b>{{ o.smm.service }}</b></div>
+    <div class="smm-row"><span>🧾 الكمية</span><b>{{ o.smm.quantity }}</b></div>
+    {% if o.smm.total_text %}<div class="smm-row"><span>💵 السعر الكلي</span><b>{{ o.smm.total_text }}</b></div>{% endif %}
+    <div class="smm-row"><span>📅 رقم الطلب</span><b>#{{ o.id }}</b></div>
+    {% if o.smm.target %}<div class="smm-row"><span>🔗 الرابط</span><a class="smm-link" href="{{ o.smm.target }}" target="_blank" rel="noopener noreferrer">{{ o.smm.target }}</a></div>{% endif %}
+    <hr class="smm-sep">
+    <p class="smm-title">📊 <b>تقدّم الطلب</b></p>
     {% if not o.smm.started %}
     <p>طلبك قيد المراجعة، وستبدأ المتابعة بعد بدء التنفيذ.</p>
     {% elif o.smm.progress %}
-    <p class="smm-status">الحالة: <b>{{ o.smm.progress.status_ar }}</b></p>
+    <div class="smm-row"><span>🚩 العدد المطلوب</span><b data-f="quantity">{{ o.smm.progress.quantity }}</b></div>
+    <div class="smm-row"><span>📈 عدد البداية</span><b data-f="start">{{ o.smm.progress.start_count if o.smm.progress.start_count is not none else "—" }}</b></div>
+    <div class="smm-row"><span>📈 العدد المكتمل</span><b data-f="done">{{ o.smm.progress.done }}</b></div>
+    <div class="smm-row"><span>🚩 العدد المتبقي</span><b data-f="remains">{{ o.smm.progress.remains }}</b></div>
     <div class="smm-bar"><div class="smm-fill" style="width:{{ o.smm.progress.percent }}%"></div></div>
-    <p class="smm-nums">تم {{ o.smm.progress.done }} من {{ o.smm.progress.quantity }} ({{ o.smm.progress.percent }}٪) — المتبقي {{ o.smm.progress.remains }}</p>
-    {% if o.smm.progress.status == "partial" %}<p>اكتمل التنفيذ جزئياً عند المورد — تواصل مع الدعم إن احتجت مساعدة.</p>{% endif %}
-    {% if o.smm.progress.status == "cancelled" %}<p>أُلغي التنفيذ عند المورد — تواصل مع الدعم لمتابعة طلبك.</p>{% endif %}
+    <p class="smm-pct" data-f="pct">{{ o.smm.progress.percent }}٪</p>
+    <div class="smm-row"><span>🔴 الحالة</span><b class="smm-status">{{ "مكتمل ✔️" if o.smm.progress.status == "completed" else o.smm.progress.status_ar }}</b></div>
+    <div class="smm-row"><span>🛡️ آخر تحديث</span><b data-f="checked">{{ o.smm.progress.checked_ar or "" }}</b></div>
+    {% if o.smm.progress.status == "completed" %}<p class="smm-banner done">✅ اكتمل طلبك كاملاً 🎉<br>شكراً لثقتك بمنصة اليمن الإلكترونية 🌟</p>{% endif %}
+    {% if o.smm.progress.status == "partial" %}<p class="smm-banner warn">اكتمل التنفيذ جزئياً عند المورد — تواصل مع الدعم إن احتجت مساعدة.</p>{% endif %}
+    {% if o.smm.progress.status == "cancelled" %}<p class="smm-banner warn">أُلغي التنفيذ عند المورد — تواصل مع الدعم لمتابعة طلبك.</p>{% endif %}
+    <p class="smm-banner" hidden></p>
     {% else %}
     <p class="smm-status">التنفيذ بدأ — اضغط تحديث الحالة لعرض التقدم.</p>
+    <div class="smm-row"><span>🚩 العدد المطلوب</span><b data-f="quantity">{{ o.smm.quantity }}</b></div>
+    <div class="smm-row"><span>📈 عدد البداية</span><b data-f="start">—</b></div>
+    <div class="smm-row"><span>📈 العدد المكتمل</span><b data-f="done">0</b></div>
+    <div class="smm-row"><span>🚩 العدد المتبقي</span><b data-f="remains">{{ o.smm.quantity }}</b></div>
     <div class="smm-bar"><div class="smm-fill" style="width:0%"></div></div>
-    <p class="smm-nums"></p>
+    <p class="smm-pct" data-f="pct">0٪</p>
+    <div class="smm-row"><span>🛡️ آخر تحديث</span><b data-f="checked"></b></div>
+    <p class="smm-banner" hidden></p>
     {% endif %}
-    {% if o.smm.started %}<button type="button" class="btn smm-refresh">🔄 تحديث الحالة</button>{% endif %}
+    {% if o.smm.started and not (o.smm.progress and o.smm.progress.status in ("completed", "partial", "cancelled")) %}<button type="button" class="btn smm-refresh">🔄 تحديث الحالة</button>{% endif %}
   </div>
   {% endif %}
   {% if o.delivered %}
@@ -109,11 +138,28 @@ document.querySelectorAll('[data-smm-order]').forEach(function (box) {
         if (d.ok && d.progress) {
           var p = d.progress;
           var st = box.querySelector('.smm-status');
-          if (st) st.innerHTML = 'الحالة: <b></b>', st.querySelector('b').textContent = p.status_ar;
+          if (st) st.textContent = p.status === 'completed' ? 'مكتمل ✔️' : p.status_ar;
           var fill = box.querySelector('.smm-fill');
           if (fill) fill.style.width = p.percent + '%';
-          var nums = box.querySelector('.smm-nums');
-          if (nums) nums.textContent = 'تم ' + p.done + ' من ' + p.quantity + ' (' + p.percent + '٪) — المتبقي ' + p.remains;
+          var setF = function (name, val) { var el = box.querySelector('[data-f="' + name + '"]'); if (el) el.textContent = val; };
+          setF('quantity', p.quantity);
+          setF('start', (p.start_count === null || p.start_count === undefined) ? '—' : p.start_count);
+          setF('done', p.done);
+          setF('remains', p.remains);
+          setF('pct', p.percent + '٪');
+          setF('checked', p.checked_ar || '');
+          var banner = box.querySelector('.smm-banner');
+          if (banner && p.status === 'completed') {
+            banner.className = 'smm-banner done'; banner.hidden = false;
+            banner.innerHTML = '✅ اكتمل طلبك كاملاً 🎉<br>شكراً لثقتك بمنصة اليمن الإلكترونية 🌟';
+            btn.remove();
+          } else if (banner && (p.status === 'partial' || p.status === 'cancelled')) {
+            banner.className = 'smm-banner warn'; banner.hidden = false;
+            banner.textContent = p.status === 'partial'
+              ? 'اكتمل التنفيذ جزئياً عند المورد — تواصل مع الدعم إن احتجت مساعدة.'
+              : 'أُلغي التنفيذ عند المورد — تواصل مع الدعم لمتابعة طلبك.';
+            btn.remove();
+          }
           btn.textContent = d.limited ? 'الحالة محدثة قبل قليل ✅' : '🔄 تحديث الحالة';
         } else {
           btn.textContent = (d && d.error) || 'تعذر التحديث، حاول لاحقاً';

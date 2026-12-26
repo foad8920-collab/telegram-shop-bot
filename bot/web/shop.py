@@ -4982,16 +4982,37 @@ def _expiry_estimate(name, created_at):
         return None
 
 
-def _smm_order_progress(order, product):
-    """Customer SMM progress dict for orders page, or None."""
+def _smm_order_progress(order, product, rates=None):
+    """Customer SMM rich card dict for orders page, or None.
+
+    Mirrors the bot live message: service, quantity, customer total in
+    USD/SAR/YER, order id, target link, progress numbers + percent,
+    status, last update in Saudi time. Never supplier cost.
+    """
     if not (product is not None
             and str(getattr(product, "external_id", "") or "").startswith("smm-")):
         return None
-    from bot.misc.services.smm_progress import stored_progress
+    from bot.misc.services.smm_progress import stored_progress, _saudi_time_text
     prog = stored_progress(order)
+    if prog and prog.get("checked_at"):
+        prog = dict(prog, checked_ar=_saudi_time_text(prog["checked_at"]))
+    rd = order.response_data if isinstance(order.response_data, dict) else {}
+    total_text = ""
+    raw_total = rd.get("total_usd") or rd.get("total")
+    if raw_total not in (None, "") and rates:
+        try:
+            prices = convert_price(Decimal(str(raw_total)), rates)
+            total_text = (f"${prices['usd']} — {prices['sar']} ريال سعودي"
+                          f" — {prices['yer']} ريال يمني")
+        except Exception:
+            total_text = ""
     return {
         "started": bool(order.external_order_id),
         "progress": prog,
+        "service": _display_product_name(product.name),
+        "quantity": int(order.quantity or 0),
+        "total_text": total_text,
+        "target": str(rd.get("target_url") or ""),
     }
 
 
@@ -5021,6 +5042,9 @@ async def shop_order_smm_refresh(request: Request):
         order_id, bot=_shop_bot)
     if error and not prog:
         return JSONResponse({"ok": False, "error": error}, status_code=502)
+    if prog and prog.get("checked_at"):
+        from bot.misc.services.smm_progress import _saudi_time_text
+        prog = dict(prog, checked_ar=_saudi_time_text(prog["checked_at"]))
     return JSONResponse({"ok": True, "progress": prog, "limited": limited,
                          "error": error})
 
@@ -5146,7 +5170,7 @@ async def shop_orders(request: Request):
                 "expiry": (_expiry_estimate(p.name, o.created_at)
                            if p is not None and content else None),
                 "customer_data": None,
-                "smm": _smm_order_progress(o, p),
+                "smm": _smm_order_progress(o, p, rates),
                 "error": o.error_message,
                 "time": _fmt_dt(o.created_at),
                 "ts": o.created_at,

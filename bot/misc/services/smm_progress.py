@@ -218,28 +218,81 @@ def progress_bar(percent, width=10) -> str:
     return "▓" * filled + "░" * (width - filled)
 
 
-def live_text(order_id, product_name, prog) -> str:
+_AR_DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
+_AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+              "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
+
+
+def _saudi_time_text(iso) -> str:
+    """Checked-at in Saudi time (UTC+3), 12-hour, Arabic."""
+    from datetime import timedelta
+    try:
+        dt = datetime.fromisoformat(str(iso))
+    except (TypeError, ValueError):
+        dt = datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    dt = dt.astimezone(timezone.utc) + timedelta(hours=3)
+    hour12 = dt.hour % 12 or 12
+    ampm = "ص" if dt.hour < 12 else "م"
+    return (f"{_AR_DAYS[dt.weekday()]}، {dt.day} {_AR_MONTHS[dt.month - 1]} "
+            f"{hour12}:{dt.minute:02d} {ampm}")
+
+
+def live_text(order_id, product_name, prog, target="", total_text="") -> str:
     prog = prog or {}
     qty = int(prog.get("quantity") or 0)
     done = int(prog.get("done") or 0)
     remains = int(prog.get("remains") or 0)
     pct = int(prog.get("percent") or 0)
+    start = prog.get("start_count")
     status = prog.get("status") or "processing"
+    status_ar_text = str(prog.get("status_ar") or "قيد التنفيذ")
+    if status == "completed":
+        status_ar_text = "مكتمل ✔️"
     lines = [
-        f"📊 <b>متابعة طلبك #{order_id}</b>",
-        _html.escape(str(product_name or "خدمة متابعين ومشاهدات")),
-        "=====================",
-        f"الحالة: <b>{_html.escape(str(prog.get('status_ar') or 'قيد التنفيذ'))}</b>",
+        "✨ <b>تحديث طلبك</b>",
+        "─" * 21,
+        f"♻️ الخدمة: <b>{_html.escape(str(product_name or 'خدمة متابعين ومشاهدات'))}</b>",
+        f"🧾 الكمية: <b>{qty}</b>",
+    ]
+    if total_text:
+        lines.append(f"💵 {total_text}")
+    lines.append(f"📅 رقم الطلب: <b>#{order_id}</b>")
+    if target:
+        lines.append(f"🔗 الرابط: {_html.escape(str(target))}")
+    lines += [
+        "─" * 21,
+        "📊 <b>تقدّم الطلب</b>",
+        f"🚩 العدد المطلوب: <b>{qty}</b>",
+        f"📈 عدد البداية: <b>{start if start is not None else '—'}</b>",
+        f"📈 العدد المكتمل: <b>{done}</b>",
+        f"🚩 العدد المتبقي: <b>{remains}</b>",
         f"{progress_bar(pct)} {pct}%",
-        f"تم: <b>{done}</b> من <b>{qty}</b> — المتبقي: <b>{remains}</b>",
+        f"🔴 الحالة: <b>{_html.escape(status_ar_text)}</b>",
+        f"🛡️ آخر تحديث: {_saudi_time_text(prog.get('checked_at'))}",
     ]
     if status == "completed":
-        lines += ["", "✅ <b>اكتمل طلبك كاملاً، شكراً لثقتك بنا 🌟</b>"]
+        lines += ["", "✅ <b>اكتمل طلبك كاملاً 🎉</b>",
+                  "شكراً لثقتك بمنصة اليمن الإلكترونية 🌟"]
     elif status in ("partial", "cancelled"):
         lines += ["", "توقف التنفيذ عند هذا الحد، تواصل مع الدعم من داخل البوت وسنراجع طلبك."]
     else:
         lines += ["", "🔄 تُحدَّث هذه الرسالة تلقائياً، لا حاجة لمراسلتنا."]
     return "\n".join(lines)
+
+
+async def _customer_total_text(rd) -> str:
+    """Customer total in USD/SAR/YER; never supplier cost. '' if unknown."""
+    raw = (rd or {}).get("total_usd") or (rd or {}).get("total")
+    if raw in (None, ""):
+        return ""
+    try:
+        from bot.database.methods.transactions import format_price_arabic_async
+        block = await format_price_arabic_async(raw)
+        return block.replace("السعر:", "السعر الكلي:")
+    except Exception:
+        return ""
 
 
 LIVE_BUTTON_MIN_SECONDS = 20  # impatient taps, supplier limit 45/min
@@ -291,9 +344,11 @@ async def send_live_progress(bot, order_id) -> bool:
         user_id, qty = int(order.user_id), int(order.quantity or 0)
         name = product.name if product else "خدمة متابعين ومشاهدات"
         prog = stored_progress(order) or progress_from(qty, {"status": "pending"})
+        target = str(rd.get("target_url") or "")
+    total_text = await _customer_total_text(rd)
     try:
         msg = await bot.send_message(
-            user_id, live_text(order_id, name, prog), parse_mode="HTML",
+            user_id, live_text(order_id, name, prog, target, total_text), parse_mode="HTML",
             reply_markup=live_keyboard(order_id, prog))
     except Exception:
         logger.exception("live progress send failed order=%s", order_id)
@@ -316,6 +371,8 @@ async def _edit_live(bot, order_id) -> None:
         product = await session.get(SupplierProduct, order.product_id)
         name = product.name if product else "خدمة متابعين ومشاهدات"
         prog = stored_progress(order)
+        target = str(rd.get("target_url") or "")
+    total_text = await _customer_total_text(rd)
     if not live.get("message_id") or live.get("dead") or not prog:
         return
     sig = _live_signature(prog)
@@ -323,7 +380,7 @@ async def _edit_live(bot, order_id) -> None:
         return
     try:
         await bot.edit_message_text(
-            live_text(order_id, name, prog),
+            live_text(order_id, name, prog, target, total_text),
             chat_id=int(live["chat_id"]), message_id=int(live["message_id"]),
             parse_mode="HTML", reply_markup=live_keyboard(order_id, prog))
     except Exception as e:
