@@ -633,3 +633,37 @@ async def _order_details_general(order_id: int, user_id: int):
 @router.callback_query(F.data == "noop")
 async def noop_handler(call: CallbackQuery) -> None:
     await _safe_answer(call)
+
+@router.callback_query(F.data.startswith("smm_live_refresh:"))
+async def smm_live_refresh_handler(call: CallbackQuery) -> None:
+    """«🔄 تحديث الآن» under the live progress message."""
+    try:
+        order_id = int(call.data.split(":", 1)[1])
+    except (IndexError, ValueError):
+        await call.answer("بيانات غير صالحة.", show_alert=True)
+        return
+    if not await _is_smm_order(order_id, call.from_user.id):
+        await call.answer("الطلب غير موجود.", show_alert=True)
+        return
+    from bot.misc.services.smm_progress import (
+        LIVE_BUTTON_MIN_SECONDS, edit_live_progress, refresh_smm_progress,
+        stored_progress)
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        before = stored_progress(order) if order else None
+    prog, error, limited = await refresh_smm_progress(
+        order_id, bot=call.bot, min_seconds=LIVE_BUTTON_MIN_SECONDS)
+    if prog:
+        await edit_live_progress(call.bot, order_id)
+    if limited:
+        await call.answer("حدّثنا قبل لحظات، انتظر ثواني ثم جرّب 🔄")
+    elif error:
+        await call.answer(error, show_alert=True)
+    elif prog and prog.get("status") == "completed":
+        await call.answer("✅ اكتمل طلبك كاملاً")
+    elif prog and before and (prog.get("done"), prog.get("remains")) == \
+            (before.get("done"), before.get("remains")):
+        await call.answer("لا جديد بعد، التنفيذ جارٍ ⏳")
+    else:
+        await call.answer("تم التحديث ✅")
+

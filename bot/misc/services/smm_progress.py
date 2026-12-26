@@ -118,7 +118,7 @@ def _seconds_since(iso) -> float:
         return 10 ** 9
 
 
-async def refresh_smm_progress(order_id, *, bot=None, force=False):
+async def refresh_smm_progress(order_id, *, bot=None, force=False, min_seconds=None):
     """Fetch live status, store progress, notify customer once.
 
     Returns (progress_dict_or_None, error_ar_or_None, rate_limited_bool).
@@ -134,7 +134,7 @@ async def refresh_smm_progress(order_id, *, bot=None, force=False):
             return None, "لا توجد متابعة لهذا الطلب بعد.", False
         current = stored_progress(order)
         if (not force and current and current.get("status") == "processing"
-                and _seconds_since(current.get("checked_at")) < REFRESH_MIN_SECONDS):
+                and _seconds_since(current.get("checked_at")) < (REFRESH_MIN_SECONDS if min_seconds is None else min_seconds)):
             return current, None, True
         if current and current.get("status") in ("completed", "partial", "cancelled") and not force:
             return current, None, True
@@ -242,6 +242,19 @@ def live_text(order_id, product_name, prog) -> str:
     return "\n".join(lines)
 
 
+LIVE_BUTTON_MIN_SECONDS = 20  # impatient taps, supplier limit 45/min
+
+
+def live_keyboard(order_id, prog):
+    """Refresh button while processing; None (removed) when final."""
+    if (prog or {}).get("status") != "processing":
+        return None
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+        text="🔄 تحديث الآن",
+        callback_data=f"smm_live_refresh:{order_id}", style="success")]])
+
+
 def _live_signature(prog) -> str:
     prog = prog or {}
     return "|".join(str(prog.get(k)) for k in
@@ -280,7 +293,8 @@ async def send_live_progress(bot, order_id) -> bool:
         prog = stored_progress(order) or progress_from(qty, {"status": "pending"})
     try:
         msg = await bot.send_message(
-            user_id, live_text(order_id, name, prog), parse_mode="HTML")
+            user_id, live_text(order_id, name, prog), parse_mode="HTML",
+            reply_markup=live_keyboard(order_id, prog))
     except Exception:
         logger.exception("live progress send failed order=%s", order_id)
         return False
@@ -311,7 +325,7 @@ async def _edit_live(bot, order_id) -> None:
         await bot.edit_message_text(
             live_text(order_id, name, prog),
             chat_id=int(live["chat_id"]), message_id=int(live["message_id"]),
-            parse_mode="HTML")
+            parse_mode="HTML", reply_markup=live_keyboard(order_id, prog))
     except Exception as e:
         if "message is not modified" in str(e).lower():
             pass
@@ -322,6 +336,10 @@ async def _edit_live(bot, order_id) -> None:
     if prog.get("status") != "processing":
         live["done_tracking"] = True
     await _save_live(order_id, live)
+
+
+async def edit_live_progress(bot, order_id) -> None:
+    await _edit_live(bot, order_id)
 
 
 async def _poll_once(bot) -> int:
