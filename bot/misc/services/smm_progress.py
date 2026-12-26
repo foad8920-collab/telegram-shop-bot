@@ -181,7 +181,8 @@ async def refresh_smm_progress(order_id, *, bot=None, force=False):
                 fresh.completed_at = datetime.now(timezone.utc)
             if not rd.get("customer_notified"):
                 rd["customer_notified"] = True
-                notify = True
+                # Live message final edit already says completed.
+                notify = not (rd.get("live_progress") or {}).get("message_id")
         fresh.response_data = rd
         await session.commit()
 
@@ -197,3 +198,185 @@ async def refresh_smm_progress(order_id, *, bot=None, force=False):
         except Exception:
             logger.exception("SMM completion notify failed order=%s", order_id)
     return prog, None, False
+
+
+# ---------------------------------------------------------------------------
+# Live progress message in the customer's chat (v173)
+# ---------------------------------------------------------------------------
+import asyncio
+import html as _html
+
+LIVE_POLL_SECONDS = 180          # every 3 minutes
+LIVE_BATCH_LIMIT = 20            # orders per poll cycle
+LIVE_PER_ORDER_DELAY = 2         # seconds between supplier calls
+_live_task = None
+
+
+def progress_bar(percent, width=10) -> str:
+    pct = max(0, min(100, int(percent or 0)))
+    filled = round(pct * width / 100)
+    return "▓" * filled + "░" * (width - filled)
+
+
+def live_text(order_id, product_name, prog) -> str:
+    prog = prog or {}
+    qty = int(prog.get("quantity") or 0)
+    done = int(prog.get("done") or 0)
+    remains = int(prog.get("remains") or 0)
+    pct = int(prog.get("percent") or 0)
+    status = prog.get("status") or "processing"
+    lines = [
+        f"📊 <b>متابعة طلبك #{order_id}</b>",
+        _html.escape(str(product_name or "خدمة متابعين ومشاهدات")),
+        "=====================",
+        f"الحالة: <b>{_html.escape(str(prog.get('status_ar') or 'قيد التنفيذ'))}</b>",
+        f"{progress_bar(pct)} {pct}%",
+        f"تم: <b>{done}</b> من <b>{qty}</b> — المتبقي: <b>{remains}</b>",
+    ]
+    if status == "completed":
+        lines += ["", "✅ <b>اكتمل طلبك كاملاً، شكراً لثقتك بنا 🌟</b>"]
+    elif status in ("partial", "cancelled"):
+        lines += ["", "توقف التنفيذ عند هذا الحد، تواصل مع الدعم من داخل البوت وسنراجع طلبك."]
+    else:
+        lines += ["", "🔄 تُحدَّث هذه الرسالة تلقائياً، لا حاجة لمراسلتنا."]
+    return "\n".join(lines)
+
+
+def _live_signature(prog) -> str:
+    prog = prog or {}
+    return "|".join(str(prog.get(k)) for k in
+                    ("status", "done", "remains", "percent", "quantity"))
+
+
+async def _save_live(order_id, live: dict) -> None:
+    async with Database().session() as session:
+        order = (await session.execute(
+            select(SupplierOrder).where(SupplierOrder.id == order_id)
+            .with_for_update())).scalar_one_or_none()
+        if order is None:
+            return
+        rd = dict(order.response_data) if isinstance(order.response_data, dict) else {}
+        rd["live_progress"] = live
+        order.response_data = rd
+        await session.commit()
+
+
+async def send_live_progress(bot, order_id) -> bool:
+    """Send the live message once after supplier purchase succeeds."""
+    if bot is None:
+        return False
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None or not order.user_id or int(order.user_id) <= 0:
+            return False
+        rd = order.response_data if isinstance(order.response_data, dict) else {}
+        if (rd.get("live_progress") or {}).get("message_id"):
+            return False
+        product = await session.get(SupplierProduct, order.product_id)
+        if not is_smm_product(product) or not order.external_order_id:
+            return False
+        user_id, qty = int(order.user_id), int(order.quantity or 0)
+        name = product.name if product else "خدمة متابعين ومشاهدات"
+        prog = stored_progress(order) or progress_from(qty, {"status": "pending"})
+    try:
+        msg = await bot.send_message(
+            user_id, live_text(order_id, name, prog), parse_mode="HTML")
+    except Exception:
+        logger.exception("live progress send failed order=%s", order_id)
+        return False
+    await _save_live(order_id, {
+        "chat_id": user_id, "message_id": msg.message_id,
+        "signature": _live_signature(prog),
+        "dead": False, "done_tracking": prog.get("status") != "processing",
+    })
+    return True
+
+
+async def _edit_live(bot, order_id) -> None:
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None:
+            return
+        rd = order.response_data if isinstance(order.response_data, dict) else {}
+        live = dict(rd.get("live_progress") or {})
+        product = await session.get(SupplierProduct, order.product_id)
+        name = product.name if product else "خدمة متابعين ومشاهدات"
+        prog = stored_progress(order)
+    if not live.get("message_id") or live.get("dead") or not prog:
+        return
+    sig = _live_signature(prog)
+    if sig == live.get("signature") and prog.get("status") == "processing":
+        return
+    try:
+        await bot.edit_message_text(
+            live_text(order_id, name, prog),
+            chat_id=int(live["chat_id"]), message_id=int(live["message_id"]),
+            parse_mode="HTML")
+    except Exception as e:
+        if "message is not modified" in str(e).lower():
+            pass
+        else:
+            logger.warning("live progress edit dead order=%s: %s", order_id, e)
+            live["dead"] = True
+    live["signature"] = sig
+    if prog.get("status") != "processing":
+        live["done_tracking"] = True
+    await _save_live(order_id, live)
+
+
+async def _poll_once(bot) -> int:
+    async with Database().session() as session:
+        rows = (await session.execute(
+            select(SupplierOrder).where(
+                SupplierOrder.external_order_id.isnot(None),
+                SupplierOrder.status.in_(("pending", "processing")),
+            ).order_by(SupplierOrder.id).limit(200))).scalars().all()
+        ids = []
+        for order in rows:
+            rd = order.response_data if isinstance(order.response_data, dict) else {}
+            live = rd.get("live_progress") or {}
+            if live.get("message_id") and not live.get("dead") \
+                    and not live.get("done_tracking"):
+                ids.append(order.id)
+            if len(ids) >= LIVE_BATCH_LIMIT:
+                break
+    for oid in ids:
+        try:
+            prog, _err, _rl = await refresh_smm_progress(oid, bot=bot, force=True)
+            if prog:
+                await _edit_live(bot, oid)
+        except Exception:
+            logger.exception("live progress poll failed order=%s", oid)
+        await asyncio.sleep(LIVE_PER_ORDER_DELAY)
+    return len(ids)
+
+
+async def _live_loop(bot) -> None:
+    await asyncio.sleep(30)  # let startup settle; also restart recovery
+    while True:
+        try:
+            await _poll_once(bot)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("live progress loop error")
+        await asyncio.sleep(LIVE_POLL_SECONDS)
+
+
+def start_live_progress_poller(bot) -> None:
+    global _live_task
+    if _live_task is not None and not _live_task.done():
+        return
+    _live_task = asyncio.get_running_loop().create_task(_live_loop(bot))
+    logger.info("SMM live progress poller started (every %ss)", LIVE_POLL_SECONDS)
+
+
+async def stop_live_progress_poller() -> None:
+    global _live_task
+    if _live_task is not None:
+        _live_task.cancel()
+        try:
+            await _live_task
+        except asyncio.CancelledError:
+            pass
+        _live_task = None

@@ -1627,6 +1627,12 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
         ]), parse_mode="HTML")
         return
 
+    if section == "smm" and ok:
+        try:
+            from bot.misc.services.smm_progress import send_live_progress
+            await send_live_progress(call.bot, order_id)
+        except Exception:
+            logger.exception("live progress start failed order=%s", order_id)
     status_line = ""
     if isinstance(data, dict) and data.get("status"):
         status_line = f"حالة المورد: <b>{html.escape(str(data['status']))}</b>"

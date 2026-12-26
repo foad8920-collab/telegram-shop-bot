@@ -284,6 +284,13 @@ async def _startup(dp: Dispatcher, bot: Bot, ctx: AppContext, storage) -> None:
     except Exception as e:
         logging.error(f"Failed to start supplier scheduler: {e}")
 
+    # SMM live progress poller (customer chat message auto-update)
+    try:
+        from bot.misc.services.smm_progress import start_live_progress_poller
+        start_live_progress_poller(bot)
+    except Exception as e:
+        logging.error(f"Failed to start live progress poller: {e}")
+
     # Start activity cleanup scheduler (auto-delete > 30 days)
     try:
         get_activity_cleanup_scheduler().start()
@@ -334,6 +341,12 @@ async def _shutdown(ctx: AppContext, bot: Bot) -> None:
         summary = metrics.get_metrics_summary()
         with open("data/final_metrics.json", "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2)
+
+    try:
+        from bot.misc.services.smm_progress import stop_live_progress_poller
+        await stop_live_progress_poller()
+    except Exception:
+        pass
 
     if ctx.recovery_manager:
         await ctx.recovery_manager.stop()
