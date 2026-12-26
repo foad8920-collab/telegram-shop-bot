@@ -70,7 +70,7 @@ async def _safe_answer(call: CallbackQuery):
 
 def _fmt(value) -> str:
     try:
-        return f"{Decimal(str(value)).quantize(Decimal(chr(39) + chr(48) + chr(46) + chr(48) + chr(49) + chr(39)))}" + chr(36)
+        return f"{Decimal(str(value)).quantize(Decimal('0.01'))}$"
     except Exception:
         return f"{value}$"
 
@@ -399,7 +399,7 @@ async def supplier_buy_qty_selected(call: CallbackQuery, state: FSMContext) -> N
         "====================",
         (f"Product: <b>{product_name}</b>" if get_current_locale() == "en" else f"المنتج: <b>{product_name}</b>"),
         (f"Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f"الكمية: <b>{qty}</b>"),
-        (f"Total: <b>{_fmt_money(total)}</b>" if get_current_locale() == "en" else f"الاجمالي: <b>{_fmt_money(total)}</b>"),
+        (await format_price_arabic_async(total)).replace("السعر:", "الاجمالي:") if get_current_locale() != "en" else f"Total: <b>{_fmt_money(total)}</b>",
         (f"Your balance: <b>{_fmt(balance)}</b>" if get_current_locale() == "en" else f"رصيدك: <b>{_fmt(balance)}</b>") + warning,
         "====================",
         ("<b>Available methods:</b>" if get_current_locale() == "en" else "<b>الطرق المتاحة:</b>"),
@@ -507,7 +507,7 @@ async def supplier_buy_qty_manual_receive(message: Message, state: FSMContext) -
         "====================",
         (f"Product: <b>{product_name}</b>" if get_current_locale() == "en" else f"المنتج: <b>{product_name}</b>"),
         (f"Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f"الكمية: <b>{qty}</b>"),
-        (f"Total: <b>{_fmt_money(total)}</b>" if get_current_locale() == "en" else f"الاجمالي: <b>{_fmt_money(total)}</b>"),
+        (await format_price_arabic_async(total)).replace("السعر:", "الاجمالي:") if get_current_locale() != "en" else f"Total: <b>{_fmt_money(total)}</b>",
         (f"Your balance: <b>{_fmt(balance)}</b>" if get_current_locale() == "en" else f"رصيدك: <b>{_fmt(balance)}</b>") + warning,
         "====================",
         ("<b>Available methods:</b>" if get_current_locale() == "en" else "<b>الطرق المتاحة:</b>"),
