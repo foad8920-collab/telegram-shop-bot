@@ -625,74 +625,84 @@ class BotRiseClient:
                 continue
             # One country can carry several price tiers (supplier
             # bot: مصر واتساب = سيرفر 1..4 at different prices).
-            # Keep every tier as its own product: multi-offer
-            # countries get a country folder, single-offer ones
-            # stay flat in the platform folder as before.
+            # 2026-12-26 (user decision): offers of one country with
+            # the same price AND the same description are ONE card
+            # for the customer, quantity summed across its servers;
+            # the individual servers stay in raw data for manual
+            # purchase at the supplier. A real description
+            # difference keeps its own card even at the same price.
+            # Quantity is never part of the grouping key (it changes
+            # every sync). Identity is the group price rank, stable
+            # across syncs; the rotating server hash stays in raw
+            # data only, never in the id or the name.
             by_country: dict = {}
             for entry in countries:
                 by_country.setdefault(entry["code"], []).append(entry)
             for ccode, offers in by_country.items():
-                if len(offers) == 1:
-                    entry = offers[0]
-                    out.append(self._make_product(
-                        f"sms-{code}-{ccode}",
-                        entry["name"],
-                        entry["price"],
-                        entry["stock"],
-                        ["أرقام التفعيل", name],
-                        description=(
-                            f"رقم تفعيل {name} - {entry['name']}"
-                        ),
-                        raw={
-                            "service_code": code,
-                            "service_name": name,
-                            "country": entry["raw"],
-                        },
-                    ))
-                    continue
-                offers = sorted(
-                    offers, key=lambda e: (e["price"] or 0, e["name"])
-                )
-                used_ids: set = set()
-                for rank, entry in enumerate(offers, 1):
-                    server = entry.get("server")
-                    # v74: display label is the supplier server
-                    # number, else the price rank. The raw server
-                    # hash stays only in the pid slug and raw data
-                    # (for ordering later), never in the name.
-                    label = (
-                        f"سيرفر {entry.get('server_number') or rank}"
+                groups: dict = {}
+                for entry in offers:
+                    key = (
+                        round(float(entry["price"] or 0), 6),
+                        self._sms_offer_desc_key(entry),
                     )
-                    # v83: stable identity by price rank. The
-                    # supplier server_id hash rotates between
-                    # syncs, so using it in the pid created a new
-                    # product every sync (33680 accumulated) while
-                    # partial-sync preservation kept every old row
-                    # visible. Rank is bounded by the offer count
-                    # of this country, so rows update in place.
-                    # The hash stays in raw data only.
-                    pid = f"sms-{code}-{ccode}-srv{rank}"
-                    if pid in used_ids:
-                        pid = f"{pid}-{rank}"
-                    used_ids.add(pid)
-                    out.append(self._make_product(
-                        pid,
-                        f"{entry['name']} - {label}",
-                        entry["price"],
-                        entry["stock"],
-                        ["أرقام التفعيل", name, entry["name"]],
-                        description=(
+                    groups.setdefault(key, []).append(entry)
+                ordered = sorted(
+                    groups.values(),
+                    key=lambda g: (
+                        float(g[0]["price"] or 0),
+                        self._sms_offer_desc_key(g[0]),
+                        g[0]["name"],
+                    ),
+                )
+                for rank, group in enumerate(ordered, 1):
+                    entry = group[0]
+                    stocks = [int(e["stock"] or 0) for e in group]
+                    stock = (
+                        999999 if any(v >= 999999 for v in stocks)
+                        else sum(stocks)
+                    )
+                    desc_text = self._sms_offer_desc_text(entry)
+                    if len(ordered) == 1:
+                        pid = f"sms-{code}-{ccode}"
+                        card_name = entry["name"]
+                        folder = ["أرقام التفعيل", name]
+                        description = (
+                            f"رقم تفعيل {name} - {entry['name']}"
+                        )
+                    else:
+                        label = f"سيرفر {rank}"
+                        pid = f"sms-{code}-{ccode}-srv{rank}"
+                        card_name = f"{entry['name']} - {label}"
+                        folder = ["أرقام التفعيل", name, entry["name"]]
+                        description = (
                             f"رقم تفعيل {name} - {entry['name']}"
                             f" - {label}"
-                        ),
+                        )
+                    if desc_text:
+                        description = f"{description} - {desc_text}"
+                    out.append(self._make_product(
+                        pid,
+                        card_name,
+                        entry["price"],
+                        stock,
+                        folder,
+                        description=description,
                         raw={
                             "service_code": code,
                             "service_name": name,
                             "country": entry["raw"],
                             "tier_rank": rank,
-                            "server": server,
-                            "server_number": entry.get(
-                                "server_number"),
+                            "merged_servers": len(group),
+                            "offers": [
+                                {
+                                    "server": e.get("server"),
+                                    "server_number": e.get(
+                                        "server_number"),
+                                    "price": e["price"],
+                                    "stock": e["stock"],
+                                }
+                                for e in group
+                            ],
                         },
                     ))
         _svc_n = len(services)
@@ -712,6 +722,35 @@ class BotRiseClient:
             item.get("service") or item.get("code")
             or item.get("service_code") or item.get("id")
         )
+
+    # Raw fields that make two same-price offers genuinely
+    # different for the customer (duration, success rate, reuse).
+    # Server id, stock and country name are deliberately absent:
+    # they differ between merged servers by definition.
+    _SMS_DESC_FIELDS = (
+        "description", "desc", "note", "notes", "terms", "info",
+        "details", "success_rate", "rate", "duration", "validity",
+        "reuse", "reusable", "quality",
+    )
+
+    @classmethod
+    def _sms_offer_desc_text(cls, entry: dict) -> str:
+        raw = entry.get("raw") if isinstance(entry, dict) else None
+        if not isinstance(raw, dict):
+            return ""
+        parts = []
+        for field in cls._SMS_DESC_FIELDS:
+            value = raw.get(field)
+            if value is None or str(value).strip() == "":
+                continue
+            parts.append(str(value).strip())
+        return " - ".join(parts)
+
+    @classmethod
+    def _sms_offer_desc_key(cls, entry: dict) -> str:
+        return re.sub(
+            r"\s+", " ", cls._sms_offer_desc_text(entry)
+        ).strip().lower()
 
     @classmethod
     def _sms_merge(cls, merged: dict, data: Any) -> None:

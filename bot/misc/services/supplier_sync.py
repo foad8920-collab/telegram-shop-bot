@@ -372,33 +372,29 @@ def _is_quiet_raw(prod) -> bool:
 # ============================================================
 
 async def _dedupe_sms_first(supplier_id: int) -> int:
-    """v84: hide accumulated sms-* duplicates BEFORE the sync.
+    """Hide true sms-* duplicates BEFORE the sync.
 
-    v83 deduped at the end of the sync, but live on 2026-12-17
-    the 512MB instance OOM-died during the write phase (the
-    preload alone held all 33680 visible rows), so the cleanup
-    never ran and the folder counter stayed 33680. Running the
-    same hide-only SQL first, in its own committed transaction,
-    cleans the accumulation even if the sync dies afterwards.
-    Keeps the 12 newest rows per service+country; rows with an
-    active order are protected; failure never breaks the sync.
+    2026-12-26: the old version kept only 12 rows per
+    service+country, but legitimate countries carry up to 63
+    server offers, so every sync hid ~600 real products, the
+    purge deleted them, and the sync re-added them (added ~608 /
+    removed ~611 every 30 minutes all night, sections looking
+    incomplete mid-sync). Identity is stable now
+    (sms-<code>-<country>-srv<group rank>), so a duplicate is
+    only another row with the SAME external_id: keep the newest
+    one, hide the rest. Rows with an active order are protected;
+    failure never breaks the sync.
     """
     _sql = (
         "WITH ranked AS ("
-        "SELECT sp.id, ROW_NUMBER() OVER (PARTITION BY sp.grp "
-        "ORDER BY sp.last_synced_at DESC NULLS LAST, "
-        "sp.id DESC) AS rn FROM ("
-        "SELECT *, COALESCE("
-        "substring(external_id from "
-        "'^sms-([^-]+-[A-Za-z][A-Za-z])'), "
-        "substring(external_id from '^sms-([^-]+)')"
-        ") AS grp FROM supplier_products "
+        "SELECT id, ROW_NUMBER() OVER (PARTITION BY external_id "
+        "ORDER BY last_synced_at DESC NULLS LAST, id DESC) AS rn "
+        "FROM supplier_products "
         "WHERE supplier_id = :sid "
-        "AND external_id LIKE 'sms-%' AND is_visible"
-        ") sp WHERE sp.grp IS NOT NULL) "
+        "AND external_id LIKE 'sms-%' AND is_visible) "
         "UPDATE supplier_products p "
         "SET is_visible = false, is_available = false "
-        "FROM ranked r WHERE p.id = r.id AND r.rn > 12 "
+        "FROM ranked r WHERE p.id = r.id AND r.rn > 1 "
         "AND NOT EXISTS ("
         "SELECT 1 FROM supplier_orders o "
         "WHERE o.product_id = p.id AND lower("
@@ -413,12 +409,12 @@ async def _dedupe_sms_first(supplier_id: int) -> int:
         _hid = _res.rowcount or 0
         if _hid:
             logger.info(
-                "v84 SMS dedupe-first: hid %d duplicate "
+                "SMS dedupe-first: hid %d exact-duplicate "
                 "activation-number rows before sync", _hid)
         gc.collect()
         return _hid
     except Exception as _e:
-        logger.warning("v84 SMS dedupe-first skipped: %s", _e)
+        logger.warning("SMS dedupe-first skipped: %s", _e)
         return 0
 
 
@@ -443,6 +439,12 @@ async def _purge_hidden_sms(supplier_id: int) -> int:
         "WHERE p.supplier_id = :sid "
         "AND p.external_id LIKE 'sms-%' "
         "AND p.is_visible = false "
+        "AND (EXISTS ("
+        "SELECT 1 FROM supplier_products q "
+        "WHERE q.supplier_id = p.supplier_id "
+        "AND q.external_id = p.external_id AND q.id <> p.id) "
+        "OR p.last_synced_at < now() - interval '7 days' "
+        "OR p.last_synced_at IS NULL) "
         "AND NOT EXISTS ("
         "SELECT 1 FROM supplier_orders o "
         "WHERE o.product_id = p.id) "
@@ -887,72 +889,130 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                     report["removed"] += 1
                 prod.is_visible = False
 
-        # v83: hide accumulated sms-* duplicates. Identity used to
-        # embed the supplier's rotating server hash, so every sync
-        # added ~240 new rows and partial-sync preservation kept
-        # all old ones visible (33680 in the folder). Keep, per
-        # service+country, as many newest rows as this sync saw
-        # (12 for groups absent from a partial sync); hide the
-        # rest. Hide only, never delete; rows with an active
-        # order are protected; non-SMS sections are untouched.
+        # 2026-12-26: end-of-sync SMS cleanup, two safe rules.
+        # (a) Exact duplicates only: same external_id, keep the
+        # newest row. The old per-group keep-count SQL failed
+        # every sync (COALESCE text/integer) and, had it run,
+        # would have hidden legitimate servers above the count
+        # seen in a partial fetch.
+        # (b) Stale rows: a visible sms-* card whose
+        # service+country group WAS fetched this sync but whose
+        # own id was not is merged away or delisted, so it is
+        # hidden at once; a card whose whole group was absent
+        # (partial fetch, missing platform) is kept until it has
+        # not refreshed for over 2 hours. Only when this sync
+        # fetched a substantial SMS catalog (>=100), so an SMS
+        # outage can never hide the section. Hidden, never
+        # deleted here; a card that returns revives on its next
+        # sync. Rows with an active order are protected.
         if supplier_id == 8:
-            _seen_groups: dict = {}
-            for _ext in seen_external_ids:
-                _parts = _ext.split("-")
-                if len(_parts) >= 3 and _parts[0] == "sms" and len(_parts[2]) == 2:
-                    _grp = f"{_parts[1]}-{_parts[2]}"
-                    _seen_groups[_grp] = _seen_groups.get(_grp, 0) + 1
-            if _seen_groups:
-                _vals = ", ".join(
-                    f"(:g{i}, :k{i})" for i in range(len(_seen_groups))
+            _seen_sms = {
+                _ext for _ext in seen_external_ids
+                if _ext.startswith("sms-")
+            }
+            try:
+                async with session.begin_nested():
+                    _res = await session.execute(text(
+                        "WITH ranked AS ("
+                        "SELECT id, ROW_NUMBER() OVER ("
+                        "PARTITION BY external_id "
+                        "ORDER BY last_synced_at DESC NULLS LAST, "
+                        "id DESC) AS rn FROM supplier_products "
+                        "WHERE supplier_id = :sid "
+                        "AND external_id LIKE 'sms-%' "
+                        "AND is_visible) "
+                        "UPDATE supplier_products p "
+                        "SET is_visible = false, "
+                        "is_available = false "
+                        "FROM ranked r WHERE p.id = r.id "
+                        "AND r.rn > 1 "
+                        "AND NOT EXISTS ("
+                        "SELECT 1 FROM supplier_orders o "
+                        "WHERE o.product_id = p.id AND lower("
+                        "coalesce(o.status, 'pending')) NOT IN "
+                        "('completed', 'rejected', 'cancelled', "
+                        "'canceled', 'failed', 'delivered', "
+                        "'refunded'))"
+                    ), {"sid": supplier_id})
+                if _res.rowcount:
+                    logger.info(
+                        "SMS exact-duplicate cleanup: hid %d rows",
+                        _res.rowcount,
+                    )
+                    report["removed"] += _res.rowcount
+            except Exception as _cleanup_error:
+                logger.warning(
+                    "SMS exact-duplicate cleanup skipped: %s",
+                    _cleanup_error,
                 )
-                _params: dict = {"sid": supplier_id}
-                for _i, (_grp, _keep) in enumerate(
-                    sorted(_seen_groups.items())
-                ):
-                    _params[f"g{_i}"] = _grp
-                    _params[f"k{_i}"] = _keep
-                _dedupe_sql = (
-                    "WITH seen(grp, keep_n) AS (VALUES " + _vals + "), "
-                    "ranked AS ("
-                    "SELECT sp.id, COALESCE(s.keep_n, 12) AS keep_n, "
-                    "ROW_NUMBER() OVER (PARTITION BY sp.grp "
-                    "ORDER BY sp.last_synced_at DESC NULLS LAST, "
-                    "sp.id DESC) AS rn FROM ("
-                    "SELECT *, COALESCE("
-                    "substring(external_id from "
-                    "'^sms-([^-]+-[A-Za-z][A-Za-z])'), "
-                    "substring(external_id from '^sms-([^-]+)')"
-                    ") AS grp FROM supplier_products "
-                    "WHERE supplier_id = :sid "
-                    "AND external_id LIKE 'sms-%' AND is_visible"
-                    ") sp LEFT JOIN seen s ON s.grp = sp.grp "
-                    "WHERE sp.grp IS NOT NULL) "
-                    "UPDATE supplier_products p "
-                    "SET is_visible = false, is_available = false "
-                    "FROM ranked r WHERE p.id = r.id "
-                    "AND r.rn > r.keep_n AND NOT EXISTS ("
-                    "SELECT 1 FROM supplier_orders o "
-                    "WHERE o.product_id = p.id AND lower("
-                    "coalesce(o.status, 'pending')) NOT IN "
-                    "('completed', 'rejected', 'cancelled', "
-                    "'canceled', 'failed', 'delivered', 'refunded'))"
-                )
+            if len(_seen_sms) >= 100:
                 try:
-                    async with session.begin_nested():
-                        _res = await session.execute(
-                            text(_dedupe_sql), _params
+                    _seen_groups = {
+                        "-".join(_ext.split("-")[:3])
+                        for _ext in _seen_sms
+                        if len(_ext.split("-")) >= 3
+                    }
+                    _rows = (await session.execute(text(
+                        "SELECT id, external_id, last_synced_at "
+                        "FROM supplier_products "
+                        "WHERE supplier_id = :sid "
+                        "AND external_id LIKE 'sms-%' "
+                        "AND is_visible"
+                    ), {"sid": supplier_id})).all()
+                    _stale_ids = []
+                    for _row in _rows:
+                        _ext = str(_row.external_id or "")
+                        if _ext in _seen_sms:
+                            continue
+                        _group = "-".join(_ext.split("-")[:3])
+                        _last = _row.last_synced_at
+                        if _last is not None and _last.tzinfo is None:
+                            _last = _last.replace(
+                                tzinfo=timezone.utc)
+                        _old = (
+                            _last is None
+                            or (now - _last).total_seconds()
+                            > 2 * 3600
                         )
-                    if _res.rowcount:
+                        if _group in _seen_groups or _old:
+                            _stale_ids.append(_row.id)
+                    _hid_total = 0
+                    for _i in range(0, len(_stale_ids), 500):
+                        _chunk = _stale_ids[_i:_i + 500]
+                        _params = {"sid": supplier_id}
+                        _marks = []
+                        for _j, _pid in enumerate(_chunk):
+                            _params[f"i{_j}"] = _pid
+                            _marks.append(f":i{_j}")
+                        async with session.begin_nested():
+                            _res = await session.execute(text(
+                                "UPDATE supplier_products p "
+                                "SET is_visible = false, "
+                                "is_available = false, stock = 0 "
+                                "WHERE p.supplier_id = :sid "
+                                "AND p.id IN ("
+                                + ", ".join(_marks) + ") "
+                                "AND NOT EXISTS ("
+                                "SELECT 1 FROM supplier_orders o "
+                                "WHERE o.product_id = p.id "
+                                "AND lower(coalesce(o.status, "
+                                "'pending')) NOT IN "
+                                "('completed', 'rejected', "
+                                "'cancelled', 'canceled', "
+                                "'failed', 'delivered', "
+                                "'refunded'))"
+                            ), _params)
+                        _hid_total += _res.rowcount or 0
+                    if _hid_total:
                         logger.info(
-                            "v83 SMS dedupe: hid %d duplicate "
-                            "activation-number rows",
-                            _res.rowcount,
+                            "SMS stale cleanup: hid %d rows",
+                            _hid_total,
                         )
-                        report["removed"] += _res.rowcount
-                except Exception as _dedupe_error:
+                        report["removed"] += _hid_total
+                except Exception as _cleanup_error:
                     logger.warning(
-                        "v83 SMS dedupe skipped: %s", _dedupe_error
+                        "SMS stale cleanup skipped: %s",
+                        _cleanup_error,
                     )
 
         # Update supplier.last_sync_*
