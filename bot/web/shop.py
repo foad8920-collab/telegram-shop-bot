@@ -3808,6 +3808,20 @@ async def _notify_buy_admins(text, keyboard=None):
         except Exception:
             logger.warning("shop buy: failed to notify admin %s", admin_id, exc_info=True)
 
+async def _post_site_local_purchase(sub_name, qty, total, pay_name, buyer_id, order_id):
+    """Purchase post to updates channel for instant codes delivery on site.
+    Invite/manual site orders post later, when admin sends instructions
+    (local_buy_admin, once-only guard on delivered_content)."""
+    if _shop_bot is None:
+        return
+    try:
+        from bot.misc.services.updates_channel import send_purchase_post
+        await send_purchase_post(_shop_bot, sub_name, qty, f"${float(total):.2f}", pay_name, buyer_id, order_id)
+    except Exception:
+        logger.warning("shop local purchase post failed", exc_info=True)
+
+
+
 def _buy_redirect(url):
     """POST-redirect-GET: 303 so the browser re-issues the redirect as GET.
 
@@ -3941,6 +3955,8 @@ async def shop_buy_local(request: Request):
             "====================",
             "فعّل الاشتراك للعميل كما تفعل في البوت.",
         ]), keyboard=_instr_keyboard(order_id) if (delivery_type == "manual" or invite_field == "text") else None)
+    if delivery_type == "codes":
+        await _post_site_local_purchase(sub_name, qty, total, "رصيد الموقع", tid, order_id)
     _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {sub_name} ×{qty} — ${total:.2f} (رصيد)")
     return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 
@@ -4318,6 +4334,8 @@ async def shop_buy_local_txid(request: Request):
             "====================",
             "فعّل الاشتراك للعميل كما تفعل في البوت.",
         ]), keyboard=_instr_keyboard(order_id) if (delivery_type == "manual" or invite_field == "text") else None)
+    if delivery_type == "codes":
+        await _post_site_local_purchase(sub_name, qty, total, pm_name, tid, order_id)
     _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {sub_name} ×{qty} — ${total:.2f} ({pm_name})")
     return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 

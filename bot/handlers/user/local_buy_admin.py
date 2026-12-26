@@ -574,6 +574,34 @@ async def local_order_reject_handler(call: CallbackQuery) -> None:
     ])
     await _replace_caption_or_text(call, new_caption, new_markup=None)
 
+async def _post_local_purchase_once(bot, sub_name, qty, total_str, pm_id, pm_type, buyer_id, order_id, was_delivered):
+    """Purchase post to updates channel on true delivery, once only.
+
+    was_delivered (delivered_content already set before this delivery)
+    is the guard: re-sending instructions never re-posts.
+    """
+    if was_delivered:
+        return False
+    try:
+        _pay_name = "تحويل يدوي"
+        if pm_type == "balance":
+            _pay_name = "رصيد البوت"
+        elif pm_type in ("binance", "crypto"):
+            _pay_name = "Binance Pay" if pm_type == "binance" else "USDT"
+        elif pm_id:
+            try:
+                async with Database().session() as _s_pm:
+                    _pm_obj = await _s_pm.get(PaymentMethod, pm_id)
+                    if _pm_obj is not None and getattr(_pm_obj, "name", None):
+                        _pay_name = str(_pm_obj.name)
+            except Exception:
+                pass
+        return await send_purchase_post(bot, sub_name, qty, total_str, _pay_name, buyer_id, order_id)
+    except Exception as _e:
+        logger.warning("Failed to post purchase: %s", _e)
+        return False
+
+
 # ============================================================
 #  ADMIN  send instructions to buyer (free-form text)
 # ============================================================
@@ -682,6 +710,11 @@ async def admin_order_instr_message_handler(
                 await state.clear()
                 return
 
+            _was_delivered = bool(order.delivered_content)
+            _post_qty = int(order.quantity or 1)
+            _post_total = _fmt(order.total_price)
+            _post_pm_id = order.payment_method_id
+            _post_pm_type = order.payment_type
             # نخزّن التعليمات في admin_note (يوجد عمود جاهز)
             # v15: والتعليمات نفسها هي المحتوى المسلَّم — لتظهر «تم التسليم»
             # في الموقع وليراها العميل في طلباتي.
@@ -716,6 +749,7 @@ async def admin_order_instr_message_handler(
     except (TypeError, ValueError):
         _buyer_int = 0
     if _buyer_int < 0:
+        await _post_local_purchase_once(message.bot, sub_name, _post_qty, _post_total, _post_pm_id, _post_pm_type, buyer_id, order_id, _was_delivered)
         await state.clear()
         await message.answer(
             NL.join([
@@ -778,9 +812,11 @@ async def admin_order_instr_message_handler(
             )
         else:
             await message.answer(f" تم الحفظ لكن فشل الإرسال: {e}")
+        await _post_local_purchase_once(message.bot, sub_name, _post_qty, _post_total, _post_pm_id, _post_pm_type, buyer_id, order_id, _was_delivered)
         await state.clear()
         return
 
+    await _post_local_purchase_once(message.bot, sub_name, _post_qty, _post_total, _post_pm_id, _post_pm_type, buyer_id, order_id, _was_delivered)
     await state.clear()
 
     await message.answer(
