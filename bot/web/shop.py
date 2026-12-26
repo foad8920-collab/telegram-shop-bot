@@ -3440,7 +3440,7 @@ _SUPPLIER_STATUS_AR = {
 
 # Same hardcoded map as the bot (supplier_buy.py): the admin buys from the
 # supplier Telegram bot as a normal user, then pastes the content.
-_SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot"}
+_SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot", 8: "YEMENONlNEBOT"}
 
 
 def _buy_error_text(request):
@@ -4009,7 +4009,7 @@ async def shop_buy_supplier(request: Request):
         rows = []
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
-            rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=f"https://t.me/{bot_handle}")])
+            rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={product_external_id}" if product_external_id else f"https://t.me/{bot_handle}"))])
         rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -4436,7 +4436,7 @@ async def shop_buy_supplier_txid(request: Request):
         rows = []
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
-            rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=f"https://t.me/{bot_handle}")])
+            rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={product_external_id}" if product_external_id else f"https://t.me/{bot_handle}"))])
         rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -4740,7 +4740,7 @@ async def shop_buy_supplier_photo(request: Request):
         rows = []
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
-            rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=f"https://t.me/{bot_handle}", style="primary")])
+            rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={product_external_id}" if product_external_id else f"https://t.me/{bot_handle}"), style="primary")])
         rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}", style="success")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}", style="danger")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -4751,7 +4751,7 @@ async def shop_buy_supplier_photo(request: Request):
             rows = []
             bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
             if bot_handle:
-                rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=f"https://t.me/{bot_handle}")])
+                rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={product_external_id}" if product_external_id else f"https://t.me/{bot_handle}"))])
             rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
             rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
             keyboard = InlineKeyboardMarkup(inline_keyboard=rows)

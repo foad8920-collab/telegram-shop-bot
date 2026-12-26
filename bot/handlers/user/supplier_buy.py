@@ -528,7 +528,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
         supplier_note,
     ])
 
-    SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot"}
+    SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot", 8: "YEMENONlNEBOT"}
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
     if supplier_telegram_bot:
@@ -740,7 +740,7 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
         supplier_note,
     ])
 
-    SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot"}
+    SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot", 8: "YEMENONlNEBOT"}
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(int(supplier_id), "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
     if supplier_telegram_bot:
@@ -940,7 +940,7 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
         "====================",
         supplier_note,
     ])
-    SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot"}
+    SUPPLIER_TELEGRAM_BOTS = {1: "stackvault_bot", 2: "Pandora_Digital_bot", 6: "storeBatmanBot", 8: "YEMENONlNEBOT"}
     supplier_telegram_bot = SUPPLIER_TELEGRAM_BOTS.get(int(supplier_id), "")
     admin_kb_rows: list[list[InlineKeyboardButton]] = []
     if supplier_telegram_bot:
