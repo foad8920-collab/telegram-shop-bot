@@ -1,4 +1,4 @@
-﻿"""Local subscription purchase flow.
+"""Local subscription purchase flow.
 
 Steps:
     1. start_buy_flow()        user clicked "Buy Now" on a subscription
@@ -317,6 +317,49 @@ async def insufficient_balance_handler(call: CallbackQuery, state: FSMContext) -
 
 
 @router.callback_query(F.data.startswith("lb_pay_balance:"), LocalBuy.choosing_payment)
+async def _notify_admins_local_balance(call, order_id, sub_name, qty, total, user_id, delivery_type, invite_field):
+    """Notify admins about a balance-paid local invite/manual order.
+
+    Payment is already deducted; admin must activate/deliver. Invite
+    orders wait for customer data first; manual/text get the
+    instructions button (same callback as the site path).
+    """
+    try:
+        _au = call.from_user
+        _aname = html.escape(_au.username or _au.full_name or str(user_id)) if _au else str(user_id)
+        _wait = ""
+        if delivery_type == "invite" and invite_field not in ("none", "text"):
+            _wait = NL + " <b>بانتظار بيانات العميل</b> — ستصلك فور إرسالها."
+        _atext = NL.join([
+            " <b>طلب شراء جديد</b>",
+            "",
+            f" الطلب: <code>#{order_id}</code>",
+            f" المستخدم: <a href=\"tg://user?id={user_id}\">{_aname}</a>",
+            f" <code>{user_id}</code>",
+            f" المنتج: <b>{html.escape(str(sub_name))}</b>",
+            f" الكمية: <b>{qty}</b>",
+            f" الإجمالي: <b>{_fmt(total)}</b>",
+            " الدفع: <b>رصيد البوت</b>",
+            "",
+            " <b>فعّل الاشتراك للعميل.</b>" + _wait,
+        ])
+        _markup = None
+        if delivery_type == "manual" or invite_field == "text":
+            _markup = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text=" إرسال التعليمات للعميل",
+                    callback_data=f"admin_order_instr:{order_id}",
+                    style="success",
+                ),
+            ]])
+        for _aid in _get_admin_ids():
+            try:
+                await call.bot.send_message(_aid, _atext, parse_mode="HTML", reply_markup=_markup)
+            except Exception as _e2:
+                logger.warning("Failed to notify admin %s about balance order #%s: %s", _aid, order_id, _e2)
+    except Exception as _e:
+        logger.warning("Balance admin notify failed: %s", _e)
+
 async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> None:
     await _safe_answer(call)
     try:
@@ -412,6 +455,8 @@ async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> Non
                 payment_type="balance",
                 status="completed",
                 decided_at=datetime.now(timezone.utc),
+                awaiting_data=(delivery_type == "invite" and (sub.invite_field_type or "email").lower() not in ("none", "text")),
+                awaiting_field_type=((sub.invite_field_type or "email").lower() if delivery_type == "invite" else None),
             )
             session.add(order)
             await session.flush()
@@ -428,6 +473,8 @@ async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> Non
             codes_content = [c.content for c in codes]
             new_balance = user.balance
             sub_name = str(sub.name)
+            sub_delivery = delivery_type
+            sub_invite_field = (sub.invite_field_type or "email").lower()
             if codes_content:
                 try:
                     await send_purchase_post(call.bot, sub_name, qty, _fmt(total), "رصيد البوت", user_id, order_id)
@@ -452,7 +499,7 @@ async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> Non
         "",
     ]
     # ---- نحدد السلوك حسب نوع التسليم ----
-    delivery_type_after = (sub_delivery or "codes").lower() if 'sub_delivery' in dir() else "codes"
+    delivery_type_after = (sub_delivery or "codes").lower()
 
     # a) codes: تسليم فوري (كما هو)
     if codes_content:
@@ -487,16 +534,7 @@ async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> Non
         # b) invite: نحن بحاجة لبيانات العميل
         # c) manual: نحن بحاجة لتواصل يدوي
         # نقرأ الاشتراك لمعرفة نوع الحقل
-        invite_field = "email"
-        try:
-            async with Database().session() as _sess3:
-                _sub3 = (await _sess3.execute(
-                    select(LocalSubscription).where(LocalSubscription.id == sub_id)
-                )).scalar_one_or_none()
-                if _sub3 is not None:
-                    invite_field = (_sub3.invite_field_type or "email").lower()
-        except Exception as e:
-            logger.warning("Failed to reload sub in balance: %s", e)
+        invite_field = sub_invite_field
 
         if delivery_type_after == "invite" and invite_field not in ("none", "text"):
             # نطلب من العميل إرسال البريد + نضع awaiting_data في DB (fallback)
@@ -544,17 +582,16 @@ async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> Non
             except TelegramBadRequest:
                 await call.message.answer(prompt_text, parse_mode="HTML", reply_markup=markup)
 
-            # نضع FSM للمشتري  للاستقبال الفوري
+            # FSM للمشتري لاستقبال البيانات (نفس مسار بايننس)
             try:
-                from aiogram.fsm.storage.base import StorageKey
-                from bot.states import LocalBuy as _LB
-                # نحتاج dispatcher  نأخذه من call (لا يوجد)، لذا نعتمد على DB-fallback
-                # سيتولى customer_data_handler  لكننا نحتاج state
-                # الطريقة الأنظف: نضع حالة FSM عبر storage إن أمكن
-                # بما أننا في handler، لا dispatcher متاح  نستخدم DB فقط
-                # والـ handler العام سيتعامل
+                await state.set_state(LocalBuy.waiting_customer_data)
+                await state.update_data(
+                    awaiting_order_id=order_id,
+                    awaiting_field_type=invite_field,
+                )
             except Exception as e:
                 logger.warning("FSM not set for balance invite: %s", e)
+            await _notify_admins_local_balance(call, order_id, sub_name, qty, total, user_id, delivery_type_after, invite_field)
         else:
             # manual
             manual_text = NL.join([
@@ -574,6 +611,7 @@ async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> Non
                 await call.message.edit_text(manual_text, parse_mode="HTML", reply_markup=markup)
             except TelegramBadRequest:
                 await call.message.answer(manual_text, parse_mode="HTML", reply_markup=markup)
+            await _notify_admins_local_balance(call, order_id, sub_name, qty, total, user_id, delivery_type_after, invite_field)
 
 
 @router.callback_query(F.data.startswith("lb_pay:"), LocalBuy.choosing_payment)
