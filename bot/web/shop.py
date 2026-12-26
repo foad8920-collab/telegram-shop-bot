@@ -5736,6 +5736,240 @@ async def shop_support_react(request: Request):
 
 
 
+async def _visibility_tree(session):
+    """Section/category tree with counts + override states (no products)."""
+    from bot.misc.services.visibility import (
+        CREATE_SQL, load_overrides, split_category)
+    await session.execute(text(CREATE_SQL))
+    await session.commit()
+    overrides = await load_overrides(session)
+    tree = []
+
+    def node(key, label):
+        return {"key": key, "label": label,
+                "enabled": overrides.get(key, True),
+                "total": 0, "visible": 0, "children": {}}
+
+    sups = (await session.execute(text(
+        "SELECT id, name FROM suppliers ORDER BY id"))).all()
+    rows = (await session.execute(text(
+        "SELECT supplier_id, category, count(*), "
+        "count(*) FILTER (WHERE is_visible) FROM supplier_products "
+        "GROUP BY supplier_id, category"))).all()
+    by_sup = {}
+    for sid, sname in sups:
+        by_sup[sid] = node(f"sup:{sid}", sname or f"مورد {sid}")
+    for sid, category, total, visible in rows:
+        root = by_sup.get(sid)
+        if root is None:
+            root = by_sup[sid] = node(f"sup:{sid}", f"مورد {sid}")
+        section, sub = split_category(category)
+        sec = root["children"].setdefault(
+            section, node(f"sup:{sid}|{section}", section))
+        for nd in (root, sec):
+            nd["total"] += total or 0
+            nd["visible"] += visible or 0
+        if sub:
+            cat = sec["children"].setdefault(
+                sub, node(f"sup:{sid}|{section}|{sub}", sub))
+            cat["total"] += total or 0
+            cat["visible"] += visible or 0
+    tree.extend(by_sup[sid] for sid in sorted(by_sup))
+
+    local = node("local", "الاشتراكات المحلية (المميزة)")
+    try:
+        lrows = (await session.execute(text(
+            "SELECT category, count(*), "
+            "count(*) FILTER (WHERE is_active) FROM local_subscriptions "
+            "GROUP BY category"))).all()
+    except Exception:
+        await session.rollback()
+        lrows = []
+    for category, total, visible in lrows:
+        cat_name = str(category or "").strip() or "بدون قسم"
+        cat = local["children"].setdefault(
+            cat_name, node(f"local|{cat_name}", cat_name))
+        for nd in (local, cat):
+            nd["total"] += total or 0
+            nd["visible"] += visible or 0
+    tree.insert(0, local)
+
+    def clean(nd):
+        nd = dict(nd)
+        nd["children"] = [clean(c) for c in nd["children"].values()]
+        return nd
+
+    return [clean(n) for n in tree if n["total"]]
+
+
+async def _visibility_apply(session, overrides, node_key):
+    """Recompute is_visible/is_active for the toggled subtree at once."""
+    from bot.misc.services.visibility import (
+        effective_visible, local_node_keys, supplier_node_keys)
+    changed = 0
+    if node_key.startswith("prod:") or node_key.startswith("sup:"):
+        if node_key.startswith("prod:"):
+            where, params = "id = :pid", {"pid": int(node_key[5:])}
+        else:
+            sid = int(node_key.split("|")[0][4:])
+            where, params = "supplier_id = :sid", {"sid": sid}
+        rows = (await session.execute(text(
+            "SELECT id, supplier_id, name, category, is_available, "
+            f"is_visible FROM supplier_products WHERE {where}"),
+            params)).all()
+        for pid, sid, name, category, avail, vis in rows:
+            keys = supplier_node_keys(sid, category)
+            if not node_key.startswith("prod:") and node_key not in keys:
+                continue
+            eff = effective_visible(overrides, keys, f"prod:{pid}",
+                                    name, category, bool(avail))
+            if bool(vis) != eff:
+                await session.execute(text(
+                    "UPDATE supplier_products SET is_visible = :v "
+                    "WHERE id = :pid"), {"v": eff, "pid": pid})
+                changed += 1
+    if node_key.startswith("lprod:") or node_key.startswith("local"):
+        if node_key.startswith("lprod:"):
+            where, params = "id = :pid", {"pid": int(node_key[6:])}
+        else:
+            where, params = "1=1", {}
+        try:
+            rows = (await session.execute(text(
+                "SELECT id, name, category, is_active "
+                f"FROM local_subscriptions WHERE {where}"), params)).all()
+        except Exception:
+            await session.rollback()
+            rows = []
+        for pid, name, category, active in rows:
+            keys = local_node_keys(category)
+            if not node_key.startswith("lprod:") and node_key not in keys:
+                continue
+            eff = effective_visible(overrides, keys, f"lprod:{pid}",
+                                    name, category, True)
+            if bool(active) != eff:
+                await session.execute(text(
+                    "UPDATE local_subscriptions SET is_active = :v "
+                    "WHERE id = :pid"), {"v": eff, "pid": pid})
+                changed += 1
+    await session.commit()
+    return changed
+
+
+async def shop_settings_visibility(request: Request):
+    """«التحكم بالظهور»: section/category/product on-off switches."""
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    return templates.TemplateResponse(request, "shop/visibility.html", {
+        "auth": _shop_auth(request)})
+
+
+async def shop_settings_visibility_tree(request: Request):
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=403)
+    async with Database().session() as session:
+        tree = await _visibility_tree(session)
+    return JSONResponse({"ok": True, "tree": tree})
+
+
+async def shop_settings_visibility_products(request: Request):
+    """Lazy product list for one node, or name search (capped)."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=403)
+    from bot.misc.services.visibility import (
+        load_overrides, local_node_keys, split_category,
+        supplier_node_keys)
+    node_key = request.query_params.get("node") or ""
+    q = (request.query_params.get("q") or "").strip()
+    limit = 100
+    out = []
+    async with Database().session() as session:
+        overrides = await load_overrides(session)
+        if q or node_key.startswith("sup:"):
+            where, params = "1=1", {}
+            if node_key.startswith("sup:"):
+                where = "supplier_id = :sid"
+                params["sid"] = int(node_key.split("|")[0][4:])
+            if q:
+                where += " AND name ILIKE :q"
+                params["q"] = f"%{q}%"
+            rows = (await session.execute(text(
+                "SELECT id, supplier_id, name, category, is_visible, "
+                "is_available, selling_price FROM supplier_products "
+                f"WHERE {where} ORDER BY is_visible DESC, name "
+                f"LIMIT {limit * 4}"), params)).all()
+            for pid, sid, name, category, vis, avail, price in rows:
+                keys = supplier_node_keys(sid, category)
+                if node_key and not q and node_key not in keys:
+                    continue
+                section, sub = split_category(category)
+                out.append({
+                    "key": f"prod:{pid}", "name": name or "",
+                    "path": " / ".join(x for x in (section, sub) if x),
+                    "visible": bool(vis), "available": bool(avail),
+                    "price": float(price or 0),
+                    "enabled": overrides.get(f"prod:{pid}", True),
+                    "blocked": any(overrides.get(k) is False
+                                   for k in keys)})
+                if len(out) >= limit:
+                    break
+        if q or node_key.startswith("local"):
+            where, params = "1=1", {}
+            if q:
+                where += " AND name ILIKE :q"
+                params["q"] = f"%{q}%"
+            try:
+                rows = (await session.execute(text(
+                    "SELECT id, name, category, is_active, price "
+                    f"FROM local_subscriptions WHERE {where} "
+                    f"ORDER BY is_active DESC, name LIMIT {limit}"),
+                    params)).all()
+            except Exception:
+                await session.rollback()
+                rows = []
+            for pid, name, category, active, price in rows:
+                keys = local_node_keys(category)
+                if node_key and not q and node_key not in keys:
+                    continue
+                out.append({
+                    "key": f"lprod:{pid}", "name": name or "",
+                    "path": str(category or ""),
+                    "visible": bool(active), "available": True,
+                    "price": float(price or 0),
+                    "enabled": overrides.get(f"lprod:{pid}", True),
+                    "blocked": any(overrides.get(k) is False
+                                   for k in keys)})
+                if len(out) >= limit:
+                    break
+    return JSONResponse({"ok": True, "products": out})
+
+
+async def shop_settings_visibility_toggle(request: Request):
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=403)
+    from bot.misc.services.visibility import CREATE_SQL, load_overrides
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    node_key = str(data.get("key") or "").strip()
+    enabled = bool(data.get("enabled"))
+    if not node_key or len(node_key) > 300 or not (
+            node_key.startswith(("sup:", "prod:", "local", "lprod:"))):
+        return JSONResponse({"ok": False, "error": "bad key"},
+                            status_code=400)
+    async with Database().session() as session:
+        await session.execute(text(CREATE_SQL))
+        await session.execute(text(
+            "INSERT INTO visibility_overrides (node_key, enabled) "
+            "VALUES (:k, :v) ON CONFLICT (node_key) DO UPDATE SET "
+            "enabled = EXCLUDED.enabled, updated_at = now()"),
+            {"k": node_key, "v": enabled})
+        await session.commit()
+        overrides = await load_overrides(session)
+        changed = await _visibility_apply(session, overrides, node_key)
+    return JSONResponse({"ok": True, "changed": changed})
+
+
 async def shop_settings_sync_supplier(request: Request):
     if not _is_shop_admin(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
@@ -6098,6 +6332,10 @@ shop_routes = [
     Route("/shop/settings/logout", shop_settings_logout, methods=["POST"]),
     Route("/shop/settings/save", shop_settings_save, methods=["POST"]),
     Route("/shop/settings/sms-diag", shop_settings_sms_diag, methods=["GET"]),
+    Route("/shop/settings/visibility", shop_settings_visibility, methods=["GET"]),
+    Route("/shop/settings/visibility/tree", shop_settings_visibility_tree, methods=["GET"]),
+    Route("/shop/settings/visibility/products", shop_settings_visibility_products, methods=["GET"]),
+    Route("/shop/settings/visibility/toggle", shop_settings_visibility_toggle, methods=["POST"]),
     Route("/shop/settings/render-log", shop_settings_render_log, methods=["GET"]),
     Route("/shop/settings/sync/{supplier_id:int}", shop_settings_sync_supplier, methods=["POST"]),
     Route("/shop/settings/hero/add", shop_hero_add, methods=["POST"]),

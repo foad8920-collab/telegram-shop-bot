@@ -1,0 +1,106 @@
+{% extends "shop/base.html" %}
+{% block content %}
+<style>
+.vis-search{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:16px;margin-bottom:12px;min-height:48px}
+[data-theme="light"] .vis-search{background:#fff}
+.vis-node{background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.vis-children{margin-inline-start:12px}
+.vis-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vis-name{flex:1;min-width:0;font-weight:700;word-break:break-word}
+.vis-count{color:var(--muted);font-size:13px;white-space:nowrap}
+.vis-toggle{min-height:44px;min-width:96px;padding:8px 14px;border-radius:10px;border:1px solid var(--card-border);cursor:pointer;font-size:14px;font-weight:700}
+.vis-on{background:#14532d;color:#bbf7d0;border-color:#1d7a3d}
+.vis-off{background:#4a1414;color:#fecaca;border-color:#a33}
+.vis-open{min-height:44px;min-width:44px;padding:8px 10px;border-radius:10px;border:1px solid var(--card-border);background:transparent;color:var(--text);cursor:pointer}
+.vis-prod{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--card-border)}
+.vis-prod .vis-name{font-weight:400;font-size:14px}
+.vis-path{color:var(--muted);font-size:12px;display:block}
+.vis-blocked{opacity:.55}
+.vis-note{color:var(--muted);font-size:13px;line-height:1.7}
+</style>
+<p><a class="btn ghost" href="/shop/settings">← الإعدادات</a> <a class="btn ghost" href="/shop">المتجر</a></p>
+<h1>👁️ التحكم بالظهور</h1>
+<p class="vis-note">أوقف قسماً كاملاً أو فئة أو اشتراكاً واحداً، فيختفي عن العملاء في الموقع والبوت فوراً، ولا تعيده المزامنة. إعادة تفعيل القسم تعيد كل اشتراك كما كان.</p>
+<input class="vis-search" id="visSearch" type="search" placeholder="ابحث باسم الاشتراك…" autocomplete="off">
+<div id="visTree">جارٍ التحميل…</div>
+<div id="visResults"></div>
+<script>
+const treeEl=document.getElementById('visTree'),resEl=document.getElementById('visResults');
+function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML}
+async function toggle(key,enabled,btn){
+  btn.disabled=true;
+  try{
+    const r=await fetch('/shop/settings/visibility/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:key,enabled:enabled})});
+    const d=await r.json();
+    if(!d.ok)throw new Error('failed');
+    loadTree();
+    if(resEl.dataset.node)loadProducts(resEl.dataset.node,resEl.dataset.q||'');
+  }catch(e){alert('تعذر الحفظ، حاول مجدداً');btn.disabled=false}
+}
+function toggleBtn(key,enabled){
+  const b=document.createElement('button');b.type='button';
+  b.className='vis-toggle '+(enabled?'vis-on':'vis-off');
+  b.textContent=enabled?'▶️ مفعّل':'⏸️ موقوف';
+  b.onclick=()=>toggle(key,!enabled,b);
+  return b;
+}
+function renderNode(nd,depth){
+  const wrap=document.createElement('div');wrap.className='vis-node';
+  const row=document.createElement('div');row.className='vis-row';
+  const open=document.createElement('button');open.type='button';open.className='vis-open';open.textContent='▸';
+  const name=document.createElement('span');name.className='vis-name';name.textContent=nd.label;
+  const count=document.createElement('span');count.className='vis-count';
+  count.textContent=nd.visible+'/'+nd.total+' ظاهر';
+  row.append(open,name,count,toggleBtn(nd.key,nd.enabled));
+  wrap.append(row);
+  const kids=document.createElement('div');kids.className='vis-children';kids.hidden=true;
+  wrap.append(kids);
+  let loaded=false;
+  open.onclick=async()=>{
+    kids.hidden=!kids.hidden;open.textContent=kids.hidden?'▸':'▾';
+    if(kids.hidden||loaded)return;loaded=true;
+    (nd.children||[]).forEach(c=>kids.append(renderNode(c,depth+1)));
+    const box=document.createElement('div');box.textContent='جارٍ تحميل الاشتراكات…';kids.append(box);
+    const prods=await fetchProducts(nd.key,'');
+    box.remove();
+    if(prods.length)box.append(...prods.map(renderProduct)),kids.append(box);
+    else if(!(nd.children||[]).length)box.textContent='لا اشتراكات هنا',kids.append(box);
+  };
+  return wrap;
+}
+async function fetchProducts(node,q){
+  const u='/shop/settings/visibility/products?node='+encodeURIComponent(node||'')+'&q='+encodeURIComponent(q||'');
+  const r=await fetch(u);const d=await r.json();
+  return d.ok?d.products:[];
+}
+function renderProduct(p){
+  const row=document.createElement('div');row.className='vis-prod'+(p.blocked?' vis-blocked':'');
+  const name=document.createElement('span');name.className='vis-name';
+  name.innerHTML=esc(p.name)+'<span class="vis-path">'+esc(p.path)+(p.blocked?' — موقوف من القسم/الفئة':'')+(p.visible?'':' — مخفي الآن')+'</span>';
+  row.append(name,toggleBtn(p.key,p.enabled));
+  return row;
+}
+async function loadProducts(node,q){
+  resEl.dataset.node=node||'';resEl.dataset.q=q||'';
+  const prods=await fetchProducts(node,q);
+  resEl.replaceChildren(...prods.map(renderProduct));
+  if(q&&!prods.length)resEl.textContent='لا نتائج';
+}
+async function loadTree(){
+  const r=await fetch('/shop/settings/visibility/tree');const d=await r.json();
+  treeEl.replaceChildren();
+  if(!d.ok){treeEl.textContent='تعذر التحميل';return}
+  d.tree.forEach(n=>treeEl.append(renderNode(n,0)));
+}
+let searchTimer=null;
+document.getElementById('visSearch').addEventListener('input',e=>{
+  clearTimeout(searchTimer);
+  const q=e.target.value.trim();
+  searchTimer=setTimeout(()=>{
+    treeEl.hidden=!!q;
+    if(q)loadProducts('',q);else resEl.replaceChildren();
+  },350);
+});
+loadTree();
+</script>
+{% endblock %}

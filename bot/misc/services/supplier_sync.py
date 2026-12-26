@@ -630,6 +630,14 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
     seen_external_ids: set[str] = set()
 
     async with Database().session() as session:
+        # «التحكم بالظهور»: manual visibility overrides; sync must
+        # never revive a manual OFF or hide a manual ON.
+        from bot.misc.services.visibility import (
+            effective_visible as _eff_visible,
+            load_overrides as _load_vis_overrides,
+            supplier_node_keys as _vis_keys,
+        )
+        _vis_overrides = await _load_vis_overrides(session)
         # Preload existing products for this supplier.
         # v84: visible sms-* rows are NOT preloaded either -
         # live 2026-12-17 that was all 33680 accumulated rows
@@ -803,24 +811,22 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                 existing.is_available = is_available
                 # A delisted product that returns and is available again
                 # is shown again (it was hidden when it disappeared).
-                if "netflix" in str(name or "").lower():
+                if "netflix" in str(name or "").lower() and (
+                        _vis_overrides.get(f"prod:{existing.id}")
+                        is not True):
                     existing.is_visible = False
                     existing.is_available = False
-                elif (
-                    _old_visible is False and is_available
-                    and "خدمات أخرى" not in str(category or "")
-                    and "مجاني" not in str(name or "")
-                ):
-                    # 2026-12-26: a product hidden while still
-                    # available (partial-fetch hiding, section
-                    # glitches) never revived, because the old
-                    # condition also required _old_available False.
-                    # Whole Bot Rise sections sat hidden-but-
-                    # available (smm 210, tg 170, digital 30).
-                    # Anything the supplier lists again and is
-                    # available shows again; the user-hidden
-                    # «خدمات أخرى»/«مجانية» stay hidden.
-                    existing.is_visible = True
+                else:
+                    # v162 revive + manual overrides: anything the
+                    # supplier lists again and is available shows,
+                    # unless the owner switched its section /
+                    # category / product OFF in «التحكم بالظهور»;
+                    # a manual product ON beats baseline hides.
+                    existing.is_visible = _eff_visible(
+                        _vis_overrides,
+                        _vis_keys(supplier_id, category),
+                        f"prod:{existing.id}", name, category,
+                        bool(is_available))
                 existing.raw_data = product
                 existing.last_synced_at = now
                 if _old_visible is not False:
@@ -853,6 +859,10 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                     stock=stock,
                     is_unlimited=is_unlimited,
                     is_available=is_available,
+                    is_visible=_eff_visible(
+                        _vis_overrides,
+                        _vis_keys(supplier_id, category),
+                        "prod:0", name, category, bool(is_available)),
                     raw_data=product,
                     last_synced_at=now,
                     description_synced_at=desc_synced_at_new,
@@ -892,10 +902,15 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                         # while the supplier section returns empty;
                         # hidden-but-available games never revived
                         # under the old condition (91 hidden).
+                        # Manual OFF in «التحكم بالظهور» still wins.
                         prod.is_available = True
                         if (prod.stock or 0) <= 0:
                             prod.stock = 999999
-                        prod.is_visible = True
+                        prod.is_visible = _eff_visible(
+                            _vis_overrides,
+                            _vis_keys(supplier_id, prod.category),
+                            f"prod:{prod.id}", prod.name,
+                            prod.category, True)
                     continue
                 if prod.is_available:
                     _removed_old_stock = prod.stock
