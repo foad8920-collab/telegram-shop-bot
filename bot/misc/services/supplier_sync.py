@@ -493,6 +493,69 @@ async def _cleanup_old_logs() -> None:
         logger.warning("log cleanup skipped: %s", e)
 
 
+_SECTION_NAMES = {
+    "game-": "🎮 الألعاب", "smm-": "📈 زيادة متابعين ومشاهدات",
+    "tg-": "📱 حسابات تيليجرام", "digital-": "💎 المنتجات الرقمية",
+    "store-": "⭐ النجوم وبريميوم", "sms-": "🔢 أرقام التفعيل",
+}
+
+
+async def _section_status_alerts(supplier, products, bot) -> None:
+    """Alert when a supplier section stops or returns (empty<->filled).
+
+    Counts fetched products per known prefix, compares with the last
+    sync stored in site_settings, and posts to the monitoring channel
+    on a transition — e.g. games returning after supplier maintenance
+    while the owner has it manually stopped in visibility control.
+    """
+    if supplier.id != 8:
+        return
+    import json as _json
+    counts = {pfx: 0 for pfx in _SECTION_NAMES}
+    for prod in products:
+        ext = str(prod.get("external_id") or "")
+        for pfx in counts:
+            if ext.startswith(pfx):
+                counts[pfx] += 1
+                break
+    key = "supplier_section_counts:8"
+    try:
+        async with Database().session() as session:
+            await session.execute(text(
+                "CREATE TABLE IF NOT EXISTS site_settings "
+                "(name TEXT PRIMARY KEY, value TEXT)"))
+            row = (await session.execute(text(
+                "SELECT value FROM site_settings WHERE name = :k"),
+                {"k": key})).first()
+            prev = {}
+            if row and row[0]:
+                try:
+                    prev = _json.loads(row[0])
+                except Exception:
+                    prev = {}
+            await session.execute(text(
+                "INSERT INTO site_settings (name, value) VALUES (:k, :v) "
+                "ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value"),
+                {"k": key, "v": _json.dumps(counts)})
+            await session.commit()
+    except Exception:
+        logger.exception("section status store failed")
+        return
+    if not prev:
+        return
+    for pfx, name in _SECTION_NAMES.items():
+        before, now = int(prev.get(pfx) or 0), counts[pfx]
+        if before == 0 and now > 0:
+            await _send_supplier_monitoring_alert(bot, (
+                f"✅ رجع قسم {name} للعمل عند المورد Bot Rise "
+                f"({now} منتجاً في آخر مزامنة). إن كنت موقفه يدوياً "
+                f"في «التحكم بالظهور» فعّله من هناك."))
+        elif before > 0 and now == 0:
+            await _send_supplier_monitoring_alert(bot, (
+                f"⚠️ توقف قسم {name} عند المورد Bot Rise "
+                f"(رجع فارغاً في آخر مزامنة، كان {before}). "
+                f"منتجاته المحفوظة باقية كما هي."))
+
 async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> dict:
     async with _SYNC_LOCK:
         try:
@@ -588,6 +651,7 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
         return report
 
     report["total"] = len(products)
+    await _section_status_alerts(supplier, products, bot)
 
     # ---- Load pricing rules ----
     async with Database().session() as session:
