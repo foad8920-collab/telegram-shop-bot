@@ -3539,6 +3539,32 @@ def _smm_min_qty(prod):
     return 10
 
 
+def _smm_max_qty(prod):
+    """Maximum order quantity for an SMM service from raw_data."""
+    raw = getattr(prod, "raw_data", None)
+    seen = [raw]
+    if isinstance(raw, dict):
+        seen += [raw.get("raw"), raw.get("service"), raw.get("item")]
+    for src in seen:
+        if not isinstance(src, dict):
+            continue
+        for key in ("max", "max_quantity", "maximum", "max_qty"):
+            try:
+                value = int(float(str(src.get(key)).strip()))
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value
+    return 10000000
+
+
+def _smm_qty_ok(prod, qty):
+    """SMM quantity = actual count, must sit within raw min/max."""
+    if not _is_smm_product(prod):
+        return True
+    return _smm_min_qty(prod) <= qty <= _smm_max_qty(prod)
+
+
 def _clean_target_url(value):
     """SMM target link from the buy form; plain text, capped (v75)."""
     return str(value or "").strip()[:500]
@@ -3703,7 +3729,7 @@ def _supplier_buy_info(prod, rates):
     _div = Decimal(1000) if _is_smm else Decimal(1)
     return {
         "url": f"/shop/buy/supplier/{prod.supplier_id}/{prod.id}",
-        "max_qty": 999999 if _is_smm else (999 if prod.is_unlimited else stock),
+        "max_qty": _smm_max_qty(prod) if _is_smm else (999 if prod.is_unlimited else stock),
         "min_qty": _min_qty,
         "default_qty": _min_qty,
         "is_smm": _is_smm,
@@ -3967,15 +3993,17 @@ async def shop_buy_supplier(request: Request):
                 return _fail("not_found")
             if not _sellable_price(product.selling_price):
                 return _fail("not_found")
+            if not _smm_qty_ok(product, qty):
+                return _fail("invalid_qty")
             unit, total = _supplier_order_total(product, qty)
             balance = Decimal(str(user.balance or 0))
             if balance < total:
                 return _fail("insufficient")
-            if not product.is_unlimited and int(product.stock or 0) < qty:
+            if not _is_smm_product(product) and not product.is_unlimited and int(product.stock or 0) < qty:
                 return _fail("out_of_stock")
             user.balance = balance - total
             session.add(Operations(user_id=tid, operation_value=-total))
-            if not product.is_unlimited:
+            if not _is_smm_product(product) and not product.is_unlimited:
                 product.stock = max(0, int(product.stock or 0) - qty)
             order = SupplierOrder(
                 supplier_id=product.supplier_id,
@@ -4348,8 +4376,10 @@ async def shop_buy_supplier_txid(request: Request):
             kind = classify_txid_method(pm.name or "")
             if not kind:
                 return _fail("failed")
+            if not _smm_qty_ok(product, qty):
+                return _fail("invalid_qty")
             unit, total = _supplier_order_total(product, qty)
-            if not product.is_unlimited and int(product.stock or 0) < qty:
+            if not _is_smm_product(product) and not product.is_unlimited and int(product.stock or 0) < qty:
                 return _fail("out_of_stock")
             pm_name = str(pm.name)
             product_name = str(product.name)
@@ -4391,13 +4421,13 @@ async def shop_buy_supplier_txid(request: Request):
             )).scalar_one_or_none()
             if product is None or product.supplier_id != supplier_id:
                 return _fail("not_found")
-            if not product.is_unlimited and int(product.stock or 0) < qty:
+            if not _is_smm_product(product) and not product.is_unlimited and int(product.stock or 0) < qty:
                 return _fail("out_of_stock")
             session.add(VerifiedTransaction(
                 txid=txid, method=kind, user_id=tid,
                 amount_usd=received_2dp, used_for="supplier_buy",
             ))
-            if not product.is_unlimited:
+            if not _is_smm_product(product) and not product.is_unlimited:
                 product.stock = max(0, int(product.stock or 0) - qty)
             order = SupplierOrder(
                 supplier_id=product.supplier_id,
@@ -4679,8 +4709,10 @@ async def shop_buy_supplier_photo(request: Request):
                 return JSONResponse({"ok": False, "error": "طريقة الدفع غير موجودة."}, status_code=400)
             if classify_txid_method(pm.name or ""):
                 return JSONResponse({"ok": False, "error": "هذه الطريقة تُدفع برقم العملية (TxID) لا بصورة."}, status_code=400)
+            if not _smm_qty_ok(product, qty):
+                return JSONResponse({"ok": False, "error": f"الكمية يجب أن تكون بين {_smm_min_qty(product)} و {_smm_max_qty(product)}."}, status_code=400)
             unit, total = _supplier_order_total(product, qty)
-            if not product.is_unlimited and int(product.stock or 0) < qty:
+            if not _is_smm_product(product) and not product.is_unlimited and int(product.stock or 0) < qty:
                 return JSONResponse({"ok": False, "error": "الكمية المطلوبة لم تعد متوفرة."}, status_code=400)
             prices = convert_price(product.selling_price, rates)
             _div = Decimal(1000) if _is_smm_product(product) else Decimal(1)

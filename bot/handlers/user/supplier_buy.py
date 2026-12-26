@@ -81,7 +81,72 @@ async def _get_user_balance(user_id: int) -> Decimal:
         row = r.first()
     if row is None:
         return Decimal("0.00")
-    return Decimal(str(row[0] or 0)).quantize(Decimal("0.01"))
+    return Decimal(str(row[0] or 0))
+
+
+
+# --- SMM per-1000 pricing (2026-12-26) -------------------------------
+# Bot Rise boost services (external_id smm-*) store selling_price and
+# cost_price PER 1000 units; quantity is the actual count
+# (likes/views/followers), so total = price_per_1000 * qty / 1000.
+# Mirrors shop.py _supplier_order_total (v77). Other sections unchanged.
+
+def _is_smm_ext(external_id) -> bool:
+    return str(external_id or "").startswith("smm-")
+
+
+def _smm_limits(product):
+    """(min_qty, max_qty) from raw_data.raw, fallback 10 / 10000000."""
+    raw = getattr(product, "raw_data", None)
+    seen = [raw]
+    if isinstance(raw, dict):
+        seen += [raw.get("raw"), raw.get("service"), raw.get("item")]
+    lo = hi = None
+    for src in seen:
+        if not isinstance(src, dict):
+            continue
+        for key in ("min", "min_quantity", "minimum", "min_qty"):
+            try:
+                v = int(float(str(src.get(key)).strip()))
+            except (TypeError, ValueError):
+                continue
+            if v > 0 and lo is None:
+                lo = v
+        for key in ("max", "max_quantity", "maximum", "max_qty"):
+            try:
+                v = int(float(str(src.get(key)).strip()))
+            except (TypeError, ValueError):
+                continue
+            if v > 0 and hi is None:
+                hi = v
+    return (lo or 10), (hi or 10000000)
+
+
+def _unit_price(product) -> Decimal:
+    """Per-single-unit selling price (SMM: per-1000 price / 1000)."""
+    price = Decimal(str(getattr(product, "selling_price", None) or 0))
+    return price / Decimal(1000) if _is_smm_ext(
+        getattr(product, "external_id", "")) else price
+
+
+def _cost_unit(product) -> Decimal:
+    cost = Decimal(str(getattr(product, "cost_price", None) or 0))
+    return cost / Decimal(1000) if _is_smm_ext(
+        getattr(product, "external_id", "")) else cost
+
+
+def _order_total(unit_price: Decimal, qty: int, is_smm: bool) -> Decimal:
+    """SMM keeps sub-cent precision ($0.63/1000 x 100 = $0.063000)."""
+    quantum = Decimal("0.000001") if is_smm else Decimal("0.01")
+    return (Decimal(str(unit_price)) * int(qty)).quantize(quantum)
+
+
+def _fmt_money(value) -> str:
+    """Display: cents normally, up to 4dp for sub-cent SMM totals."""
+    d = Decimal(str(value))
+    if d == d.quantize(Decimal("0.01")):
+        return f"{d.quantize(Decimal('0.01'))}$"
+    return f"{d.quantize(Decimal('0.0001')).normalize()}$"
 
 
 def _get_admin_ids() -> list[int]:
@@ -115,12 +180,14 @@ def _get_admin_ids() -> list[int]:
 #  Quantity keyboard (smart presets)
 # ============================================================
 
-def _quantity_keyboard(product_id: int, max_qty: int, supplier_id: int = 0) -> InlineKeyboardMarkup:
+def _quantity_keyboard(product_id: int, max_qty: int, supplier_id: int = 0,
+                       is_smm: bool = False, min_qty: int = 1) -> InlineKeyboardMarkup:
     """Smart quantity picker (presets + manual)."""
     rows: list[list[InlineKeyboardButton]] = []
 
-    PRESETS = [1, 2, 3, 5, 10, 25, 50, 100]
-    avail = [n for n in PRESETS if n <= max_qty]
+    PRESETS = ([100, 500, 1000, 5000, 10000] if is_smm
+               else [1, 2, 3, 5, 10, 25, 50, 100])
+    avail = [n for n in PRESETS if min_qty <= n <= max_qty]
 
     current_row: list[InlineKeyboardButton] = []
     for n in avail:
@@ -135,7 +202,7 @@ def _quantity_keyboard(product_id: int, max_qty: int, supplier_id: int = 0) -> I
     if current_row:
         rows.append(current_row)
 
-    if max_qty > 100:
+    if not is_smm and max_qty > 100:
         rows.append([InlineKeyboardButton(
             text=(f" All quantity ({max_qty})" if get_current_locale() == "en" else f" كل الكمية ({max_qty})"),
             callback_data=f"sb_qty:{product_id}:{max_qty}",
@@ -229,23 +296,31 @@ async def supplier_buy_start(call: CallbackQuery, state: FSMContext) -> None:
             await call.answer("المنتج غير موجود.", show_alert=True)
             return
 
-        max_qty = int(product.stock or 0)
-        if product.is_unlimited:
-            max_qty = 999
+        is_smm = _is_smm_ext(getattr(product, "external_id", ""))
+        if is_smm:
+            min_qty, max_qty = _smm_limits(product)
+        else:
+            min_qty = 1
+            max_qty = int(product.stock or 0)
+            if product.is_unlimited:
+                max_qty = 999
 
         if max_qty <= 0:
             await call.answer("نفدت الكمية.", show_alert=True)
             return
 
         price = Decimal(str(product.selling_price or 0))
+        unit_price = _unit_price(product)
         name = str(product.name or "منتج")
 
     await state.update_data(
         sb_supplier_id=supplier_id,
         sb_product_id=product_id,
         sb_product_name=name,
-        sb_unit_price=str(price),
+        sb_unit_price=str(unit_price),
         sb_max_qty=max_qty,
+        sb_min_qty=min_qty,
+        sb_is_smm=is_smm,
     )
     await state.set_state(SupplierBuy.choosing_quantity)
 
@@ -256,17 +331,21 @@ async def supplier_buy_start(call: CallbackQuery, state: FSMContext) -> None:
         f"<b>{name}</b>",
         "====================",
         price_block,
-        (f"Available: <b>{max_qty}</b>" if get_current_locale() == "en" else f"المتوفر: <b>{max_qty}</b>"),
+        ((f"Price per 1000, quantity = actual count ({min_qty}-{max_qty})"
+          if get_current_locale() == "en" else
+          f"السعر لكل 1000، والكمية هي العدد الفعلي (من {min_qty} إلى {max_qty})")
+         if is_smm else
+         (f"Available: <b>{max_qty}</b>" if get_current_locale() == "en" else f"المتوفر: <b>{max_qty}</b>")),
         "",
         ("<b>Choose the required quantity:</b>" if get_current_locale() == "en" else "<b>اختر الكمية المطلوبة:</b>"),
     ])
 
     try:
         await call.message.edit_text(text, parse_mode="HTML",
-                                     reply_markup=_quantity_keyboard(product_id, max_qty, supplier_id))
+                                     reply_markup=_quantity_keyboard(product_id, max_qty, supplier_id, is_smm, min_qty))
     except TelegramBadRequest:
         await call.message.answer(text, parse_mode="HTML",
-                                  reply_markup=_quantity_keyboard(product_id, max_qty, supplier_id))
+                                  reply_markup=_quantity_keyboard(product_id, max_qty, supplier_id, is_smm, min_qty))
 
 
 @router.callback_query(F.data.startswith("sb_qty:"), SupplierBuy.choosing_quantity)
@@ -287,13 +366,16 @@ async def supplier_buy_qty_selected(call: CallbackQuery, state: FSMContext) -> N
         return
 
     max_qty = int(data.get("sb_max_qty", 0))
+    min_qty = int(data.get("sb_min_qty", 1) or 1)
     supplier_id = int(data.get("sb_supplier_id", 0))
-    if qty < 1 or qty > max_qty:
-        await call.answer("الكمية غير صالحة.", show_alert=True)
+    if qty < min_qty or qty > max_qty:
+        await call.answer(
+            f"الكمية يجب أن تكون بين {min_qty} و {max_qty}.",
+            show_alert=True)
         return
 
     unit_price = Decimal(str(data.get("sb_unit_price", "0")))
-    total = (unit_price * qty).quantize(Decimal("0.01"))
+    total = _order_total(unit_price, qty, bool(data.get("sb_is_smm")))
 
     await state.update_data(sb_qty=qty, sb_total=str(total))
 
@@ -317,7 +399,7 @@ async def supplier_buy_qty_selected(call: CallbackQuery, state: FSMContext) -> N
         "====================",
         (f"Product: <b>{product_name}</b>" if get_current_locale() == "en" else f"المنتج: <b>{product_name}</b>"),
         (f"Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f"الكمية: <b>{qty}</b>"),
-        (f"Total: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f"الاجمالي: <b>{_fmt(total)}</b>"),
+        (f"Total: <b>{_fmt_money(total)}</b>" if get_current_locale() == "en" else f"الاجمالي: <b>{_fmt_money(total)}</b>"),
         (f"Your balance: <b>{_fmt(balance)}</b>" if get_current_locale() == "en" else f"رصيدك: <b>{_fmt(balance)}</b>") + warning,
         "====================",
         ("<b>Available methods:</b>" if get_current_locale() == "en" else "<b>الطرق المتاحة:</b>"),
@@ -346,13 +428,14 @@ async def supplier_buy_qty_manual(call: CallbackQuery, state: FSMContext) -> Non
         return
 
     max_qty = int(data.get("sb_max_qty", 0))
+    min_qty = int(data.get("sb_min_qty", 1) or 1)
 
     await state.set_state(SupplierBuy.waiting_manual_quantity)
 
     text = NL.join([
         ("<b>Enter custom quantity</b>" if get_current_locale() == "en" else "<b>ادخال كمية مخصصة</b>"),
         "====================",
-        (f"Maximum: <b>{max_qty}</b>" if get_current_locale() == "en" else f"الحد الاقصى: <b>{max_qty}</b>"),
+        (f"Between <b>{min_qty}</b> and <b>{max_qty}</b>" if get_current_locale() == "en" else f"بين <b>{min_qty}</b> و <b>{max_qty}</b>"),
         "",
         ("Send the required number:" if get_current_locale() == "en" else "ارسل الرقم المطلوب:"),
         "",
@@ -388,21 +471,20 @@ async def supplier_buy_qty_manual_receive(message: Message, state: FSMContext) -
     product_id = data.get("sb_product_id")
     supplier_id = int(data.get("sb_supplier_id", 0))
     max_qty = int(data.get("sb_max_qty", 0))
+    min_qty = int(data.get("sb_min_qty", 1) or 1)
 
     if not product_id:
         await state.clear()
         return
 
-    if qty < 1:
-        await message.answer("الكمية يجب ان تكون 1 على الاقل.")
-        return
-
-    if qty > max_qty:
-        await message.answer(f"الكمية المطلوبة غير متوفرة. الحد الاقصى: <b>{max_qty}</b>", parse_mode="HTML")
+    if qty < min_qty or qty > max_qty:
+        await message.answer(
+            f"الكمية يجب أن تكون بين <b>{min_qty}</b> و <b>{max_qty}</b>.",
+            parse_mode="HTML")
         return
 
     unit_price = Decimal(str(data.get("sb_unit_price", "0")))
-    total = (unit_price * qty).quantize(Decimal("0.01"))
+    total = _order_total(unit_price, qty, bool(data.get("sb_is_smm")))
 
     await state.update_data(sb_qty=qty, sb_total=str(total))
     await state.set_state(SupplierBuy.choosing_payment)
@@ -425,7 +507,7 @@ async def supplier_buy_qty_manual_receive(message: Message, state: FSMContext) -
         "====================",
         (f"Product: <b>{product_name}</b>" if get_current_locale() == "en" else f"المنتج: <b>{product_name}</b>"),
         (f"Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f"الكمية: <b>{qty}</b>"),
-        (f"Total: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f"الاجمالي: <b>{_fmt(total)}</b>"),
+        (f"Total: <b>{_fmt_money(total)}</b>" if get_current_locale() == "en" else f"الاجمالي: <b>{_fmt_money(total)}</b>"),
         (f"Your balance: <b>{_fmt(balance)}</b>" if get_current_locale() == "en" else f"رصيدك: <b>{_fmt(balance)}</b>") + warning,
         "====================",
         ("<b>Available methods:</b>" if get_current_locale() == "en" else "<b>الطرق المتاحة:</b>"),
@@ -462,7 +544,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
         return
 
     unit_price = Decimal(str(data.get("sb_unit_price", "0")))
-    total = (unit_price * qty).quantize(Decimal("0.01"))
+    total = _order_total(unit_price, qty, bool(data.get("sb_is_smm")))
     user_id = call.from_user.id
 
     try:
@@ -475,7 +557,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
                 await call.answer("الحساب غير موجود.", show_alert=True)
                 return
 
-            user_balance = Decimal(str(user.balance or 0)).quantize(Decimal("0.01"))
+            user_balance = Decimal(str(user.balance or 0))
             if user_balance < total:
                 await call.answer(f"Your balance is insufficient." if get_current_locale() == "en" else f"رصيدك غير كاف.", show_alert=True)
                 return
@@ -488,15 +570,16 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
                 await call.answer("المنتج غير موجود.", show_alert=True)
                 return
 
-            if not product.is_unlimited and int(product.stock or 0) < qty:
+            _smm = _is_smm_ext(getattr(product, "external_id", ""))
+            if not _smm and not product.is_unlimited and int(product.stock or 0) < qty:
                 await call.answer("الكمية لم تعد متوفرة.", show_alert=True)
                 return
 
-            # Deduct balance
-            user.balance = (user_balance - total).quantize(Decimal("0.01"))
+            # Deduct balance (sub-cent kept for SMM totals)
+            user.balance = user_balance - total
 
-            # Deduct stock
-            if not product.is_unlimited:
+            # Deduct stock (SMM quantity is a service count, not stock)
+            if not _smm and not product.is_unlimited:
                 product.stock = max(0, int(product.stock or 0) - qty)
 
             # Create order
@@ -507,7 +590,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
                 quantity=qty,
                 cost_price=product.cost_price,
                 selling_price=unit_price,
-                profit=(unit_price - Decimal(str(product.cost_price or 0))) * qty,
+                profit=(unit_price - _cost_unit(product)) * qty,
                 status="pending",
             )
             session.add(order)
@@ -552,7 +635,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
         f"اسم المورد الداخلي: <b>{supplier_internal_name}</b> (ID: {supplier_id})",
         f"المعرّف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
-        f"الاجمالي: <b>{_fmt(total)}</b>",
+        f"الاجمالي: <b>{_fmt_money(total)}</b>",
         f"طريقة الدفع: <b>رصيد البوت</b>",
         "====================",
         supplier_note,
@@ -594,7 +677,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
         "====================",
         f"المنتج: <b>{product_name}</b>",
         f"الكمية: <b>{qty}</b>",
-        f"الاجمالي: <b>{_fmt(total)}</b>",
+        f"الاجمالي: <b>{_fmt_money(total)}</b>",
         f"رقم الطلب: <code>#{order_id}</code>",
         f"رصيدك الجديد: <b>{_fmt(new_balance)}</b>",
         "====================",
@@ -639,7 +722,7 @@ async def supplier_buy_wallet(call: CallbackQuery, state: FSMContext) -> None:
             return
 
     unit_price = Decimal(str(data.get("sb_unit_price", "0")))
-    total = (unit_price * qty).quantize(Decimal("0.01"))
+    total = _order_total(unit_price, qty, bool(data.get("sb_is_smm")))
 
     supplier_id = int(data.get("sb_supplier_id", 0))
     await state.update_data(sb_payment_method_id=pm.id, sb_payment_method_name=pm.name)
@@ -665,7 +748,7 @@ async def supplier_buy_wallet(call: CallbackQuery, state: FSMContext) -> None:
     text = NL.join([
         f"<b>{_pm_display_name(pm)}</b>",
         "====================",
-        (f"Amount due: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f"المبلغ المطلوب: <b>{_fmt(total)}</b>"),
+        (f"Amount due: <b>{_fmt_money(total)}</b>" if get_current_locale() == "en" else f"المبلغ المطلوب: <b>{_fmt_money(total)}</b>"),
         "",
         *_notice_lines,
         ("<b>Account details:</b>" if get_current_locale() == "en" else "<b>بيانات الحساب:</b>"),
@@ -714,8 +797,10 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
                 return
             supplier = await session.get(Supplier, int(supplier_id))
 
-            unit_price = Decimal(str(product.selling_price or 0)).quantize(Decimal("0.01"))
-            total = (unit_price * int(qty)).quantize(Decimal("0.01"))
+            unit_price = _unit_price(product)
+            total = _order_total(
+                unit_price, int(qty),
+                _is_smm_ext(getattr(product, "external_id", "")))
 
             order = SupplierOrder(
                 supplier_id=int(supplier_id),
@@ -724,7 +809,7 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
                 quantity=int(qty),
                 cost_price=product.cost_price,
                 selling_price=unit_price,
-                profit=(unit_price - Decimal(str(product.cost_price or 0))) * int(qty),
+                profit=(unit_price - _cost_unit(product)) * int(qty),
                 status="pending",
                 response_data={
                     "payment_method": "wallet",
@@ -766,7 +851,7 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
         f"اسم المورد الداخلي: <b>{supplier_internal_name}</b> (ID: {supplier_id})",
         f"المعرف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
-        f"الاجمالي: <b>{_fmt(total)}</b>",
+        f"الاجمالي: <b>{_fmt_money(total)}</b>",
         f"طريقة الدفع: <b>{payment_method_name}</b> (تحويل يدوي - بانتظار مراجعة السند)",
         "====================",
         supplier_note,
@@ -815,7 +900,7 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
             "",
             (f" Product: <b>{product_name}</b>" if get_current_locale() == "en" else f" المنتج: <b>{product_name}</b>"),
             (f" Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f" الكمية: <b>{qty}</b>"),
-            (f" Total: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f" الاجمالي: <b>{_fmt(total)}</b>"),
+            (f" Total: <b>{_fmt_money(total)}</b>" if get_current_locale() == "en" else f" الاجمالي: <b>{_fmt_money(total)}</b>"),
             (f" Order number: <code>#{order_id}</code>" if get_current_locale() == "en" else f" رقم الطلب: <code>#{order_id}</code>"),
             "",
             (" <i>The transfer will be reviewed, then the product details will be sent to you soon.</i>" if get_current_locale() == "en" else " <i>سيتم مراجعة الحوالة ثم ارسال تفاصيل المنتج اليك قريبا.</i>"),
@@ -857,7 +942,7 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
         )
         return
     unit_price = Decimal(str(data.get("sb_unit_price", "0")))
-    total = (unit_price * int(qty)).quantize(Decimal("0.01"))
+    total = _order_total(unit_price, int(qty), bool(data.get("sb_is_smm")))
     try:
         async with Database().session() as session:
             await session.run_sync(
@@ -920,8 +1005,10 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
                 await state.clear()
                 return
             supplier = await session.get(Supplier, int(supplier_id))
-            unit_price = Decimal(str(product.selling_price or 0)).quantize(Decimal("0.01"))
-            total = (unit_price * int(qty)).quantize(Decimal("0.01"))
+            unit_price = _unit_price(product)
+            total = _order_total(
+                unit_price, int(qty),
+                _is_smm_ext(getattr(product, "external_id", "")))
             order = SupplierOrder(
                 supplier_id=int(supplier_id),
                 user_id=user_id,
@@ -929,7 +1016,7 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
                 quantity=int(qty),
                 cost_price=product.cost_price,
                 selling_price=unit_price,
-                profit=(unit_price - Decimal(str(product.cost_price or 0))) * int(qty),
+                profit=(unit_price - _cost_unit(product)) * int(qty),
                 status="pending",
                 response_data={
                     "payment_method": "txid",
@@ -969,7 +1056,7 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
         f"اسم المورد الداخلي: <b>{supplier_internal_name}</b> (ID: {supplier_id})",
         f"المعرف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
-        f"الاجمالي: <b>{_fmt(total)}</b>",
+        f"الاجمالي: <b>{_fmt_money(total)}</b>",
         f"طريقة الدفع: <b>{payment_method_name}</b> (تحقق تلقائي - TxID: <code>{txid}</code>)",
         "====================",
         supplier_note,
@@ -1013,7 +1100,7 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
             "",
             (f" Product: <b>{product_name}</b>" if get_current_locale() == "en" else f" المنتج: <b>{product_name}</b>"),
             (f" Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f" الكمية: <b>{qty}</b>"),
-            (f" Total: <b>{_fmt(total)}</b>" if get_current_locale() == "en" else f" الاجمالي: <b>{_fmt(total)}</b>"),
+            (f" Total: <b>{_fmt_money(total)}</b>" if get_current_locale() == "en" else f" الاجمالي: <b>{_fmt_money(total)}</b>"),
             (f" Order number: <code>#{order_id}</code>" if get_current_locale() == "en" else f" رقم الطلب: <code>#{order_id}</code>"),
             "",
             " <i>تم تأكيد الدفع تلقائيا. سيتم ارسال تفاصيل المنتج اليك قريبا.</i>",
