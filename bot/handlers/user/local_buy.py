@@ -316,7 +316,6 @@ async def insufficient_balance_handler(call: CallbackQuery, state: FSMContext) -
     )
 
 
-@router.callback_query(F.data.startswith("lb_pay_balance:"), LocalBuy.choosing_payment)
 async def _notify_admins_local_balance(call, order_id, sub_name, qty, total, user_id, delivery_type, invite_field):
     """Notify admins about a balance-paid local invite/manual order.
 
@@ -360,6 +359,7 @@ async def _notify_admins_local_balance(call, order_id, sub_name, qty, total, use
     except Exception as _e:
         logger.warning("Balance admin notify failed: %s", _e)
 
+@router.callback_query(F.data.startswith("lb_pay_balance:"), LocalBuy.choosing_payment)
 async def payment_balance_handler(call: CallbackQuery, state: FSMContext) -> None:
     await _safe_answer(call)
     try:
