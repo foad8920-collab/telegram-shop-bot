@@ -4072,7 +4072,9 @@ async def shop_buy_supplier(request: Request):
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
-        rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
+        if not str(product_external_id or "").startswith("smm-"):
+            if not str(product_external_id or "").startswith("smm-"):
+                rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
     except Exception:
@@ -4505,7 +4507,9 @@ async def shop_buy_supplier_txid(request: Request):
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
-        rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
+        if not str(product_external_id or "").startswith("smm-"):
+            if not str(product_external_id or "").startswith("smm-"):
+                rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
     except Exception:
@@ -4815,7 +4819,9 @@ async def shop_buy_supplier_photo(request: Request):
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"), style="primary")])
-        rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}", style="success")])
+        if not str(product_external_id or "").startswith("smm-"):
+            if not str(product_external_id or "").startswith("smm-"):
+                rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}", style="success")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}", style="danger")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
     except Exception:
@@ -4828,7 +4834,8 @@ async def shop_buy_supplier_photo(request: Request):
             bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
             if bot_handle:
                 rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
-            rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
+            if not str(product_external_id or "").startswith("smm-"):
+                rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
             rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
             keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
         except Exception:
@@ -4975,6 +4982,49 @@ def _expiry_estimate(name, created_at):
         return None
 
 
+def _smm_order_progress(order, product):
+    """Customer SMM progress dict for orders page, or None."""
+    if not (product is not None
+            and str(getattr(product, "external_id", "") or "").startswith("smm-")):
+        return None
+    from bot.misc.services.smm_progress import stored_progress
+    prog = stored_progress(order)
+    return {
+        "started": bool(order.external_order_id),
+        "progress": prog,
+    }
+
+
+async def shop_order_smm_refresh(request: Request):
+    """POST /shop/orders/supplier/{id}/smm-refresh — own orders only."""
+    auth = _shop_auth(request)
+    if auth is None:
+        return JSONResponse({"ok": False, "error": "سجل الدخول أولاً."},
+                            status_code=401)
+    try:
+        order_id = int(request.path_params["order_id"])
+    except (KeyError, TypeError, ValueError):
+        return JSONResponse({"ok": False, "error": "طلب غير صالح."},
+                            status_code=400)
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None or order.user_id != auth["telegram_id"]:
+            return JSONResponse({"ok": False, "error": "الطلب غير موجود."},
+                                status_code=404)
+        product = await session.get(SupplierProduct, order.product_id)
+        if not (product is not None
+                and str(product.external_id or "").startswith("smm-")):
+            return JSONResponse({"ok": False, "error": "لا توجد متابعة لهذا الطلب."},
+                                status_code=400)
+    from bot.misc.services.smm_progress import refresh_smm_progress
+    prog, error, limited = await refresh_smm_progress(
+        order_id, bot=_shop_bot)
+    if error and not prog:
+        return JSONResponse({"ok": False, "error": error}, status_code=502)
+    return JSONResponse({"ok": True, "progress": prog, "limited": limited,
+                         "error": error})
+
+
 async def shop_orders(request: Request):
     """Real orders page: local + supplier orders, newest first."""
     auth = _shop_auth(request)
@@ -5096,6 +5146,7 @@ async def shop_orders(request: Request):
                 "expiry": (_expiry_estimate(p.name, o.created_at)
                            if p is not None and content else None),
                 "customer_data": None,
+                "smm": _smm_order_progress(o, p),
                 "error": o.error_message,
                 "time": _fmt_dt(o.created_at),
                 "ts": o.created_at,
@@ -6396,6 +6447,7 @@ shop_routes = [
     Route("/shop/wallet/topup-txid", shop_wallet_topup_txid, methods=["POST"]),
     Route("/shop/wallet/topup-photo", shop_wallet_topup_photo, methods=["POST"]),
     Route("/shop/orders", shop_orders, methods=["GET", "HEAD"]),
+    Route("/shop/orders/supplier/{order_id:int}/smm-refresh", shop_order_smm_refresh, methods=["POST"]),
     Route("/shop/support", shop_support, methods=["GET", "HEAD"]),
     Route("/shop/support/send", shop_support_send, methods=["POST"]),
     Route("/shop/support/send-image", shop_support_send_image, methods=["POST"]),

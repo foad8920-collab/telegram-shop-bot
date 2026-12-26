@@ -15,6 +15,10 @@
 .order-card.waiting{border-inline-start:4px solid var(--gold)}
 .order-card.failed{border-inline-start:4px solid var(--red)}
 .order-actions{display:flex;gap:8px;flex-wrap:wrap}.order-actions .btn{min-height:44px;display:inline-flex;align-items:center}
+.smm-box{background:var(--card);border:1px solid var(--card-border);border-radius:10px;padding:10px 12px;margin:8px 0}
+.smm-bar{height:12px;border-radius:8px;background:rgba(255,255,255,.12);overflow:hidden;margin:8px 0}
+.smm-fill{height:100%;background:var(--green,#2c9e5f);border-radius:8px}
+.smm-refresh{min-height:44px;width:100%}
 </style>
 <h1>طلباتي</h1>
 {% if bought_id %}
@@ -41,6 +45,25 @@
     {% if o.product_url %}<a class="btn" href="{{ o.product_url }}">🔄 تجديد / شراء مرة أخرى</a>{% endif %}
     {% if o.track_url %}<button type="button" class="btn ghost" data-copy="{{ o.track_url }}" data-mon="نسخ رابط التتبع">🔗 نسخ رابط تتبع الطلب</button>{% endif %}
   </p>
+  {% if o.smm %}
+  <div class="smm-box" data-smm-order="{{ o.id }}">
+    <b>📊 متابعة التنفيذ</b>
+    {% if not o.smm.started %}
+    <p>طلبك قيد المراجعة، وستبدأ المتابعة بعد بدء التنفيذ.</p>
+    {% elif o.smm.progress %}
+    <p class="smm-status">الحالة: <b>{{ o.smm.progress.status_ar }}</b></p>
+    <div class="smm-bar"><div class="smm-fill" style="width:{{ o.smm.progress.percent }}%"></div></div>
+    <p class="smm-nums">تم {{ o.smm.progress.done }} من {{ o.smm.progress.quantity }} ({{ o.smm.progress.percent }}٪) — المتبقي {{ o.smm.progress.remains }}</p>
+    {% if o.smm.progress.status == "partial" %}<p>اكتمل التنفيذ جزئياً عند المورد — تواصل مع الدعم إن احتجت مساعدة.</p>{% endif %}
+    {% if o.smm.progress.status == "cancelled" %}<p>أُلغي التنفيذ عند المورد — تواصل مع الدعم لمتابعة طلبك.</p>{% endif %}
+    {% else %}
+    <p class="smm-status">التنفيذ بدأ — اضغط تحديث الحالة لعرض التقدم.</p>
+    <div class="smm-bar"><div class="smm-fill" style="width:0%"></div></div>
+    <p class="smm-nums"></p>
+    {% endif %}
+    {% if o.smm.started %}<button type="button" class="btn smm-refresh">🔄 تحديث الحالة</button>{% endif %}
+  </div>
+  {% endif %}
   {% if o.delivered %}
   <p>بيانات التسليم:</p>
   <div class="delivered-box">{{ o.delivered }}</div>
@@ -72,5 +95,33 @@
     if (!typed) { var u = new URL(location.href); u.searchParams.set("auto", "1"); location.href = u.toString(); }
   }, 30000);
 })();
+</script>
+
+<script>
+document.querySelectorAll('[data-smm-order]').forEach(function (box) {
+  var btn = box.querySelector('.smm-refresh');
+  if (!btn) return;
+  btn.addEventListener('click', function () {
+    btn.disabled = true; btn.textContent = '⏳ جارٍ التحديث...';
+    fetch('/shop/orders/supplier/' + box.getAttribute('data-smm-order') + '/smm-refresh', {method: 'POST'})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ok && d.progress) {
+          var p = d.progress;
+          var st = box.querySelector('.smm-status');
+          if (st) st.innerHTML = 'الحالة: <b></b>', st.querySelector('b').textContent = p.status_ar;
+          var fill = box.querySelector('.smm-fill');
+          if (fill) fill.style.width = p.percent + '%';
+          var nums = box.querySelector('.smm-nums');
+          if (nums) nums.textContent = 'تم ' + p.done + ' من ' + p.quantity + ' (' + p.percent + '٪) — المتبقي ' + p.remains;
+          btn.textContent = d.limited ? 'الحالة محدثة قبل قليل ✅' : '🔄 تحديث الحالة';
+        } else {
+          btn.textContent = (d && d.error) || 'تعذر التحديث، حاول لاحقاً';
+        }
+      })
+      .catch(function () { btn.textContent = 'تعذر التحديث، حاول لاحقاً'; })
+      .finally(function () { btn.disabled = false; });
+  });
+});
 </script>
 {% endblock %}

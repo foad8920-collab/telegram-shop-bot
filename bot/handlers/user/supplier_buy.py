@@ -725,13 +725,14 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
         admin_kb_rows.append([InlineKeyboardButton(text=chr(0x1F6D2) + " شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
     if supplier_telegram_bot:
         admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
-    admin_kb_rows.append([
-        InlineKeyboardButton(
-            text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
-            callback_data=f"sb_send_content:{order_id}",
-            style="success",
-        ),
-    ])
+    if not str(product_external_id or "").startswith("smm-"):
+        admin_kb_rows.append([
+            InlineKeyboardButton(
+                text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
+                callback_data=f"sb_send_content:{order_id}",
+                style="success",
+            ),
+        ])
     admin_kb_rows.append([
         InlineKeyboardButton(
             text=chr(0x274C) + " رفض الطلب",
@@ -946,13 +947,14 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
         admin_kb_rows.append([InlineKeyboardButton(text=chr(0x1F6D2) + " شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
     if supplier_telegram_bot:
         admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
-    admin_kb_rows.append([
-        InlineKeyboardButton(
-            text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
-            callback_data=f"sb_send_content:{order_id}",
-            style="success",
-        ),
-    ])
+    if not str(product_external_id or "").startswith("smm-"):
+        admin_kb_rows.append([
+            InlineKeyboardButton(
+                text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
+                callback_data=f"sb_send_content:{order_id}",
+                style="success",
+            ),
+        ])
     admin_kb_rows.append([
         InlineKeyboardButton(
             text=chr(0x274C) + " رفض الطلب",
@@ -1153,13 +1155,14 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
         admin_kb_rows.append([InlineKeyboardButton(text=chr(0x1F6D2) + " شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
     if supplier_telegram_bot:
         admin_kb_rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{supplier_telegram_bot}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{supplier_telegram_bot}"), style="primary")])
-    admin_kb_rows.append([
-        InlineKeyboardButton(
-            text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
-            callback_data=f"sb_send_content:{order_id}",
-            style="success",
-        ),
-    ])
+    if not str(product_external_id or "").startswith("smm-"):
+        admin_kb_rows.append([
+            InlineKeyboardButton(
+                text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
+                callback_data=f"sb_send_content:{order_id}",
+                style="success",
+            ),
+        ])
     admin_kb_rows.append([
         InlineKeyboardButton(
             text=chr(0x274C) + " رفض الطلب",

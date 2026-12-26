@@ -1432,7 +1432,8 @@ def _autobuy_validate(order, product):
 
 
 def _autobuy_result_markup(order_id, section):
-    rows = [[InlineKeyboardButton(
+    # SMM has no content to send: customer tracks progress himself.
+    rows = [] if section == "smm" else [[InlineKeyboardButton(
         text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
         callback_data=f"sb_send_content:{order_id}", style="success")]]
     label = "📩 جلب الكود" if section in ("sms", "tg") else "📊 متابعة الحالة"
@@ -1682,15 +1683,19 @@ async def supplier_autobuy_status(call: CallbackQuery) -> None:
             f"السبب: {html.escape(error_text)}"]), parse_mode="HTML",
             reply_markup=_autobuy_result_markup(order_id, section))
         return
-    async with Database().session() as session:
-        fresh = await session.get(SupplierOrder, order_id)
-        if fresh is not None:
-            saved = dict(fresh.response_data) if isinstance(
-                fresh.response_data, dict) else {}
-            saved["status_check"] = data
-            saved["status_checked_at"] = datetime.now(timezone.utc).isoformat()
-            fresh.response_data = saved
-            await session.commit()
+    if section == "smm":
+        from bot.misc.services.smm_progress import refresh_smm_progress
+        await refresh_smm_progress(order_id, bot=call.bot, force=True)
+    else:
+        async with Database().session() as session:
+            fresh = await session.get(SupplierOrder, order_id)
+            if fresh is not None:
+                saved = dict(fresh.response_data) if isinstance(
+                    fresh.response_data, dict) else {}
+                saved["status_check"] = data
+                saved["status_checked_at"] = datetime.now(timezone.utc).isoformat()
+                fresh.response_data = saved
+                await session.commit()
     await call.message.answer(NL.join([
         f"<b>حالة الطلب #{order_id} عند المورد</b>",
         _autobuy_status_text(data)]), parse_mode="HTML",

@@ -444,12 +444,87 @@ async def my_order_details(call: CallbackQuery, state: FSMContext) -> None:
         await call.answer(("Order not found." if get_current_locale() == "en" else "الطلب غير موجود."), show_alert=True)
         return
 
-    markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=(chr(0x1F519) + " Back" if get_current_locale() == "en" else chr(0x1F519) + " رجوع"), callback_data=back_cb, style="primary")],
-    ])
+    rows = []
+    if source == "supplier" and await _is_smm_order(order_id, user_id):
+        rows.append([InlineKeyboardButton(
+            text="🔄 تحديث الحالة",
+            callback_data=f"smm_refresh:{order_id}", style="success")])
+    rows.append([InlineKeyboardButton(text=(chr(0x1F519) + " Back" if get_current_locale() == "en" else chr(0x1F519) + " رجوع"), callback_data=back_cb, style="primary")])
+    markup = InlineKeyboardMarkup(inline_keyboard=rows)
 
     try:
         await call.message.edit_text(text, parse_mode="HTML", reply_markup=markup)
+    except TelegramBadRequest:
+        pass
+
+
+async def _is_smm_order(order_id, user_id) -> bool:
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None or order.user_id != user_id or not order.external_order_id:
+            return False
+        prod = await session.get(SupplierProduct, order.product_id)
+        return bool(prod and str(prod.external_id or "").startswith("smm-"))
+
+
+def _smm_progress_lines(order, prod) -> list:
+    if not (prod and str(prod.external_id or "").startswith("smm-")):
+        return []
+    from bot.misc.services.smm_progress import stored_progress
+    prog = stored_progress(order)
+    lines = ["", "<b>📊 متابعة التنفيذ</b>"]
+    if not order.external_order_id:
+        lines.append("طلبك قيد المراجعة، وستبدأ المتابعة بعد بدء التنفيذ.")
+        return lines
+    if not prog:
+        lines.append("التنفيذ بدأ — اضغط «🔄 تحديث الحالة» لعرض التقدم.")
+        return lines
+    lines += [
+        f"الحالة: <b>{prog.get('status_ar') or 'قيد التنفيذ'}</b>",
+        f"تم: <b>{prog.get('done', 0)}</b> من <b>{prog.get('quantity', order.quantity)}</b>"
+        f" ({prog.get('percent', 0)}٪)",
+        f"المتبقي: <b>{prog.get('remains', 0)}</b>",
+    ]
+    if prog.get("status") == "partial":
+        lines.append("اكتمل التنفيذ جزئياً عند المورد — تواصل مع الدعم إن احتجت مساعدة.")
+    elif prog.get("status") == "cancelled":
+        lines.append("أُلغي التنفيذ عند المورد — تواصل مع الدعم لمتابعة طلبك.")
+    return lines
+
+
+@router.callback_query(F.data.startswith("smm_refresh:"))
+async def smm_refresh_handler(call: CallbackQuery, state: FSMContext) -> None:
+    try:
+        order_id = int(call.data.split(":", 1)[1])
+    except (IndexError, ValueError):
+        await call.answer("بيانات غير صالحة.", show_alert=True)
+        return
+    if not await _is_smm_order(order_id, call.from_user.id):
+        await call.answer("الطلب غير موجود.", show_alert=True)
+        return
+    from bot.misc.services.smm_progress import refresh_smm_progress
+    _prog, error, limited = await refresh_smm_progress(
+        order_id, bot=call.bot)
+    if limited:
+        await call.answer("الحالة محدثة قبل قليل، انتظر دقيقة ثم حدّث.",
+                          show_alert=True)
+    elif error:
+        await call.answer(error, show_alert=True)
+    else:
+        await call.answer("تم تحديث الحالة ✅")
+    text, back_cb = await _order_details_supplier(order_id, call.from_user.id)
+    if text is None:
+        return
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔄 تحديث الحالة",
+                              callback_data=f"smm_refresh:{order_id}",
+                              style="success")],
+        [InlineKeyboardButton(text=chr(0x1F519) + " رجوع",
+                              callback_data=back_cb, style="primary")],
+    ])
+    try:
+        await call.message.edit_text(text, parse_mode="HTML",
+                                     reply_markup=markup)
     except TelegramBadRequest:
         pass
 
@@ -472,6 +547,7 @@ async def _order_details_supplier(order_id: int, user_id: int):
         "====================",
     ]
 
+    lines += _smm_progress_lines(order, prod)
     if order.status == "completed":
         lines.append((f"{chr(0x2705)} <b>Delivered</b>" if get_current_locale() == "en" else f"{chr(0x2705)} <b>تم التسليم</b>"))
         content = None
