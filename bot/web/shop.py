@@ -3207,10 +3207,10 @@ async def _wallet_methods(session):
         _rest = account_info_rest_lines(m.account_info or "", value)
         _rows = []
         _seen = set()
-        if value:
+        if value and kind != "photo":
             _rows.append({"label": "", "value": value})
             _seen.add(value)
-        for _line in _rest:
+        for _line in ((m.account_info or "").splitlines() if kind == "photo" else _rest):
             _nums = re.findall(
                 r"T[1-9A-HJ-NP-Za-km-z]{33}|\d{6,}", _line)
             if not _nums:

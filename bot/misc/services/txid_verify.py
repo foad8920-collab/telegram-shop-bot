@@ -468,7 +468,7 @@ def compose_accounts_text(accounts) -> str:
         holder = str(getattr(a, "holder_name", "") or "").strip()
         if not label or not number:
             continue
-        block = f"{label}: {number}"
+        block = f"{label}\n{number}"
         if holder:
             block += f"\n👤 الاسم: {holder}"
         blocks.append(block)
