@@ -18,7 +18,7 @@
 .wl-chips button{flex:0 0 auto;min-height:40px;border:0;border-radius:999px;background:var(--wl-chip);color:var(--wl-mut);font:inherit;font-size:13px;font-weight:800;padding:8px 15px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .wl-chips button.on{background:var(--wl-chip-on);color:var(--wl-accent)}
 .wl-dot{width:10px;height:10px;border-radius:50%;flex:0 0 10px}
-.wl-list{max-height:min(66dvh,640px);overflow-y:auto}
+.wl-list{max-height:min(66vh,640px);max-height:min(66dvh,640px);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin}
 .wl-row{display:flex;gap:12px;align-items:center;width:100%;padding:11px 14px;color:var(--wl-tx);text-decoration:none;min-height:72px}
 .wl-row:hover{background:rgba(0,168,132,.09)}
 .wl-ava{width:52px;height:52px;border-radius:50%;flex:0 0 52px;display:grid;place-items:center;color:#fff;font-weight:900;font-size:21px}
@@ -33,6 +33,8 @@
 .wl-line2{display:flex;align-items:center;gap:7px;margin-top:2px}
 .wl-last{flex:1;min-width:0;font-size:13.5px;color:var(--wl-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wl-last.blocked{color:var(--wl-red);font-weight:800}
+.wl-presence{display:block;margin-top:2px;font-size:11.5px;color:var(--wl-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wl-presence.on{color:var(--wl-accent);font-weight:800}
 .wl-ticks{display:inline-flex;align-items:center;flex:0 0 auto;color:var(--wl-tick)}
 .wl-ticks.grey{color:var(--wl-mut)}
 .wl-ticks svg{display:block}
@@ -41,16 +43,16 @@
 .wl-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
 .wl-tag{font-size:11.5px;font-weight:800;border-radius:999px;padding:2.5px 9px;border:1px solid}
 .wl-empty{text-align:center;color:var(--wl-mut);padding:48px 16px;font-size:14.5px;line-height:1.9}
-.wl-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.58);z-index:90;align-items:flex-end;justify-content:center}
+.wl-overlay{display:none;position:fixed;inset:0;height:100vh;height:100dvh;background:rgba(0,0,0,.58);z-index:90;align-items:flex-end;justify-content:center;box-sizing:border-box;padding-top:10px}
 .wl-overlay.open{display:flex}
-.wl-sheet{box-sizing:border-box;max-width:min(560px,100vw);background:var(--card);color:var(--text);width:100%;max-width:560px;max-height:94dvh;overflow-y:auto;border-radius:24px 24px 0 0;padding:21px 19px 19px;font-family:Cairo,system-ui,Tahoma,Arial,sans-serif}
-.wl-sheet h3{margin:0 0 5px;font-size:19px}
+.wl-sheet{box-sizing:border-box;background:var(--card);color:var(--text);width:100%;max-width:min(560px,100vw);max-height:calc(100vh - 10px);max-height:calc(100dvh - 10px);overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;border-radius:24px 24px 0 0;padding:21px 19px calc(19px + env(safe-area-inset-bottom,0px));font-family:Cairo,system-ui,Tahoma,Arial,sans-serif}
+.wl-sheet h3{margin:0 0 5px;font-size:19px;position:sticky;top:-21px;background:var(--card);padding:21px 0 6px;margin-top:-21px;z-index:2}
 .wl-sheet p{margin:0 0 14px;color:var(--muted);font-size:13.5px;line-height:1.7}
 .wl-labrow{display:flex;align-items:center;gap:11px;padding:10px 2px;border-bottom:1px solid var(--card-border)}
 .wl-labname{flex:1;font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px;min-width:0}
 .wl-labcount{font-size:12.5px;color:var(--muted)}
 .wl-del,.wl-edit{width:42px;height:42px;flex:0 0 42px;border:0;background:transparent;font-size:17px;cursor:pointer;border-radius:50%}
-#wlLabRows{max-height:36dvh;overflow-y:auto;overflow-x:hidden}
+#wlLabRows{max-height:36vh;max-height:36dvh;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin}
 .wl-labname{min-width:0;overflow-wrap:anywhere}
 .wl-label{font-size:13px;font-weight:900;color:var(--muted);margin:16px 0 9px}
 .wl-newname{box-sizing:border-box;width:100%;height:50px;border:1.5px solid var(--card-border);outline:0;border-radius:14px;background:var(--bg);color:var(--text);font:inherit;font-size:15px;padding:0 16px}
@@ -67,7 +69,7 @@
 .wl-create{border:0;background:#00a884;color:#fff}
 @media (max-width:600px){
   .wl{border-radius:18px}
-  .wl-list{max-height:62dvh}
+  .wl-list{max-height:58vh;max-height:58dvh}
   .wl-title{font-size:21px}
 }
 @media (prefers-reduced-motion:reduce){.wl *{transition:none!important;animation:none!important}}
@@ -241,6 +243,11 @@
         (c.unread && !c.block
           ? '<span class="wl-badge">' + c.unread + "</span>" : "") +
         "</span>" +
+        (!c.block && !typing && c.presence && c.presence.text
+          ? '<span class="wl-presence' +
+            (c.presence.online ? " on" : "") + '">' +
+            esc(c.presence.text) + "</span>"
+          : "") +
         (c.label_ids.length
           ? '<span class="wl-tags">' + c.label_ids.map(tagHtml).join("") +
             "</span>"
@@ -403,6 +410,11 @@
     resetLabelForm();
     renderSheet();
   });
+  // Keep the new-label field visible above the mobile keyboard.
+  document.getElementById("wlNewLabel").addEventListener("focus", function () {
+    var el = this;
+    setTimeout(function () { el.scrollIntoView({block: "center"}); }, 300);
+  });
   document.getElementById("wlLabelClose").addEventListener("click", function () {
     overlay.className = "wl-overlay";
   });
@@ -448,7 +460,8 @@
           var p = d.presence[String(c.user_id)] ||
                   {online: false, typing: false, text: ""};
           var old = c.presence || {};
-          if (old.online !== p.online || old.typing !== p.typing) {
+          if (old.online !== p.online || old.typing !== p.typing ||
+              old.text !== p.text) {
             changed = true;
           }
           c.presence = p;

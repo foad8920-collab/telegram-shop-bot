@@ -6487,42 +6487,42 @@ def _parse_support_uid(raw):
     return uid or None
 
 
-def _presence_last_seen_text(age):
-    if age is None:
+_AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+              "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر",
+              "ديسمبر"]
+
+
+def _presence_when_text(dt, now, prefix):
+    """'آخر ظهور/نشاط اليوم 10:35 مساءً' in Riyadh 12-hour time;
+    أمس for yesterday, full Arabic date (with clock) when older.
+    Empty string when there is no real timestamp to claim."""
+    if dt is None:
         return ""
-    if age < 90:
-        return "آخر ظهور قبل لحظات"
-    mins = int(age // 60)
-    if mins < 60:
-        if mins == 1:
-            return "آخر ظهور قبل دقيقة"
-        if mins == 2:
-            return "آخر ظهور قبل دقيقتين"
-        if mins <= 10:
-            return f"آخر ظهور قبل {mins} دقائق"
-        return f"آخر ظهور قبل {mins} دقيقة"
-    hours = int(age // 3600)
-    if hours < 24:
-        if hours == 1:
-            return "آخر ظهور قبل ساعة"
-        if hours == 2:
-            return "آخر ظهور قبل ساعتين"
-        if hours <= 10:
-            return f"آخر ظهور قبل {hours} ساعات"
-        return f"آخر ظهور قبل {hours} ساعة"
-    days = int(age // 86400)
-    if days == 1:
-        return "آخر ظهور أمس"
-    if days == 2:
-        return "آخر ظهور قبل يومين"
-    if days <= 30:
-        return f"آخر ظهور قبل {days} أيام"
-    return "آخر ظهور منذ مدة طويلة"
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    riyadh = timezone(timedelta(hours=3))
+    local = dt.astimezone(riyadh)
+    today = now.astimezone(riyadh).date()
+    suffix = "صباحاً" if local.hour < 12 else "مساءً"
+    clock = f"{local.hour % 12 or 12}:{local.minute:02d} {suffix}"
+    if local.date() == today:
+        return f"{prefix} اليوم {clock}"
+    if local.date() == today - timedelta(days=1):
+        return f"{prefix} أمس {clock}"
+    # Older than yesterday: date only, so the line fits a phone
+    # header on one line without truncation.
+    return f"{prefix} {local.day} {_AR_MONTHS[local.month - 1]} {local.year}"
 
 
 def _presence_state(last_seen=None, typing_until=None, is_online=0,
-                    now=None):
-    """Pure presence state: online / typing / Arabic status text."""
+                    now=None, fallback_activity=None):
+    """Pure presence state: online / typing / Arabic status text.
+
+    No presence row (customer never opened the chat since v208, or
+    an old chat): fall back to the last real activity (their last
+    message) as honest 'آخر نشاط ...', never the user id. With no
+    activity either, text stays empty and the page shows a neutral
+    label instead of inventing a last-seen."""
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
@@ -6543,15 +6543,41 @@ def _presence_state(last_seen=None, typing_until=None, is_online=0,
         typing_until > now
     if typing:
         online = True
-    text = "متصل الآن" if online else _presence_last_seen_text(age)
+    if online:
+        text = "متصل الآن"
+    elif last_seen is not None:
+        text = _presence_when_text(last_seen, now, "آخر ظهور")
+    else:
+        text = _presence_when_text(_aware(fallback_activity), now,
+                                   "آخر نشاط")
     return {"online": online, "typing": typing, "text": text}
 
 
-def _presence_offline():
-    return {"online": False, "typing": False, "text": ""}
+def _presence_offline(fallback_activity=None, now=None):
+    return _presence_state(now=now,
+                           fallback_activity=fallback_activity)
 
 
-async def _presence_row(session, actor, user_id):
+async def _support_last_activity(session, user_id, sender):
+    """Last real message time from that sender, or None."""
+    await _ensure_site_tables(session)
+    row = (await session.execute(text(
+        "SELECT MAX(created_at) FROM site_support_messages "
+        "WHERE user_id = :u AND sender = :s"),
+        {"u": int(user_id), "s": sender})).first()
+    return row[0] if row else None
+
+
+async def _support_last_customer_activity_map(session):
+    await _ensure_site_tables(session)
+    rows = (await session.execute(text(
+        "SELECT user_id, MAX(created_at) FROM site_support_messages "
+        "WHERE sender = 'customer' GROUP BY user_id"))).all()
+    return {int(r[0]): r[1] for r in rows}
+
+
+async def _presence_row(session, actor, user_id,
+                        fallback_activity=None):
     await _ensure_site_tables(session)
     row = (await session.execute(text(
         "SELECT last_seen, typing_until, is_online "
@@ -6559,8 +6585,9 @@ async def _presence_row(session, actor, user_id):
         "WHERE actor = :a AND user_id = :u"),
         {"a": actor, "u": int(user_id)})).first()
     if row is None:
-        return _presence_offline()
-    return _presence_state(row[0], row[1], row[2])
+        return _presence_offline(fallback_activity)
+    return _presence_state(row[0], row[1], row[2],
+                           fallback_activity=fallback_activity)
 
 
 async def _presence_touch(session, actor, user_id, typing=None,
@@ -6602,13 +6629,19 @@ async def _presence_clear_typing(session, actor, user_id):
         {"a": actor, "u": int(user_id)})
 
 
-async def _presence_customer_map(session):
-    """{user_id: state} for every customer who ever opened support."""
+async def _presence_customer_map(session, fallback_map=None):
+    """{user_id: state}; customers with no presence row fall back
+    to their last message as 'آخر نشاط ...' (never the user id)."""
     await _ensure_site_tables(session)
     rows = (await session.execute(text(
         "SELECT user_id, last_seen, typing_until, is_online "
         "FROM site_support_presence WHERE actor = 'customer'"))).all()
-    return {int(r[0]): _presence_state(r[1], r[2], r[3]) for r in rows}
+    states = {int(r[0]): _presence_state(r[1], r[2], r[3])
+              for r in rows}
+    for uid, activity in (fallback_map or {}).items():
+        if int(uid) not in states:
+            states[int(uid)] = _presence_offline(activity)
+    return states
 
 def _support_label_clean(name, icon, color):
     """Validate an admin label; returns (name, icon, color) or None.
@@ -6838,13 +6871,15 @@ async def _support_conversations(session, limit=200):
     rows = (await session.execute(text(
         "SELECT m.user_id, m.user_name, m.sender, m.body, "
         "(m.image IS NOT NULL), m.created_at, agg.unread, agg.name, "
-        "m.is_read, m.is_delivered "
+        "m.is_read, m.is_delivered, agg.last_customer_at "
         "FROM (SELECT DISTINCT ON (user_id) * "
         "      FROM site_support_messages "
         "      ORDER BY user_id, id DESC) m "
         "JOIN (SELECT user_id, MAX(user_name) AS name, "
         "      SUM(CASE WHEN sender = 'customer' AND is_read = 0 "
-        "          THEN 1 ELSE 0 END) AS unread "
+        "          THEN 1 ELSE 0 END) AS unread, "
+        "      MAX(CASE WHEN sender = 'customer' "
+        "          THEN created_at END) AS last_customer_at "
         "      FROM site_support_messages GROUP BY user_id) agg "
         "  ON agg.user_id = m.user_id "
         "ORDER BY m.created_at DESC LIMIT :n"), {"n": limit})).all()
@@ -6878,8 +6913,8 @@ async def _support_conversations(session, limit=200):
             "label_ids": labels_by_user.get(uid, []),
             "block": blocks.get(uid), "pinned": uid in pins,
             "presence": (_presence_offline() if uid in blocks
-                         else presence_map.get(uid,
-                                               _presence_offline())),
+                         else presence_map.get(
+                             uid, _presence_offline(r[10]))),
         })
     convs.sort(key=lambda c: (not c["pinned"],))
     return convs
@@ -6897,8 +6932,10 @@ async def shop_support(request: Request):
         ui = await _site_ui_ctx(session)
         block = await _support_block_row(session, auth["telegram_id"])
         presence = (_presence_offline() if block else
-                    await _presence_row(session, "admin",
-                                        auth["telegram_id"]))
+                    await _presence_row(
+                        session, "admin", auth["telegram_id"],
+                        await _support_last_activity(
+                            session, auth["telegram_id"], "admin")))
         # No read marking here: a bare page load may be a hidden
         # background tab. The page JS acks delivered/read through
         # the messages + presence polls with its real visibility.
@@ -6976,8 +7013,10 @@ async def shop_support_messages(request: Request):
                 read=visible)
         messages = await _support_rows(session, auth["telegram_id"])
         presence = (_presence_offline() if block else
-                    await _presence_row(session, "admin",
-                                        auth["telegram_id"]))
+                    await _presence_row(
+                        session, "admin", auth["telegram_id"],
+                        await _support_last_activity(
+                            session, auth["telegram_id"], "admin")))
     return JSONResponse({"ok": True, "messages": messages,
                          "chat_blocked": bool(block),
                          "presence": presence})
@@ -7027,7 +7066,10 @@ async def shop_settings_support_chat(request: Request):
             "SELECT 1 FROM site_support_pins WHERE user_id = :u"),
             {"u": open_uid})).first()
         presence = (_presence_offline() if block else
-                    await _presence_row(session, "customer", open_uid))
+                    await _presence_row(
+                        session, "customer", open_uid,
+                        await _support_last_activity(
+                            session, open_uid, "customer")))
     return templates.TemplateResponse(request, "shop/support.html", {
         "title": "محادثة الدعم", "auth": _shop_auth(request),
         "messages": messages, "admin_mode": True, "open_uid": open_uid,
@@ -7081,7 +7123,10 @@ async def shop_settings_support_messages(request: Request):
                                          read=visible)
         messages = await _support_rows(session, uid)
         presence = (_presence_offline() if block else
-                    await _presence_row(session, "customer", uid))
+                    await _presence_row(
+                        session, "customer", uid,
+                        await _support_last_activity(
+                            session, uid, "customer")))
     return JSONResponse({"ok": True, "messages": messages,
                          "presence": presence})
 
@@ -7133,7 +7178,9 @@ async def shop_support_presence(request: Request):
         if request.query_params.get("visible") == "1":
             await _support_mark_received(session, uid, "customer",
                                          read=True)
-        presence = await _presence_row(session, "admin", uid)
+        presence = await _presence_row(
+            session, "admin", uid,
+            await _support_last_activity(session, uid, "admin"))
         ticks = await _support_tick_map(session, uid, "customer")
     return JSONResponse({"ok": True, "presence": presence,
                          "ticks": ticks})
@@ -7169,7 +7216,9 @@ async def shop_settings_support_presence(request: Request):
         if request.query_params.get("visible") == "1":
             await _support_mark_received(session, uid, "admin",
                                          read=True)
-        presence = await _presence_row(session, "customer", uid)
+        presence = await _presence_row(
+            session, "customer", uid,
+            await _support_last_activity(session, uid, "customer"))
         ticks = await _support_tick_map(session, uid, "admin")
     return JSONResponse({"ok": True, "presence": presence,
                          "ticks": ticks})
@@ -7188,7 +7237,9 @@ async def shop_settings_support_presence_list(request: Request):
     async with Database().session() as session:
         # The inbox page received the list: delivered, never read.
         await _support_mark_list_delivered(session)
-        pmap = await _presence_customer_map(session)
+        pmap = await _presence_customer_map(
+            session,
+            await _support_last_customer_activity_map(session))
         ticks = await _support_last_tick_map(session)
         block_rows = (await session.execute(text(
             "SELECT user_id, kind, until FROM site_support_blocks"

@@ -3,14 +3,14 @@
 <style>
 /* v207 WhatsApp-style support chat. Mobile first, no pink. */
 .wa-wrap{max-width:780px;margin:0 auto;width:100%}
-.wa{position:relative;height:min(80dvh,740px);min-height:480px;--wa-bg:#0b141a;--wa-head:#16263f;--wa-tx:#e9edef;--wa-mut:#9db2c8;--wa-in:#1d2f4d;--wa-out:#005c4b;--wa-bar:#0a1424;--wa-pill:#1d2f4d;--wa-accent:#00a884;--wa-tick:#53bdeb;--wa-line:rgba(245,197,66,.28);--wa-doodle:rgba(245,197,66,.05);--wa-red:#e5484d;--wa-amber:#f5c542;display:flex;flex-direction:column;border-radius:22px;overflow:hidden;border:1px solid var(--wa-line);background:var(--wa-bg);color:var(--wa-tx);box-shadow:0 18px 45px rgba(0,0,0,.38);font-family:Cairo,system-ui,"Segoe UI",Tahoma,Arial,sans-serif}
+.wa{position:relative;height:min(80vh,740px);height:min(80dvh,740px);min-height:480px;--wa-bg:#0b141a;--wa-head:#16263f;--wa-tx:#e9edef;--wa-mut:#9db2c8;--wa-in:#1d2f4d;--wa-out:#005c4b;--wa-bar:#0a1424;--wa-pill:#1d2f4d;--wa-accent:#00a884;--wa-tick:#53bdeb;--wa-line:rgba(245,197,66,.28);--wa-doodle:rgba(245,197,66,.05);--wa-red:#e5484d;--wa-amber:#f5c542;display:flex;flex-direction:column;border-radius:22px;overflow:hidden;border:1px solid var(--wa-line);background:var(--wa-bg);color:var(--wa-tx);box-shadow:0 18px 45px rgba(0,0,0,.38);font-family:Cairo,system-ui,"Segoe UI",Tahoma,Arial,sans-serif}
 [data-theme="light"] .wa{--wa-bg:#efeae2;--wa-head:#ffffff;--wa-tx:#111b21;--wa-mut:#667781;--wa-in:#ffffff;--wa-out:#d9fdd3;--wa-bar:#f0f2f5;--wa-pill:#ffffff;--wa-line:rgba(184,134,11,.35);--wa-doodle:rgba(0,0,0,.05)}
 .wa *{box-sizing:border-box}
 .wa-head{background:linear-gradient(145deg,var(--wa-head),rgba(245,197,66,.10));display:flex;align-items:center;gap:8px;padding:9px 10px;flex:0 0 auto;position:relative;z-index:6}
 .wa-iconbtn{width:42px;height:44px;flex:0 0 42px;border:0;background:transparent;color:var(--wa-tx);display:grid;place-items:center;cursor:pointer;border-radius:50%;text-decoration:none}
 .wa-ava{width:44px;height:44px;border-radius:50%;flex:0 0 44px;display:grid;place-items:center;background:linear-gradient(135deg,#f6c453,#b8860b);color:#231a00;font-weight:900;font-size:20px}
 .wa-hname{font-weight:800;font-size:16.5px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
-.wa-hstatus{font-size:12.5px;color:var(--wa-accent);line-height:1.35}
+.wa-hstatus{font-size:12.5px;color:var(--wa-accent);line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:58vw}
 .wa-hstatus.away{color:var(--wa-mut)}
 .wa-hstatus.typing{font-weight:800}
 .wa-ava-wrap{position:relative;flex:0 0 44px}
@@ -32,7 +32,7 @@
 .wa-tagstrip{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--wa-head);border-top:1px solid var(--wa-line);flex:0 0 auto}
 .wa-tag{font-size:12px;font-weight:800;border-radius:999px;padding:3px 10px;border:1px solid}
 .wa-tagstrip .add{min-height:42px;border:1px dashed var(--wa-mut);background:transparent;color:var(--wa-mut);border-radius:999px;font:inherit;font-size:12.5px;font-weight:800;padding:5px 14px;cursor:pointer}
-.wa-chat{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:clip;padding:14px 10px 18px;background-color:var(--wa-bg);background-image:radial-gradient(circle at 18px 18px,var(--wa-doodle) 2px,transparent 2.6px),radial-gradient(circle at 54px 48px,var(--wa-doodle) 1.6px,transparent 2.2px),radial-gradient(circle at 88px 14px,var(--wa-doodle) 1.3px,transparent 1.9px);background-size:104px 72px}
+.wa-chat{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:clip;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:rgba(245,197,66,.45) transparent;padding:14px 10px 18px;background-color:var(--wa-bg);background-image:radial-gradient(circle at 18px 18px,var(--wa-doodle) 2px,transparent 2.6px),radial-gradient(circle at 54px 48px,var(--wa-doodle) 1.6px,transparent 2.2px),radial-gradient(circle at 88px 14px,var(--wa-doodle) 1.3px,transparent 1.9px);background-size:104px 72px}
 .wa-date,.wa-notice{width:fit-content;max-width:94%;margin:0 auto 12px;text-align:center;border-radius:9px;padding:5px 13px;font-size:12px;box-shadow:0 1px 2px rgba(0,0,0,.22)}
 .wa-date{background:var(--wa-in);color:var(--wa-mut);font-weight:700}
 .wa-notice{background:rgba(245,197,66,.14);color:var(--wa-amber);line-height:1.65;border:1px solid rgba(245,197,66,.3)}
@@ -75,7 +75,7 @@
    Absolutely positioned over the chat, above the composer; opening
    or closing it never changes chat/composer layout, height or place. */
 .wa-picker{display:none;position:absolute;inset-inline-start:8px;bottom:84px;z-index:30;width:min(430px,calc(100% - 16px));background:var(--wa-bar);border:1px solid var(--wa-line);border-radius:18px;box-shadow:0 18px 45px rgba(0,0,0,.5);overflow:hidden}
-.wa-picker.open{display:flex;flex-direction:column;height:min(340px,52dvh);max-height:calc(100% - 150px);min-height:240px}
+.wa-picker.open{display:flex;flex-direction:column;height:min(340px,52vh);height:min(340px,52dvh);max-height:calc(100% - 150px);min-height:240px}
 .wa-search,.wa-cats,.wa-catname{flex:0 0 auto}
 .wa-search{padding:10px 10px 4px}
 .wa-search input{width:100%;height:44px;border:0;outline:0;border-radius:24px;background:var(--wa-pill);color:var(--wa-tx);font:inherit;font-size:14.5px;padding:0 17px}
@@ -95,6 +95,10 @@
 .wa-attach-chip{flex:0 0 auto;display:none;align-items:center;gap:8px;margin:8px 10px 0;background:var(--wa-pill);border:1px solid var(--wa-line);border-radius:13px;padding:8px 12px;font-size:13px}
 .wa-attach-chip.show{display:flex}
 .wa-attach-chip button{margin-inline-start:auto;width:40px;height:40px;border:0;background:transparent;color:var(--wa-red);font-size:18px;cursor:pointer}
+.wa-down{display:none;position:absolute;inset-inline-end:14px;bottom:92px;z-index:25;width:44px;height:44px;border-radius:50%;border:1px solid var(--wa-line);background:var(--wa-head);color:var(--wa-tx);font-size:19px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.4);align-items:center;justify-content:center}
+.wa-down.show{display:flex}
+.wa-down .n{display:none;position:absolute;top:-7px;inset-inline-start:-7px;min-width:21px;height:21px;border-radius:999px;background:#25d366;color:#fff;font-size:11.5px;font-weight:900;place-items:center;padding:0 6px}
+.wa-down .n.show{display:grid}
 .wa-composer{display:flex;align-items:flex-end;gap:7px;padding:8px 8px 11px;background:var(--wa-bar);flex:0 0 auto}
 .wa-pill{flex:1;min-width:0;display:flex;align-items:flex-end;gap:1px;background:var(--wa-pill);border-radius:27px;padding:3px 5px;box-shadow:0 1px 3px rgba(0,0,0,.25)}
 .wa-pill button,.wa-pill label{width:42px;height:46px;flex:0 0 42px;border:0;background:transparent;color:var(--wa-mut);display:grid;place-items:center;cursor:pointer;border-radius:50%}
@@ -110,10 +114,10 @@
 .wa-err{flex:0 0 auto;display:none;color:#ff9a9e;font-size:13.5px;font-weight:700;text-align:center;padding:0 12px 10px;background:var(--wa-bar)}
 [data-theme="light"] .wa-err{color:#b42318}
 .wa-err.show{display:block}
-.wa-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.58);z-index:90;align-items:flex-end;justify-content:center}
+.wa-overlay{display:none;position:fixed;inset:0;height:100vh;height:100dvh;background:rgba(0,0,0,.58);z-index:90;align-items:flex-end;justify-content:center;box-sizing:border-box;padding-top:10px}
 .wa-overlay.open{display:flex}
-.wa-sheet{box-sizing:border-box;max-width:min(560px,100vw);background:var(--card);color:var(--text);width:100%;max-width:560px;max-height:94dvh;overflow-y:auto;border-radius:24px 24px 0 0;padding:21px 19px 19px;font-family:Cairo,system-ui,Tahoma,Arial,sans-serif}
-.wa-sheet h3{margin:0 0 5px;font-size:19px}
+.wa-sheet{box-sizing:border-box;background:var(--card);color:var(--text);width:100%;max-width:min(560px,100vw);max-height:calc(100vh - 10px);max-height:calc(100dvh - 10px);overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;border-radius:24px 24px 0 0;padding:21px 19px calc(19px + env(safe-area-inset-bottom,0px));font-family:Cairo,system-ui,Tahoma,Arial,sans-serif}
+.wa-sheet h3{margin:0 0 5px;font-size:19px;position:sticky;top:-21px;background:var(--card);padding:21px 0 6px;margin-top:-21px;z-index:2}
 .wa-sheet p{margin:0 0 14px;color:var(--muted);font-size:13.5px;line-height:1.7}
 .wa-opt{display:flex;gap:11px;width:100%;text-align:right;border:2px solid var(--card-border);background:transparent;color:var(--text);border-radius:15px;padding:14px;margin-bottom:10px;cursor:pointer;font:inherit;min-height:56px}
 .wa-opt.on{border-color:#00a884;background:rgba(0,168,132,.13)}
@@ -141,7 +145,7 @@
 .wa-dot{width:11px;height:11px;border-radius:50%;flex:0 0 11px}
 .wa-labcount{font-size:12.5px;color:var(--muted)}
 .wa-del,.wa-edit{width:42px;height:42px;flex:0 0 42px;border:0;background:transparent;font-size:17px;cursor:pointer;border-radius:50%}
-#waLabRows{max-height:34dvh;overflow-y:auto;overflow-x:hidden}
+#waLabRows{max-height:34vh;max-height:34dvh;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin}
 .wa-labname{min-width:0;overflow-wrap:anywhere}
 .wa-newname{box-sizing:border-box;width:100%;height:50px;border:1.5px solid var(--card-border);outline:0;border-radius:14px;background:var(--bg);color:var(--text);font:inherit;font-size:15px;padding:0 16px}
 .wa-newname:focus{border-color:#00a884}
@@ -153,7 +157,7 @@
 .wa-sheet-err{display:none;color:#e5484d;font-size:13px;font-weight:800;margin-top:10px}
 @media (max-width:600px){
   .wa{border-radius:18px}
-  .wa{height:min(86dvh,700px);min-height:500px}
+  .wa{height:calc(100vh - 118px);height:calc(100dvh - 118px);min-height:0}
   .wa-head{padding:7px 8px}
   .wa-tagstrip{padding:6px 10px}
   .wa-tagstrip .add{min-height:38px}
@@ -162,7 +166,7 @@
   /* Mobile picker: bounded height, about five emoji rows plus search
      and categories; the rest scrolls inside the panel. It never
      covers the whole chat, and stays a floating overlay. */
-  .wa-picker.open{height:min(332px,52dvh);min-height:0;max-height:calc(100% - 176px)}
+  .wa-picker.open{height:min(332px,52vh);height:min(332px,52dvh);min-height:0;max-height:calc(100% - 176px)}
   .wa-search{padding:6px 8px 2px}
   .wa-search input{height:40px}
   .wa-cats{padding:2px 4px 0}
@@ -188,7 +192,7 @@
     <div class="wa-ava-wrap"><div class="wa-ava">{{ (customer_name or "?")[0] }}</div><span class="wa-online-dot" id="waOnlineDot"></span></div>
     <div style="min-width:0">
       <div class="wa-hname">{{ customer_name }}</div>
-      <div class="wa-hstatus" id="waStatus">{% if block %}محظور {% if block.kind == "site" %}من الموقع{% else %}من المحادثة{% endif %}{% else %}عميل {{ open_uid }}{% endif %}</div>
+      <div class="wa-hstatus" id="waStatus">{% if block %}محظور {% if block.kind == "site" %}من الموقع{% else %}من المحادثة{% endif %}{% else %}{{ presence.text or "عميل" }}{% endif %}</div>
     </div>
     <div class="wa-hicons">
       <button type="button" class="wa-iconbtn" id="waMenuBtn" aria-label="خيارات المحادثة">
@@ -224,6 +228,7 @@
     <button type="button" id="waAttachRemove" aria-label="إزالة الصورة">✕</button>
   </div>
 
+  <button type="button" class="wa-down" id="waDown" aria-label="النزول لآخر رسالة">⬇<span class="n" id="waDownN"></span></button>
   <form class="wa-composer" id="waForm">
     <div class="wa-pill">
       <button type="button" id="waEmojiBtn" aria-label="الإيموجي" aria-expanded="false"><span id="waEmojiIcon">
@@ -337,6 +342,26 @@
   function nearBottom() {
     return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 140;
   }
+  // v210: header/composer fixed in frame, messages scroll alone.
+  // Down button appears when reading old messages; new arrivals
+  // while away only bump its counter, never jump the scroll.
+  var downBtn = document.getElementById("waDown");
+  var downN = document.getElementById("waDownN");
+  var newWhileAway = 0, lastMsgCount = 0;
+  function syncDownBtn() {
+    var away = !nearBottom();
+    downBtn.className = "wa-down" + (away ? " show" : "");
+    if (!away) newWhileAway = 0;
+    downN.textContent = newWhileAway > 99 ? "99+" : String(newWhileAway);
+    downN.className = "n" + (newWhileAway ? " show" : "");
+  }
+  chat.addEventListener("scroll", syncDownBtn, { passive: true });
+  downBtn.addEventListener("click", function () {
+    newWhileAway = 0;
+    if (chat.scrollTo) chat.scrollTo({ top: chat.scrollHeight, behavior: "smooth" });
+    else scrollDown();
+    setTimeout(syncDownBtn, 350);
+  });
 
   // v209: WhatsApp ticks drawn as SVG (no letter-spacing tricks):
   // sent = one grey, delivered = two grey, read = two blue.
@@ -355,6 +380,7 @@
 
   function renderMessages(keepScroll) {
     var wasNear = nearBottom();
+    var prevTop = chat.scrollTop, prevH = chat.scrollHeight;
     if (!messages.length) {
       msgsEl.innerHTML = '<div class="wa-empty">ابدأ المحادثة برسالتك الأولى 👋<br>' +
         "اكتب رقم الطلب واسم المنتج إن وجدا، ونرد عليك هنا.</div>";
@@ -393,7 +419,15 @@
       });
       msgsEl.innerHTML = html;
     }
-    if (!keepScroll || wasNear) scrollDown();
+    if (!keepScroll || wasNear) { scrollDown(); newWhileAway = 0; }
+    else {
+      // keep reading position; count genuinely new arrivals
+      chat.scrollTop = prevTop;
+      if (messages.length > lastMsgCount)
+        newWhileAway += messages.length - lastMsgCount;
+    }
+    lastMsgCount = messages.length;
+    syncDownBtn();
   }
 
   function renderBlockState() {
@@ -753,7 +787,9 @@
   var statusEl = document.getElementById("waStatus");
   var onlineDot = document.getElementById("waOnlineDot");
   var typingRow = document.getElementById("waTypingRow");
-  var defaultStatus = ADMIN ? ("عميل " + OPEN_UID)
+  // Never the user id in the presence line: with no presence row
+  // and no activity yet, a neutral label (id lives in معلومات العميل).
+  var defaultStatus = ADMIN ? "عميل"
                             : "منصة اليمن الإلكترونية · نرد عليك هنا";
   function renderPresence() {
     if (isBlocked()) {
@@ -1319,6 +1355,11 @@
     document.getElementById("waLabelCancel").addEventListener("click", function () {
       resetLabelForm();
       renderLabelSheet();
+    });
+    // Keep the new-label field visible above the mobile keyboard.
+    document.getElementById("waNewLabel").addEventListener("focus", function () {
+      var el = this;
+      setTimeout(function () { el.scrollIntoView({block: "center"}); }, 300);
     });
     document.getElementById("waLabelClose").addEventListener("click", function () {
       labelOverlay.className = "wa-overlay";
