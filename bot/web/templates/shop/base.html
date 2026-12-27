@@ -27,6 +27,7 @@
 <meta name="twitter:description" content="{{ _seo_desc }}">
 {% if seo and seo.image %}<meta name="twitter:image" content="{{ seo.image }}">{% endif %}
 <script>try{var t=localStorage.getItem('yemen-shop-theme');if(t){document.documentElement.setAttribute('data-theme',t);}}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0a0f1a;--card:#131f33;--card-border:#1e2c47;--text:#e8eef7;--muted:#8fa3bf;--accent:#2f8cff;--accent-dark:#1f7ae0;--green:#1d7a3d;--red:#e5484d;--gold:#d4a017;--out-bg:#3d1b22;--out-border:#5c2430}
 [data-theme="light"]{--bg:#eef2f8;--card:#ffffff;--card-border:#d8e0ee;--text:#16233a;--muted:#5a6b85;--accent:#1f7ae0;--accent-dark:#1f7ae0;--green:#1d7a3d;--red:#d92d20;--gold:#b98a0b;--out-bg:#fdecec;--out-border:#f0b6ba}
@@ -304,6 +305,31 @@ input,select,textarea{font-size:16px!important}
 .price .usd{font-size:15px}
 .layout{padding:10px 10px 30px}
 }
+
+
+/* v204 design layer: visual only */
+:root{--gold2:#f5c542;--olive:#8a9a3b;--sky:#38bdf8;--glass:rgba(19,31,51,.72);--radius:22px}
+body{font-family:Cairo,system-ui,"Segoe UI",Tahoma,Arial,sans-serif;background:radial-gradient(900px 500px at 85% -10%,rgba(245,197,66,.16),transparent 60%),radial-gradient(800px 480px at 10% 0%,rgba(56,189,248,.14),transparent 60%),radial-gradient(700px 500px at 50% 110%,rgba(138,154,59,.12),transparent 60%),var(--bg);background-attachment:fixed}
+.header{position:sticky;top:0;z-index:55;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(245,197,66,.25)}
+.brand{font-weight:800;background:linear-gradient(90deg,var(--gold2),#fff2c4,var(--sky));-webkit-background-clip:text;background-clip:text;color:transparent}
+.card,.side-card,.panel,.box{border-radius:var(--radius);background:linear-gradient(160deg,rgba(255,255,255,.055),rgba(255,255,255,.015)),var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,197,66,.20);box-shadow:0 12px 32px rgba(0,0,0,.32)}
+.card:hover{transform:translateY(-4px);border-color:rgba(245,197,66,.55);box-shadow:0 18px 40px rgba(0,0,0,.40),0 0 24px rgba(245,197,66,.16)}
+.btn,.card-cta,button[type=submit]{border-radius:16px;font-family:Cairo,system-ui,sans-serif;font-weight:800;min-height:48px;transition:transform .15s ease,box-shadow .2s ease}
+.btn:active,.card-cta:active{transform:scale(.98)}
+.card-cta{background:linear-gradient(135deg,#f7d154,#e8a812);color:#231a02;box-shadow:0 8px 22px rgba(232,168,18,.35)}
+.chip{border-radius:999px;min-height:44px}
+.chip.active{background:linear-gradient(135deg,#f7d154,#e8a812);color:#231a02;border-color:transparent}
+input,select,textarea{border-radius:16px !important;font-family:Cairo,system-ui,sans-serif;min-height:48px}
+input:focus,select:focus,textarea:focus{outline:2px solid rgba(56,189,248,.65);outline-offset:1px}
+.hero{border-radius:26px;overflow:hidden;box-shadow:0 20px 48px rgba(0,0,0,.42),0 0 0 1px rgba(245,197,66,.28)}
+.ticker{border-radius:18px;border:1px solid rgba(245,197,66,.35);background:linear-gradient(90deg,rgba(245,197,66,.14),rgba(56,189,248,.10))}
+.side-link{border-radius:16px;min-height:48px}
+.side-link.active{background:linear-gradient(135deg,#f7d154,#e8a812);color:#231a02}
+h1{font-weight:800}h2{font-weight:800;border-bottom-color:rgba(245,197,66,.30)}
+@media(min-width:1024px){.layout{max-width:1440px}.grid{gap:18px}.card{padding:18px}}
+@media(max-width:900px){.bottomnav{background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-top:1px solid rgba(245,197,66,.28)}.bottomnav a{min-height:52px}.grid{gap:12px}.hero{border-radius:20px}}
+@media(max-width:420px){.layout{padding:10px 10px 30px}.card{padding:12px;border-radius:18px}.brand{font-size:16px}}
+@media(prefers-reduced-motion:reduce){.card,.btn,.card-cta{transition:none}.card:hover{transform:none}}
 </style>
 </head>
 <body>
