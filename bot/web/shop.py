@@ -41,12 +41,13 @@ import os
 import re
 import time
 import urllib.request
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from urllib.parse import parse_qs, quote, urlencode
 
 from sqlalchemy import func as sa_func
-from sqlalchemy import desc, select, text
+from sqlalchemy import desc, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import noload, selectinload
 from starlette.requests import Request
@@ -107,6 +108,151 @@ PAGE_SIZE = 24
 _GROUP_LIMIT = 25  # fetch one extra to know if a "show more" link is needed
 _SEARCH_LIMIT = 3000  # v87: catalog passed 1000; a lower cap hid products from search
 NEW_DAYS = 7
+
+# --- Audit 2026-12-27 smaller items (in-process guards, fail-open) ---
+# Receipt-photo dedupe: an identical PENDING wallet order (same user +
+# product + qty + amount) created within this window is the same request
+# re-sent (double tap / retry), not a new purchase.
+_RECEIPT_DEDUPE_WINDOW = 600  # seconds
+_RECEIPT_INFLIGHT_TTL = 180   # seconds a claim blocks a concurrent twin
+_receipt_inflight = {}
+
+
+def _receipt_claim(key):
+    """True if this exact receipt request may proceed (not in flight)."""
+    now = time.monotonic()
+    for k in [k for k, exp in _receipt_inflight.items() if exp <= now]:
+        _receipt_inflight.pop(k, None)
+    if key in _receipt_inflight:
+        return False
+    _receipt_inflight[key] = now + _RECEIPT_INFLIGHT_TTL
+    return True
+
+
+def _receipt_release(key):
+    _receipt_inflight.pop(key, None)
+
+
+def _receipt_inflight_response():
+    return JSONResponse(
+        {"ok": False,
+         "error": "طلبك قيد الإرسال الآن — انتظر لحظات ثم افتح «طلباتي» "
+                  "للتأكد، ولا تعيد إرسال السند."},
+        status_code=409)
+
+
+def _client_ip(request):
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if fwd:
+        return fwd[:64]
+    try:
+        return str(request.client.host)[:64] if request.client else "?"
+    except Exception:
+        return "?"
+
+
+# Support send rate limit: 10 messages/minute per customer (text+image).
+_SUPPORT_RATE_LIMIT = 10
+_SUPPORT_RATE_WINDOW = 60
+_support_send_times = {}
+
+
+def _support_rate_ok(user_id):
+    now = time.monotonic()
+    times = [t for t in _support_send_times.get(user_id, [])
+             if now - t < _SUPPORT_RATE_WINDOW]
+    if len(times) >= _SUPPORT_RATE_LIMIT:
+        _support_send_times[user_id] = times
+        return False
+    times.append(now)
+    _support_send_times[user_id] = times
+    if len(_support_send_times) > 5000:  # bound memory
+        for k in [k for k, v in _support_send_times.items()
+                  if not v or now - v[-1] >= _SUPPORT_RATE_WINDOW]:
+            _support_send_times.pop(k, None)
+    return True
+
+
+def _support_rate_response():
+    return JSONResponse(
+        {"ok": False,
+         "error": "أرسلت رسائل كثيرة بسرعة — انتظر دقيقة ثم تابع."},
+        status_code=429)
+
+
+# Settings login: per-IP backoff after repeated failures. The lock always
+# expires (max 15 min), so the correct password is never locked out for
+# good; a successful login clears the counter.
+_LOGIN_FAILS_BEFORE_LOCK = 5
+_LOGIN_LOCK_MAX = 900
+_login_attempts = {}
+
+
+def _login_locked_seconds(ip):
+    rec = _login_attempts.get(ip)
+    if not rec:
+        return 0
+    left = rec.get("locked_until", 0) - time.monotonic()
+    return int(left) + 1 if left > 0 else 0
+
+
+def _login_record_fail(ip):
+    now = time.monotonic()
+    rec = _login_attempts.get(ip) or {"fails": 0, "locked_until": 0, "last": now}
+    if now - rec.get("last", now) > 3600:
+        rec = {"fails": 0, "locked_until": 0, "last": now}
+    rec["fails"] = int(rec.get("fails") or 0) + 1
+    rec["last"] = now
+    if rec["fails"] >= _LOGIN_FAILS_BEFORE_LOCK:
+        rec["locked_until"] = now + min(
+            60 * (2 ** (rec["fails"] - _LOGIN_FAILS_BEFORE_LOCK)),
+            _LOGIN_LOCK_MAX)
+    _login_attempts[ip] = rec
+    if len(_login_attempts) > 5000:  # bound memory
+        for k in [k for k, v in _login_attempts.items()
+                  if now - v.get("last", now) > 3600]:
+            _login_attempts.pop(k, None)
+
+
+def _login_record_success(ip):
+    _login_attempts.pop(ip, None)
+
+
+def _fmt_total_usd(value):
+    """Exact USD total text: sub-cent SMM totals keep their precision
+    (e.g. $0.123456), ordinary totals keep two decimals ($2.50)."""
+    try:
+        d = Decimal(str(value))
+    except Exception:
+        return "$0.00"
+    text = format(d.normalize(), "f") if d else "0"
+    if "." not in text:
+        text += ".00"
+    elif len(text.split(".", 1)[1]) == 1:
+        text += "0"
+    return "$" + text
+
+
+async def _read_upload_capped(upload, max_bytes):
+    """Read an UploadFile in chunks; None as soon as it exceeds the cap,
+    so an oversized image is never held whole in memory."""
+    chunks, total = [], 0
+    while True:
+        chunk = await upload.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _body_too_big(request, cap):
+    try:
+        return int(request.headers.get("content-length") or 0) > cap
+    except (TypeError, ValueError):
+        return False
 
 _DELIVERY_LABELS = {"codes": "أكواد", "invite": "دعوة", "manual": "يدوي"}
 
@@ -436,8 +582,12 @@ async def _renumber_server_cards(session, cards):
                            if c.get("supplier_id") is not None})
     if not supplier_ids:
         return cards
+    # Column select only: runs on every catalog/search page showing SMS
+    # cards; must not hydrate every sibling row in full.
     rows = (await session.execute(
-        select(SupplierProduct)
+        select(SupplierProduct.id, SupplierProduct.supplier_id,
+               SupplierProduct.external_id, SupplierProduct.category,
+               SupplierProduct.name)
         .where(
             SupplierProduct.supplier_id.in_(supplier_ids),
             SupplierProduct.is_visible == True,  # noqa: E712
@@ -446,7 +596,7 @@ async def _renumber_server_cards(session, cards):
         )
         .order_by(SupplierProduct.selling_price.asc(),
                   SupplierProduct.id.asc())
-    )).scalars().all()
+    )).all()
     ranks = {}
     counters = {}
     for row in rows:
@@ -469,6 +619,65 @@ async def _renumber_server_cards(session, cards):
                 card[field] = _SRV_TOKEN_RE.sub(
                     f"سيرفر {rank}", text, count=1)
     return cards
+
+
+_SUPPLIER_CARD_COLS = (
+    "id", "supplier_id", "name", "external_id", "category", "description",
+    "image_url", "selling_price", "stock", "is_available", "is_unlimited",
+    "created_at", "last_synced_at",
+)
+
+
+def _supplier_card_query():
+    """Catalog supplier query selecting only card columns instead of
+    hydrating ~3000 full ORM rows; _card_rows namespaces read exactly
+    like ORM objects in _supplier_card."""
+    return select(*[getattr(SupplierProduct, c)
+                    for c in _SUPPLIER_CARD_COLS])
+
+
+def _card_rows(result):
+    return [SimpleNamespace(**dict(zip(_SUPPLIER_CARD_COLS, row)))
+            for row in result.all()]
+
+
+_SEARCH_RX_CLASSES = {"ا": "[اأإآٱ]", "ه": "[هة]", "ي": "[يى]"}
+
+
+def _search_token_regex(token):
+    """Postgres regex for one normalized token also matching the
+    alef/teh-marbuta/alef-maksura spellings _normalize_ar folds, so the
+    SQL prefilter never drops a row the Python matcher would keep."""
+    return "".join(_SEARCH_RX_CLASSES.get(ch, re.escape(ch))
+                   for ch in token)
+
+
+def _apply_search_prefilter(query, model, tokens):
+    """AND across tokens, each in name OR description: same semantics
+    as _matches_query, pushed into SQL so search (incl. no-match) stops
+    loading the whole catalog. Python matcher still decides after."""
+    for token in tokens:
+        pattern = _search_token_regex(token)
+        query = query.where(or_(
+            model.name.op("~*")(pattern),
+            model.description.op("~*")(pattern),
+        ))
+    return query
+
+
+# Short-TTL in-process caches for display-only data. Purchase paths keep
+# reading fresh rates/settings; only catalog/detail display uses these.
+_RATES_CACHE = {"at": 0.0, "value": None}
+_CATEGORIES_CACHE = {"at": 0.0, "value": None}
+
+
+async def _cached_rates(ttl=60):
+    now = time.monotonic()
+    if _RATES_CACHE["value"] is not None and now - _RATES_CACHE["at"] < ttl:
+        return _RATES_CACHE["value"]
+    rates = await get_currency_rates()
+    _RATES_CACHE.update(at=now, value=rates)
+    return rates
 
 
 def _supplier_card(prod, rates, supplier_name):
@@ -782,6 +991,100 @@ async def shop_ticker_feed(request: Request):
     return JSONResponse({"items": await _site_ticker_items()})
 
 
+# --- SEO / sharing (audit item 8): meta description + Open Graph per
+# page, robots.txt, sitemap.xml of public visible products only. ---
+_SEO_HOME_DESC = (
+    "منصة اليمن الإلكترونية: اشتراكات رقمية وأرقام تفعيل وخدمات "
+    "تيليجرام وزيادة متابعين ومشاهدات، بأسعار بالريال اليمني "
+    "والسعودي والدولار ودفع بالمحافظ اليمنية.")
+_SITEMAP_CACHE = {"at": 0.0, "xml": None}
+
+
+def _seo_ctx(request, title, description, image_url=None, path=None):
+    base = str(request.base_url).rstrip("/")
+    desc = re.sub(r"\s+", " ", html.unescape(
+        re.sub(r"<[^>]+>", " ", str(description or "")))).strip()
+    desc = _shorten(desc, 160) or _SEO_HOME_DESC
+    image = str(image_url or "")
+    if image.startswith("/"):
+        image = base + image
+    if not image.startswith("http"):
+        image = base + "/shop/pwa-icon/512.png"
+    return {"title": str(title or "منصة اليمن الإلكترونية")[:120],
+            "description": desc, "image": image,
+            "url": base + (path or request.url.path)}
+
+
+async def shop_robots(request: Request):
+    base = str(request.base_url).rstrip("/")
+    body = (
+        "User-agent: *\n"
+        "Allow: /shop\n"
+        "Disallow: /shop/settings\n"
+        "Disallow: /shop/wallet\n"
+        "Disallow: /shop/orders\n"
+        "Disallow: /shop/support\n"
+        "Disallow: /shop/login\n"
+        "Disallow: /shop/auth/\n"
+        "Disallow: /shop/buy/\n"
+        "Disallow: /shop/track/\n"
+        "Disallow: /shop/account\n"
+        f"Sitemap: {base}/sitemap.xml\n")
+    return Response(body, media_type="text/plain",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+async def shop_sitemap(request: Request):
+    """Public visible products only: active local + visible supplier
+    products of active suppliers with a real price, minus the cards
+    the catalog itself hides (Netflix / free / خدمات أخرى). Stopped
+    sections (e.g. games) are not visible, so they never appear."""
+    now = time.monotonic()
+    if (_SITEMAP_CACHE["xml"] is not None
+            and now - _SITEMAP_CACHE["at"] < 3600):
+        return Response(_SITEMAP_CACHE["xml"],
+                        media_type="application/xml",
+                        headers={"Cache-Control": "public, max-age=3600"})
+    base = str(request.base_url).rstrip("/")
+    urls = ["/shop", "/shop/rules", "/shop/help"]
+    try:
+        async with Database().session() as session:
+            local_rows = (await session.execute(
+                select(LocalSubscription.id, LocalSubscription.name,
+                       LocalSubscription.category)
+                .where(LocalSubscription.is_active == True)  # noqa: E712
+                .order_by(LocalSubscription.id).limit(2000))).all()
+            for r in local_rows:
+                if not _is_hidden_card(
+                        {"name": r[1], "category": r[2]}):
+                    urls.append(f"/shop/product/local/{r[0]}")
+            sup_rows = (await session.execute(
+                select(SupplierProduct.id, SupplierProduct.supplier_id,
+                       SupplierProduct.name, SupplierProduct.category)
+                .join(Supplier,
+                      Supplier.id == SupplierProduct.supplier_id)
+                .where(Supplier.is_active == True,  # noqa: E712
+                       SupplierProduct.is_visible == True,  # noqa: E712
+                       SupplierProduct.selling_price > 0)
+                .order_by(SupplierProduct.supplier_id,
+                          SupplierProduct.id).limit(5000))).all()
+            for r in sup_rows:
+                if not _is_hidden_card(
+                        {"name": r[2], "category": r[3]}):
+                    urls.append(
+                        f"/shop/product/supplier/{r[1]}/{r[0]}")
+    except Exception:
+        logger.exception("sitemap failed")
+    items = "".join(
+        f"<url><loc>{html.escape(base + u)}</loc></url>" for u in urls)
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+           + items + "</urlset>")
+    _SITEMAP_CACHE.update(at=now, xml=xml)
+    return Response(xml, media_type="application/xml",
+                    headers={"Cache-Control": "public, max-age=3600"})
+
+
 async def shop_catalog(request: Request):
     q_raw = (request.query_params.get("q") or "").strip()
     supplier_filter = request.query_params.get("supplier") or ""
@@ -842,10 +1145,12 @@ async def shop_catalog(request: Request):
     page = max(1, page)
 
     # Any search/filter/sort -> flat paginated list; otherwise grouped view.
-    flat = bool(q or supplier_id is not None or category_filter or sort
-                or available_only or section)
+    # Invalid-length search stays flat: it must not fall through to the
+    # full grouped home page just to show the error.
+    flat = bool(q or search_error or supplier_id is not None
+                or category_filter or sort or available_only or section)
 
-    rates = await get_currency_rates()
+    rates = await _cached_rates()
     local_items, moved_items, supplier_groups, suppliers, categories = [], [], [], [], []
     flat_items, pagination = [], None
     has_more_local = False
@@ -900,12 +1205,31 @@ async def shop_catalog(request: Request):
                 except Exception:
                     logger.debug("folder entry check failed", exc_info=True)
 
-            # Distinct categories actually present (for the filter dropdown).
-            cat_local = await session.execute(
-                select(LocalSubscription.category)
-                .where(LocalSubscription.is_active == True)  # noqa: E712
-                .distinct()
-            )
+            # Distinct categories (filter dropdown), cached 120s: two
+            # DISTINCT scans on every catalog hit for near-static data.
+            if (_CATEGORIES_CACHE["value"] is not None
+                    and time.monotonic() - _CATEGORIES_CACHE["at"] < 120):
+                categories = _CATEGORIES_CACHE["value"]
+            else:
+                cat_local = await session.execute(
+                    select(LocalSubscription.category)
+                    .where(LocalSubscription.is_active == True)  # noqa: E712
+                    .distinct()
+                )
+                cat_sup = await session.execute(
+                    select(SupplierProduct.category)
+                    .where(
+                        SupplierProduct.is_visible == True,  # noqa: E712
+                        SupplierProduct.category.is_not(None),
+                    )
+                    .distinct()
+                )
+                categories = sorted(
+                    {c for (c,) in cat_local.all() if c}
+                    | {c for (c,) in cat_sup.all() if c}
+                )
+                _CATEGORIES_CACHE.update(
+                    at=time.monotonic(), value=categories)
             cat_sup = await session.execute(
                 select(SupplierProduct.category)
                 .where(
@@ -933,12 +1257,15 @@ async def shop_catalog(request: Request):
                     if category_filter:
                         local_q = local_q.where(
                             LocalSubscription.category == category_filter)
+                    if tokens:
+                        local_q = _apply_search_prefilter(
+                            local_q, LocalSubscription, tokens)
                     for sub in (await session.execute(local_q)).scalars().all():
                         cards.append(_local_card(sub, rates))
 
                     # --- Supplier products moved to local (shop_and_goods.py:668-673).
                     moved_q = (
-                        select(SupplierProduct)
+                        _supplier_card_query()
                         .where(
                             SupplierProduct.show_in_local == True,  # noqa: E712
                             SupplierProduct.is_visible == True,  # noqa: E712
@@ -950,14 +1277,17 @@ async def shop_catalog(request: Request):
                     if category_filter:
                         moved_q = moved_q.where(
                             SupplierProduct.category == category_filter)
-                    for prod in (await session.execute(moved_q)).scalars().all():
+                    if tokens:
+                        moved_q = _apply_search_prefilter(
+                            moved_q, SupplierProduct, tokens)
+                    for prod in _card_rows(await session.execute(moved_q)):
                         cards.append(_supplier_card(
                             prod, rates, supplier_names.get(prod.supplier_id)))
 
                 if section != "local":
                     # --- Supplier store (one query, all suppliers or one).
                     sup_q = (
-                        select(SupplierProduct)
+                        _supplier_card_query()
                         .where(
                             SupplierProduct.is_visible == True,  # noqa: E712
                             SupplierProduct.show_in_local == False,  # noqa: E712
@@ -976,7 +1306,10 @@ async def shop_catalog(request: Request):
                     if category_filter:
                         sup_q = sup_q.where(
                             SupplierProduct.category == category_filter)
-                    for prod in (await session.execute(sup_q)).scalars().all():
+                    if tokens:
+                        sup_q = _apply_search_prefilter(
+                            sup_q, SupplierProduct, tokens)
+                    for prod in _card_rows(await session.execute(sup_q)):
                         cards.append(_supplier_card(
                             prod, rates, supplier_names.get(prod.supplier_id)))
 
@@ -1021,7 +1354,7 @@ async def shop_catalog(request: Request):
                     .limit(_GROUP_LIMIT)
                 )
                 moved_q = (
-                    select(SupplierProduct)
+                    _supplier_card_query()
                     .where(
                         SupplierProduct.show_in_local == True,  # noqa: E712
                         SupplierProduct.is_visible == True,  # noqa: E712
@@ -1036,7 +1369,7 @@ async def shop_catalog(request: Request):
                 ]
                 combined += [
                     _supplier_card(p, rates, supplier_names.get(p.supplier_id))
-                    for p in (await session.execute(moved_q)).scalars().all()
+                    for p in _card_rows(await session.execute(moved_q))
                 ]
                 await _renumber_server_cards(session, combined)
                 combined = _available_first(
@@ -1046,7 +1379,7 @@ async def shop_catalog(request: Request):
 
                 for sup in suppliers:
                     prod_q = (
-                        select(SupplierProduct)
+                        _supplier_card_query()
                         .where(
                             SupplierProduct.supplier_id == sup["id"],
                             SupplierProduct.is_visible == True,  # noqa: E712
@@ -1059,7 +1392,7 @@ async def shop_catalog(request: Request):
                         )
                         .limit(400)
                     )
-                    prods = (await session.execute(prod_q)).scalars().all()
+                    prods = _card_rows(await session.execute(prod_q))
                     # v153: front page shows a diverse mix, not the
                     # cheapest activation numbers. Round-robin by
                     # category, sms-* excluded from the front group.
@@ -1105,7 +1438,9 @@ async def shop_catalog(request: Request):
              "search_error": search_error, "flat": flat, "flat_items": [],
              "pagination": None, "has_more_local": False, "auth": _shop_auth(request), **ui,
              "service_buttons": service_buttons, "hero_slides": [],
-             "hero_interval": 5},
+             "hero_interval": 5,
+             "seo": _seo_ctx(request, "منصة اليمن الإلكترونية",
+                             _SEO_HOME_DESC, path="/shop")},
         )
 
     ticker_items = await _site_ticker_items()
@@ -1131,7 +1466,11 @@ async def shop_catalog(request: Request):
          "flat": flat, "flat_items": flat_items, "pagination": pagination,
          "has_more_local": has_more_local, "auth": auth, "ticker_items": ticker_items, **ui,
          "service_buttons": service_buttons, "hero_slides": hero_slides,
-         "hero_interval": hero_interval},
+         "hero_interval": hero_interval,
+         "seo": _seo_ctx(
+             request, "منصة اليمن الإلكترونية", _SEO_HOME_DESC,
+             (f"/shop/hero-img/{hero_slides[0]['id']}?v={hero_slides[0]['ver']}"
+              if hero_slides else None), path="/shop")},
     )
     if _mon_visit:
         resp.set_cookie(_MON_COOKIE, str(int(time.time())), max_age=_MON_VISIT_TTL, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
@@ -1147,7 +1486,7 @@ async def shop_local_detail(request: Request):
         sub_id = int(request.path_params["sub_id"])
     except (KeyError, TypeError, ValueError):
         return _not_found(request, "المنتج غير موجود.")
-    rates = await get_currency_rates()
+    rates = await _cached_rates()
     auth = _shop_auth(request)
     try:
         async with Database().session() as session:
@@ -1195,7 +1534,14 @@ async def shop_local_detail(request: Request):
         return _not_found(request, "هذا الاشتراك لم يعد متوفراً.")
     _monitor_site(auth, "عرض منتج في الموقع", target=title)
     return templates.TemplateResponse(
-        request, "shop/detail.html", {"title": title, "item": item, "error": _buy_error_text(request), "auth": auth, **ui},
+        request, "shop/detail.html",
+        {"title": title, "item": item, "error": _buy_error_text(request),
+         "auth": auth, "seo": _seo_ctx(
+             request, title,
+             f"{title} — {item['description']} السعر: "
+             f"{item['prices'].get('yer') or item['prices'].get('usd') or ''} "
+             "عبر منصة اليمن الإلكترونية.",
+             item.get("image_url")), **ui},
     )
 
 
@@ -1205,7 +1551,7 @@ async def shop_supplier_detail(request: Request):
         product_id = int(request.path_params["product_id"])
     except (KeyError, TypeError, ValueError):
         return _not_found(request, "المنتج غير موجود.")
-    rates = await get_currency_rates()
+    rates = await _cached_rates()
     auth = _shop_auth(request)
     try:
         async with Database().session() as session:
@@ -1258,7 +1604,14 @@ async def shop_supplier_detail(request: Request):
     _monitor_site(auth, "عرض منتج في الموقع", target=item["name"])
     return templates.TemplateResponse(
         request, "shop/detail.html",
-        {"title": item["name"], "item": item, "error": _buy_error_text(request), "auth": auth, **ui},
+        {"title": item["name"], "item": item,
+         "error": _buy_error_text(request), "auth": auth,
+         "seo": _seo_ctx(
+             request, item["name"],
+             f"{item['name']} — {item.get('description') or ''} السعر: "
+             f"{item['prices'].get('yer') or item['prices'].get('usd') or ''} "
+             "عبر منصة اليمن الإلكترونية.",
+             item.get("image_url")), **ui},
     )
 
 
@@ -1982,6 +2335,23 @@ async def _ensure_site_tables(session):
         await session.execute(text(
             "ALTER TABLE site_support_messages "
             "ADD COLUMN IF NOT EXISTS reaction TEXT NOT NULL DEFAULT ''"))
+        # Catalog/search indexes; savepoint so a schema surprise can
+        # never break site-table setup or the shop.
+        for _idx_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_sp_catalog "
+            "ON supplier_products (is_visible, show_in_local, supplier_id)",
+            "CREATE INDEX IF NOT EXISTS idx_sp_sms_siblings "
+            "ON supplier_products (supplier_id, external_id) "
+            "WHERE external_id LIKE 'sms-%'",
+            "CREATE INDEX IF NOT EXISTS idx_sp_category "
+            "ON supplier_products (category) WHERE is_visible",
+        ):
+            try:
+                async with session.begin_nested():
+                    await session.execute(text(_idx_sql))
+            except Exception:
+                logger.debug("catalog index skipped: %s", _idx_sql,
+                             exc_info=True)
         await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_service_buttons "
             "(id SERIAL PRIMARY KEY, label TEXT NOT NULL, query TEXT NOT NULL, "
@@ -2002,7 +2372,17 @@ async def _ensure_site_tables(session):
         _SITE_TABLES_ENSURED = True
 
 
-async def _site_settings_dict(session):
+_SETTINGS_CACHE = {"at": 0.0, "value": None}
+_BUTTONS_CACHE = {"at": 0.0, "value": None}
+
+
+async def _site_settings_dict(session, fresh=False):
+    # 30s display cache: this ran on every page (maintenance + UI ctx +
+    # hero ctx each re-read it). Writes invalidate immediately below,
+    # so admin saves/maintenance toggles apply at once in-process.
+    if (not fresh and _SETTINGS_CACHE["value"] is not None
+            and time.monotonic() - _SETTINGS_CACHE["at"] < 30):
+        return dict(_SETTINGS_CACHE["value"])
     await _ensure_site_tables(session)
     rows = (await session.execute(
         text("SELECT name, value FROM site_settings"))).all()
@@ -2015,10 +2395,12 @@ async def _site_settings_dict(session):
     for name, value in rows:
         if name in d:
             d[name] = value if value is not None else ""
+    _SETTINGS_CACHE.update(at=time.monotonic(), value=dict(d))
     return d
 
 
 async def _set_site_setting(session, name, value):
+    _SETTINGS_CACHE["value"] = None
     await session.execute(
         text("INSERT INTO site_settings (name, value) VALUES (:name, :value) "
              "ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value"),
@@ -2039,7 +2421,7 @@ def _safe_int(value):
 async def _visitor_bump(session):
     """Count one new visitor (once per browser per day, via cookie)."""
     today = datetime.now(timezone.utc).date().isoformat()
-    settings = await _site_settings_dict(session)
+    settings = await _site_settings_dict(session, fresh=True)
     total = _safe_int(settings.get("visitor_total"))
     today_count = _safe_int(settings.get("visitor_today"))
     if settings.get("visitor_today_date") != today:
@@ -2050,14 +2432,20 @@ async def _visitor_bump(session):
 
 
 async def _service_buttons(session):
+    if (_BUTTONS_CACHE["value"] is not None
+            and time.monotonic() - _BUTTONS_CACHE["at"] < 60):
+        return list(_BUTTONS_CACHE["value"])
     await _ensure_site_tables(session)
     rows = (await session.execute(
         text("SELECT label, query FROM site_service_buttons "
              "WHERE is_active = 1 ORDER BY sort_order, id"))).all()
-    return [{"label": r[0], "query": r[1]} for r in rows]
+    buttons = [{"label": r[0], "query": r[1]} for r in rows]
+    _BUTTONS_CACHE.update(at=time.monotonic(), value=list(buttons))
+    return buttons
 
 
 async def _replace_service_buttons(session, pairs):
+    _BUTTONS_CACHE["value"] = None
     await session.execute(text("DELETE FROM site_service_buttons"))
     for i, (label, query) in enumerate(pairs):
         await session.execute(
@@ -2067,8 +2455,96 @@ async def _replace_service_buttons(session, pairs):
 
 
 # --- Hero ad slider (v87): up to 6 images on the shop front page. ---
-HERO_MAX_SLIDES = 15
-HERO_MAX_IMAGE_BYTES = 3 * 1024 * 1024
+HERO_MAX_SLIDES = 15          # stored slides (active + inactive)
+HERO_MAX_ACTIVE = 6           # shown on the front page, hard cap
+HERO_MAX_IMAGE_BYTES = 3 * 1024 * 1024   # upload ceiling (pre-compress)
+HERO_TARGET_BYTES = 200 * 1024           # stored/served target
+HERO_MAX_PX = 1200                       # desktop long edge
+HERO_MOBILE_MAX_PX = 800                 # mobile-variant long edge
+_HERO_SERVE_CACHE = {}        # (id, mobile, ver) -> (bytes, mime)
+
+
+def _compress_hero_image(data, mime, max_px=HERO_MAX_PX):
+    """Resize/re-encode a hero image toward <=200KB (WebP, JPEG
+    fallback). Pillow is optional: without it, or for GIF (animation),
+    or on any error, the original bytes return unchanged -- upload and
+    serving never break because of compression. Never returns bytes
+    larger than the original."""
+    if not data or mime == "image/gif":
+        return data, mime
+    try:
+        from PIL import Image, ImageOps
+        import io
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        img = ImageOps.exif_transpose(img)
+        if (len(data) <= HERO_TARGET_BYTES
+                and max(img.size) <= max_px):
+            return data, mime
+        if max(img.size) > max_px:
+            img.thumbnail((max_px, max_px), Image.LANCZOS)
+        has_alpha = img.mode in ("RGBA", "LA") or (
+            img.mode == "P" and "transparency" in img.info)
+        best = None
+        for quality in (82, 72, 62, 52, 42):
+            buf = io.BytesIO()
+            try:
+                img.save(buf, "WEBP", quality=quality, method=4)
+                cand = (buf.getvalue(), "image/webp")
+            except Exception:
+                cand = None
+            if cand and (best is None or len(cand[0]) < len(best[0])):
+                best = cand
+            if best and len(best[0]) <= HERO_TARGET_BYTES:
+                break
+        if best is None or len(best[0]) > HERO_TARGET_BYTES:
+            # JPEG fallback (flatten alpha on the shop's dark bg).
+            flat = img.convert("RGBA") if has_alpha else img.convert("RGB")
+            if has_alpha:
+                bg = Image.new("RGB", flat.size, (10, 16, 28))
+                bg.paste(flat, mask=flat.split()[-1])
+                flat = bg
+            for quality in (82, 72, 62, 52, 42):
+                buf = io.BytesIO()
+                flat.save(buf, "JPEG", quality=quality, optimize=True)
+                cand = (buf.getvalue(), "image/jpeg")
+                if best is None or len(cand[0]) < len(best[0]):
+                    best = cand
+                if len(best[0]) <= HERO_TARGET_BYTES:
+                    break
+        if best and len(best[0]) > HERO_TARGET_BYTES:
+            # Last resort for pathological noise: shrink dimensions.
+            smaller = img.copy()
+            smaller.thumbnail((max_px * 2 // 3, max_px * 2 // 3),
+                              Image.LANCZOS)
+            buf = io.BytesIO()
+            try:
+                smaller.save(buf, "WEBP", quality=55, method=4)
+                cand = (buf.getvalue(), "image/webp")
+            except Exception:
+                cand = None
+            if cand and len(cand[0]) < len(best[0]):
+                best = cand
+        if best and len(best[0]) < len(data):
+            return best
+        return data, mime
+    except Exception:
+        logger.debug("hero compress skipped", exc_info=True)
+        return data, mime
+
+
+async def _compress_hero_async(data, mime, max_px=HERO_MAX_PX):
+    return await asyncio.to_thread(
+        _compress_hero_image, data, mime, max_px)
+
+
+async def _hero_active_count(session, exclude_id=None):
+    sql = "SELECT COUNT(*) FROM site_hero_slides WHERE is_active = 1"
+    params = {}
+    if exclude_id is not None:
+        sql += " AND id != :id"
+        params["id"] = exclude_id
+    return (await session.execute(text(sql), params)).scalar() or 0
 
 
 def _clamp_hero_duration(value, allow_zero=True):
@@ -2103,10 +2579,11 @@ def _hero_image_mime(data):
 async def _hero_slides(session, active_only=True):
     await _ensure_site_tables(session)
     where = "WHERE is_active = 1 " if active_only else ""
+    limit = HERO_MAX_ACTIVE if active_only else HERO_MAX_SLIDES
     rows = (await session.execute(text(
         "SELECT id, title, link_url, duration_sec, is_active, EXTRACT(EPOCH FROM updated_at)::bigint "
         "FROM site_hero_slides " + where +
-        "ORDER BY sort_order, id LIMIT 15"))).all()
+        f"ORDER BY sort_order, id LIMIT {int(limit)}"))).all()
     return [{"id": r[0], "title": r[1] or "", "link_url": r[2] or "",
              "duration_sec": _clamp_hero_duration(r[3]),
              "is_active": r[4], "ver": int(r[5] or 0)} for r in rows]
@@ -2174,7 +2651,8 @@ async def _maintenance_block(request):
     if settings.get("maintenance_mode") != "1":
         return None
     msg = _maintenance_text(settings)
-    if "/photo" in request.url.path or "topup" in request.url.path:
+    if ("/photo" in request.url.path or "topup" in request.url.path
+            or "/support" in request.url.path):
         return JSONResponse({"ok": False, "error": msg}, status_code=503)
     return templates.TemplateResponse(request, "shop/maintenance.html",
                                       {"message": msg}, status_code=503)
@@ -2191,7 +2669,8 @@ async def shop_settings(request: Request):
         buttons = [{"label": r[0], "query": r[1], "is_active": r[2]} for r in rows]
         hero_slides = await _hero_slides(session, active_only=False)
     _hero_errors = {
-        "full": "وصلت للحد الأقصى: 5 صور. احذف صورة أولاً.",
+        "full": "وصلت للحد الأقصى: 15 صورة محفوظة. احذف صورة أولاً.",
+        "cap6": "الواجهة تعرض 6 صور كحد أقصى وهي ممتلئة الآن — الصورة محفوظة لكنها غير مفعّلة. أوقف صورة أخرى أولاً ثم فعّلها.",
         "noimage": "اختر صورة أولاً.",
         "badimage": "الملف ليس صورة مدعومة (PNG أو JPG أو WEBP أو GIF).",
         "big": "الصورة أكبر من 3 ميغابايت — صغّرها أولاً.",
@@ -2221,6 +2700,15 @@ async def shop_settings_login(request: Request):
 
 
 async def shop_settings_login_post(request: Request):
+    _ip = _client_ip(request)
+    _locked = _login_locked_seconds(_ip)
+    if _locked:
+        _mins = max(1, (_locked + 59) // 60)
+        return templates.TemplateResponse(request, "shop/settings_login.html", {
+            "auth": _shop_auth(request),
+            "error": f"محاولات دخول كثيرة — انتظر {_mins} دقيقة ثم حاول مجدداً.",
+            "next": request.query_params.get("next") or "",
+        }, status_code=429)
     form = await request.form()
     username = (form.get("username") or "").strip()
     password = form.get("password") or ""
@@ -2229,6 +2717,7 @@ async def shop_settings_login_post(request: Request):
         username.encode("utf-8"), _shop_admin_user().encode("utf-8")) \
         and hmac.compare_digest(password.encode("utf-8"), pw.encode("utf-8"))
     if ok:
+        _login_record_success(_ip)
         dest = (form.get("next") or "").strip()
         if not dest.startswith("/shop/settings"):
             dest = "/shop/settings"
@@ -2238,6 +2727,7 @@ async def shop_settings_login_post(request: Request):
                         secure=EnvKeys.session_cookie_secure(),
                         samesite="lax", path="/shop")
         return resp
+    _login_record_fail(_ip)
     return templates.TemplateResponse(request, "shop/settings_login.html", {
         "auth": _shop_auth(request),
         "error": "اسم المستخدم أو كلمة السر غير صحيحة",
@@ -2324,26 +2814,33 @@ async def shop_hero_add(request: Request):
         m_mime = _hero_image_mime(m_data) or ""
         if not m_mime:
             return _hero_redirect("badimage")
+    data, mime = await _compress_hero_async(data, mime)
+    if m_data:
+        m_data, m_mime = await _compress_hero_async(
+            m_data, m_mime, HERO_MOBILE_MAX_PX)
     async with Database().session() as session:
         await _ensure_site_tables(session)
         count = (await session.execute(
             text("SELECT COUNT(*) FROM site_hero_slides"))).scalar() or 0
         if count >= HERO_MAX_SLIDES:
             return _hero_redirect("full")
+        _activate = 1
+        if await _hero_active_count(session) >= HERO_MAX_ACTIVE:
+            _activate = 0
         next_order = (await session.execute(text(
             "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM site_hero_slides"
         ))).scalar() or 0
         await session.execute(text(
             "INSERT INTO site_hero_slides "
             "(image, mime, mobile_image, mobile_mime, title, link_url, duration_sec, sort_order, is_active) "
-            "VALUES (:image, :mime, :mimage, :mmime, :title, :link, :dur, :so, 1)"),
+            "VALUES (:image, :mime, :mimage, :mmime, :title, :link, :dur, :so, :active)"),
             {"image": data, "mime": mime, "mimage": m_data, "mmime": m_mime,
              "title": (form.get("title") or "").strip()[:120],
              "link": _clean_hero_link(form.get("link_url")),
              "dur": _clamp_hero_duration(form.get("duration_sec")),
-             "so": next_order})
+             "so": next_order, "active": _activate})
         await session.commit()
-    return _hero_redirect()
+    return _hero_redirect() if _activate else _hero_redirect("cap6")
 
 
 async def shop_hero_update(request: Request):
@@ -2356,24 +2853,33 @@ async def shop_hero_update(request: Request):
         m_data = await m_upload.read()
         if len(m_data) > HERO_MAX_IMAGE_BYTES or not _hero_image_mime(m_data):
             return _hero_redirect("badimage")
+    if m_data:
+        m_data, _m_mime = await _compress_hero_async(
+            m_data, _hero_image_mime(m_data))
+    _capped = False
     async with Database().session() as session:
         await _ensure_site_tables(session)
         if m_data:
             await session.execute(text(
                 "UPDATE site_hero_slides SET image = :mi, mime = :mm, updated_at = now() "
                 "WHERE id = :id"),
-                {"mi": m_data, "mm": _hero_image_mime(m_data),
+                {"mi": m_data, "mm": _m_mime,
                  "id": request.path_params["slide_id"]})
+        _want_active = 1 if "is_active" in form else 0
+        if _want_active and await _hero_active_count(
+                session, request.path_params["slide_id"]) >= HERO_MAX_ACTIVE:
+            _want_active = 0
+            _capped = True
         await session.execute(text(
             "UPDATE site_hero_slides SET title = :title, link_url = :link, "
             "duration_sec = :dur, is_active = :active WHERE id = :id"),
             {"title": (form.get("title") or "").strip()[:120],
              "link": _clean_hero_link(form.get("link_url")),
              "dur": _clamp_hero_duration(form.get("duration_sec")),
-             "active": 1 if "is_active" in form else 0,
+             "active": _want_active,
              "id": request.path_params["slide_id"]})
         await session.commit()
-    return _hero_redirect()
+    return _hero_redirect("cap6") if _capped else _hero_redirect()
 
 
 async def shop_hero_delete(request: Request):
@@ -2393,8 +2899,15 @@ async def shop_hero_toggle(request: Request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     async with Database().session() as session:
         await _ensure_site_tables(session)
+        _row = (await session.execute(text(
+            "SELECT is_active FROM site_hero_slides WHERE id = :id"),
+            {"id": request.path_params["slide_id"]})).first()
+        if (_row and not _row[0] and await _hero_active_count(
+                session) >= HERO_MAX_ACTIVE):
+            return _hero_redirect("cap6")
         await session.execute(
-            text("UPDATE site_hero_slides SET is_active = 1 - is_active WHERE id = :id"),
+            text("UPDATE site_hero_slides SET is_active = 1 - is_active, "
+                 "updated_at = now() WHERE id = :id"),
             {"id": request.path_params["slide_id"]})
         await session.commit()
     return _hero_redirect()
@@ -2437,21 +2950,41 @@ async def shop_hero_interval(request: Request):
 
 
 async def shop_hero_img(request: Request):
+    _m = request.query_params.get("m") == "1"
+    _sid = request.path_params["slide_id"]
     try:
         async with Database().session() as session:
             await _ensure_site_tables(session)
-            _m = request.query_params.get("m") == "1"
             row = (await session.execute(text(
-                "SELECT mobile_image, mobile_mime FROM site_hero_slides WHERE id = :id"
+                "SELECT mobile_image, mobile_mime, "
+                "EXTRACT(EPOCH FROM updated_at)::bigint "
+                "FROM site_hero_slides WHERE id = :id"
                 if _m else
-                "SELECT image, mime FROM site_hero_slides WHERE id = :id"),
-                {"id": request.path_params["slide_id"]})).first()
+                "SELECT image, mime, "
+                "EXTRACT(EPOCH FROM updated_at)::bigint "
+                "FROM site_hero_slides WHERE id = :id"),
+                {"id": _sid})).first()
     except Exception:
         logger.debug("hero image failed", exc_info=True)
         row = None
     if not row or not row[0]:
         return Response(status_code=404)
-    return Response(content=bytes(row[0]), media_type=row[1] or "image/png",
+    data, mime = bytes(row[0]), row[1] or "image/png"
+    if len(data) > HERO_TARGET_BYTES:
+        # Existing heavy slides (pre-compression uploads): recompress
+        # on serve, cached in-process by slide+version. DB originals
+        # are never modified or deleted here.
+        _key = (_sid, _m, int(row[2] or 0))
+        _hit = _HERO_SERVE_CACHE.get(_key)
+        if _hit is None:
+            _hit = await _compress_hero_async(
+                data, mime,
+                HERO_MOBILE_MAX_PX if _m else HERO_MAX_PX)
+            if len(_HERO_SERVE_CACHE) >= 32:
+                _HERO_SERVE_CACHE.clear()
+            _HERO_SERVE_CACHE[_key] = _hit
+        data, mime = _hit
+    return Response(content=data, media_type=mime,
                     headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
@@ -3345,7 +3878,30 @@ async def shop_wallet_topup_photo(request: Request):
         return JSONResponse({"ok": False, "error": "تعذر تحويل المبلغ — أعد المحاولة."}, status_code=400)
     if usd <= 0 or usd > TOPUP_MAX_USD:
         return JSONResponse({"ok": False, "error": "المبلغ خارج الحدود المسموحة (حتى 10000$)."}, status_code=400)
+    # Dedupe: same user + method + amount still pending from moments ago
+    # is a re-sent receipt, not a second top-up.
+    _dup_cutoff = datetime.now(timezone.utc) - timedelta(
+        seconds=_RECEIPT_DEDUPE_WINDOW)
+    async with Database().session() as session:
+        _dup = (await session.execute(
+            select(TopUpRequest).where(
+                TopUpRequest.user_id == tid,
+                TopUpRequest.payment_method_id == pm.id,
+                TopUpRequest.amount_requested == usd,
+                TopUpRequest.status == "pending",
+                TopUpRequest.created_at >= _dup_cutoff,
+            ).order_by(desc(TopUpRequest.created_at)).limit(1)
+        )).scalar_one_or_none()
+    if _dup is not None:
+        return JSONResponse(
+            {"ok": True, "req_id": _dup.id, "duplicate": True,
+             "message": f"طلب الشحن #{_dup.id} بنفس المبلغ قيد المراجعة "
+                        "أصلاً — لا حاجة لإعادة إرسال السند."})
+    _claim_key = ("topup", tid, pm.id, str(usd))
+    if not _receipt_claim(_claim_key):
+        return _receipt_inflight_response()
     if _shop_bot is None:
+        _receipt_release(_claim_key)
         return JSONResponse({"ok": False, "error": "إرسال السند من الموقع غير مفعّل بعد — أرسل الصورة في البوت."}, status_code=503)
     filename = re.sub(r"[^A-Za-z0-9_.\-]", "_", filename) or "receipt.jpg"
     # Forward the photo to the admins through the bot; Telegram returns a
@@ -3361,6 +3917,7 @@ async def shop_wallet_topup_photo(request: Request):
         except Exception:
             continue
     if not file_id:
+        _receipt_release(_claim_key)
         return JSONResponse({"ok": False, "error": "تعذّر إرسال الصورة للمشرف — أعد المحاولة."}, status_code=502)
     async with Database().session() as session:
         req = TopUpRequest(
@@ -4664,10 +5221,34 @@ async def shop_buy_local_photo(request: Request):
                 return JSONResponse({"ok": False, "error": "الكمية المطلوبة لم تعد متوفرة."}, status_code=400)
             pm_name = str(pm.name)
             sub_name = str(sub.name)
+            _dup_cutoff = datetime.now(timezone.utc) - timedelta(
+                seconds=_RECEIPT_DEDUPE_WINDOW)
+            _dup = (await session.execute(
+                select(LocalSubscriptionOrder).where(
+                    LocalSubscriptionOrder.user_id == tid,
+                    LocalSubscriptionOrder.subscription_id == sub_id,
+                    LocalSubscriptionOrder.quantity == qty,
+                    LocalSubscriptionOrder.total_price == total,
+                    LocalSubscriptionOrder.payment_type == "wallet",
+                    LocalSubscriptionOrder.status == "pending",
+                    LocalSubscriptionOrder.created_at >= _dup_cutoff,
+                ).order_by(desc(LocalSubscriptionOrder.created_at)).limit(1)
+            )).scalar_one_or_none()
+            dup_order_id = _dup.id if _dup is not None else None
     except Exception:
         logger.exception("shop buy local photo pre-check failed")
         return JSONResponse({"ok": False, "error": "حدث خطأ غير متوقع — حاول لاحقاً."}, status_code=500)
+    if dup_order_id is not None:
+        return JSONResponse(
+            {"ok": True, "order_id": dup_order_id, "kind": "local",
+             "duplicate": True,
+             "message": "طلبك السابق لنفس المنتج قيد المراجعة أصلاً — "
+                        "لا حاجة لإعادة إرسال السند."})
+    _claim_key = ("local", tid, sub_id, qty, method_id)
+    if not _receipt_claim(_claim_key):
+        return _receipt_inflight_response()
     if _shop_bot is None:
+        _receipt_release(_claim_key)
         return JSONResponse({"ok": False, "error": "إرسال السند من الموقع غير مفعّل بعد — أرسل الصورة في البوت."}, status_code=503)
     filename = re.sub(r"[^A-Za-z0-9_.\-]", "_", filename) or "receipt.jpg"
     # Forward the photo to the admins through the bot; Telegram returns a
@@ -4683,6 +5264,7 @@ async def shop_buy_local_photo(request: Request):
         except Exception:
             continue
     if not file_id:
+        _receipt_release(_claim_key)
         return JSONResponse({"ok": False, "error": "تعذّر إرسال الصورة للمشرف — أعد المحاولة."}, status_code=502)
     try:
         async with Database().session() as session:
@@ -4705,6 +5287,7 @@ async def shop_buy_local_photo(request: Request):
             await session.refresh(order)
             order_id = order.id
     except Exception:
+        _receipt_release(_claim_key)
         logger.exception("shop buy local photo failed")
         return JSONResponse({"ok": False, "error": "تعذّر إنشاء الطلب — حاول لاحقاً."}, status_code=500)
     # v14.7: the local (المميزة) notification is the LOCAL message — the
@@ -4810,10 +5393,50 @@ async def shop_buy_supplier_photo(request: Request):
             supplier_name = (sup.display_name or sup.name) if sup is not None else ""
             supplier_internal_name = str(sup.name) if sup is not None else ""
             supplier_icon = str(getattr(sup, "icon_emoji", "") or "") if sup is not None else ""
+            _dup_cutoff = datetime.now(timezone.utc) - timedelta(
+                seconds=_RECEIPT_DEDUPE_WINDOW)
+            _dup_rows = (await session.execute(
+                select(SupplierOrder).where(
+                    SupplierOrder.user_id == tid,
+                    SupplierOrder.product_id == product_id,
+                    SupplierOrder.quantity == qty,
+                    SupplierOrder.status == "pending",
+                    SupplierOrder.created_at >= _dup_cutoff,
+                ).order_by(desc(SupplierOrder.created_at)).limit(5)
+            )).scalars().all()
+            dup_order_id = None
+            for _cand in _dup_rows:
+                _rd = _cand.response_data if isinstance(
+                    _cand.response_data, dict) else {}
+                if _rd.get("payment_method") != "wallet":
+                    continue
+                _cand_total = _rd.get("total_usd") or _rd.get("total")
+                try:
+                    _same_amount = (
+                        Decimal(str(_cand_total)) == total
+                        if _cand_total not in (None, "")
+                        else (Decimal(str(_cand.selling_price or 0)) * qty
+                              ).quantize(Decimal("0.01"))
+                        == total.quantize(Decimal("0.01")))
+                except Exception:
+                    _same_amount = False
+                if _same_amount:
+                    dup_order_id = _cand.id
+                    break
     except Exception:
         logger.exception("shop buy supplier photo pre-check failed")
         return JSONResponse({"ok": False, "error": "حدث خطأ غير متوقع — حاول لاحقاً."}, status_code=500)
+    if dup_order_id is not None:
+        return JSONResponse(
+            {"ok": True, "order_id": dup_order_id, "kind": "supplier",
+             "duplicate": True,
+             "message": "طلبك السابق لنفس المنتج قيد المراجعة أصلاً — "
+                        "لا حاجة لإعادة إرسال السند."})
+    _claim_key = ("supplier", tid, supplier_id, product_id, qty, method_id)
+    if not _receipt_claim(_claim_key):
+        return _receipt_inflight_response()
     if _shop_bot is None:
+        _receipt_release(_claim_key)
         return JSONResponse({"ok": False, "error": "إرسال السند من الموقع غير مفعّل بعد — أرسل الصورة في البوت."}, status_code=503)
     filename = re.sub(r"[^A-Za-z0-9_.\-]", "_", filename) or "receipt.jpg"
     from aiogram.types import BufferedInputFile
@@ -4827,6 +5450,7 @@ async def shop_buy_supplier_photo(request: Request):
         except Exception:
             continue
     if not file_id:
+        _receipt_release(_claim_key)
         return JSONResponse({"ok": False, "error": "تعذّر إرسال الصورة للمشرف — أعد المحاولة."}, status_code=502)
     try:
         async with Database().session() as session:
@@ -4858,6 +5482,7 @@ async def shop_buy_supplier_photo(request: Request):
             await session.refresh(order)
             order_id = order.id
     except Exception:
+        _receipt_release(_claim_key)
         logger.exception("shop buy supplier photo failed")
         return JSONResponse({"ok": False, "error": "تعذّر إنشاء الطلب — حاول لاحقاً."}, status_code=500)
     # v14.4: the site now sends the STANDARD supplier notification — the
@@ -5131,7 +5756,15 @@ async def shop_orders(request: Request):
     tid = auth["telegram_id"]
     rates = await get_currency_rates()
     bought = (request.query_params.get("bought") or "").strip()
+    bought_kind = bought.split(":", 1)[0] if ":" in bought else None
     bought_id = bought.split(":", 1)[1] if ":" in bought else None
+    try:
+        page = int(request.query_params.get("page") or 1)
+    except (TypeError, ValueError):
+        page = 1
+    page = min(max(page, 1), 100)
+    _page_size = 40
+    _fetch = page * _page_size + 1  # one extra merged row => has_next
     error = _BUY_ERROR_AR.get("data") if request.query_params.get("err") == "data" else None
     async with Database().session() as session:
         auth = await _auth_with_balance(session, auth, rates)
@@ -5141,11 +5774,11 @@ async def shop_orders(request: Request):
         ui = await _site_ui_ctx(session)
         local_rows = (await session.execute(
             select(LocalSubscriptionOrder).where(LocalSubscriptionOrder.user_id == tid)
-            .order_by(desc(LocalSubscriptionOrder.created_at)).limit(20)
+            .order_by(desc(LocalSubscriptionOrder.created_at)).limit(_fetch)
         )).scalars().all()
         sup_rows = (await session.execute(
             select(SupplierOrder).where(SupplierOrder.user_id == tid)
-            .order_by(desc(SupplierOrder.created_at)).limit(20)
+            .order_by(desc(SupplierOrder.created_at)).limit(_fetch)
         )).scalars().all()
         orders = []
         for o in local_rows:
@@ -5205,7 +5838,13 @@ async def shop_orders(request: Request):
             content = None
             if isinstance(o.response_data, dict):
                 content = o.response_data.get("content")
-            total = (Decimal(str(o.selling_price or 0)) * int(o.quantity or 0)).quantize(Decimal("0.01"))
+            _exact_total = None
+            if isinstance(o.response_data, dict):
+                _exact_total = (o.response_data.get("total_usd")
+                                or o.response_data.get("total"))
+            total = (Decimal(str(_exact_total)) if _exact_total not in (None, "")
+                     else (Decimal(str(o.selling_price or 0))
+                           * int(o.quantity or 0)).quantize(Decimal("0.01")))
             _sup_st = o.status or "pending"
             _sup_rd = o.response_data if isinstance(o.response_data, dict) else {}
             _sup_pm = _sup_rd.get("payment_method") or "balance"
@@ -5229,7 +5868,7 @@ async def shop_orders(request: Request):
                          if p is not None else "منتج مورد"),
                 "supplier_name": (s.display_name or s.name) if s is not None else "",
                 "quantity": o.quantity,
-                "total": f"${total:.2f}",
+                "total": _fmt_total_usd(total),
                 "status": o.status or "pending",
                 "status_ar": _sup_status_ar,
                 "needs_data": False, "field_label": None, "field_type": None,
@@ -5250,7 +5889,8 @@ async def shop_orders(request: Request):
                 "ts": o.created_at,
             })
         orders.sort(key=lambda r: r["ts"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
-        orders = orders[:40]
+        has_next = len(orders) > page * _page_size
+        orders = orders[(page - 1) * _page_size: page * _page_size]
         bought_waiting = False
         bought_smm = False
         if bought_id:
@@ -5259,14 +5899,22 @@ async def shop_orders(request: Request):
             except (TypeError, ValueError):
                 _bid = None
             if _bid is not None:
-                bought_waiting = any(o["id"] == _bid and o.get("waiting") for o in orders)
-                bought_smm = any(o["id"] == _bid and o.get("smm") for o in orders)
+                # Match kind too: local and supplier ids collide, and the
+                # SMM note must only show for a supplier order.
+                bought_waiting = any(
+                    o["id"] == _bid and o.get("kind") == bought_kind
+                    and o.get("waiting") for o in orders)
+                bought_smm = bought_kind == "supplier" and any(
+                    o["id"] == _bid and o.get("kind") == "supplier"
+                    and o.get("smm") for o in orders)
     if request.query_params.get("auto") != "1":
         _monitor_site(auth, "فتح طلباتي")
     return templates.TemplateResponse(request, "shop/orders.html", {
         "auth": auth, "title": "طلباتي", "orders": orders,
         "bought_id": bought_id, "bought_waiting": bought_waiting,
         "bought_smm": bought_smm, "error": error,
+        "page": page, "has_next": has_next, "has_prev": page > 1,
+        "next_page": page + 1, "prev_page": page - 1,
         **ui,
     })
 
@@ -5639,6 +6287,9 @@ async def shop_support(request: Request):
 
 
 async def shop_support_send(request: Request):
+    _maint = await _maintenance_block(request)
+    if _maint is not None:
+        return _maint
     auth = _shop_auth(request)
     if auth is None:
         return JSONResponse({"ok": False, "error": "سجّل الدخول أولاً."},
@@ -5651,6 +6302,8 @@ async def shop_support_send(request: Request):
     if not body:
         return JSONResponse({"ok": False, "error": "اكتب رسالتك أولاً."},
                             status_code=400)
+    if not _support_rate_ok(int(auth["telegram_id"])):
+        return _support_rate_response()
     async with Database().session() as session:
         await _ensure_site_tables(session)
         await session.execute(text(
@@ -5784,17 +6437,28 @@ async def _support_store_image(session, user_id, user_name, sender,
 
 
 async def shop_support_send_image(request: Request):
+    _maint = await _maintenance_block(request)
+    if _maint is not None:
+        return _maint
     auth = _shop_auth(request)
     if auth is None:
         return JSONResponse({"ok": False, "error": "سجّل الدخول أولاً."},
                             status_code=401)
+    if _body_too_big(request, _SUPPORT_IMG_MAX + 65536):
+        return JSONResponse({"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
+                            status_code=413)
+    if not _support_rate_ok(int(auth["telegram_id"])):
+        return _support_rate_response()
     form = await request.form()
     upload = form.get("image")
     body = str(form.get("body") or "").strip()
     if upload is None or not hasattr(upload, "read"):
         return JSONResponse({"ok": False, "error": "اختر صورة أولاً."},
                             status_code=400)
-    data = await upload.read()
+    data = await _read_upload_capped(upload, _SUPPORT_IMG_MAX)
+    if data is None:
+        return JSONResponse({"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
+                            status_code=413)
     async with Database().session() as session:
         err = await _support_store_image(
             session, auth["telegram_id"], auth.get("name"),
@@ -5808,6 +6472,9 @@ async def shop_support_send_image(request: Request):
 async def shop_settings_support_reply_image(request: Request):
     if not _is_shop_admin(request):
         return JSONResponse({"ok": False}, status_code=401)
+    if _body_too_big(request, _SUPPORT_IMG_MAX + 65536):
+        return JSONResponse({"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
+                            status_code=413)
     form = await request.form()
     upload = form.get("image")
     body = str(form.get("body") or "").strip()
@@ -5818,7 +6485,10 @@ async def shop_settings_support_reply_image(request: Request):
     if not uid or upload is None or not hasattr(upload, "read"):
         return JSONResponse({"ok": False, "error": "بيانات ناقصة."},
                             status_code=400)
-    data = await upload.read()
+    data = await _read_upload_capped(upload, _SUPPORT_IMG_MAX)
+    if data is None:
+        return JSONResponse({"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
+                            status_code=413)
     async with Database().session() as session:
         err = await _support_store_image(session, uid, "", "admin",
                                          body, data)
@@ -5894,6 +6564,9 @@ _SUPPORT_REACTIONS = frozenset(
 
 async def shop_support_react(request: Request):
     """React to a chat bubble (customer own chat, or admin any chat)."""
+    _maint = await _maintenance_block(request)
+    if _maint is not None:
+        return _maint
     try:
         data = await request.json()
     except Exception:
@@ -6516,8 +7189,32 @@ document.querySelectorAll('table').forEach(function(tb){{var hs=[].map.call(tb.q
 </script></body></html>"""
     return HTMLResponse(html)
 
+def _with_security_headers(handler):
+    """Add conservative security headers to a shop response. No CSP
+    (inline scripts/styles would break); HSTS only over HTTPS."""
+    async def _wrapped(request):
+        resp = await handler(request)
+        try:
+            resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+            resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+            resp.headers.setdefault(
+                "Referrer-Policy", "strict-origin-when-cross-origin")
+            _proto = (request.headers.get("x-forwarded-proto")
+                      or request.url.scheme or "").split(",")[0].strip()
+            if _proto == "https":
+                resp.headers.setdefault(
+                    "Strict-Transport-Security", "max-age=31536000")
+        except Exception:
+            pass
+        return resp
+    _wrapped.__name__ = getattr(handler, "__name__", "shop_handler")
+    return _wrapped
+
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
+    Route("/robots.txt", shop_robots, methods=["GET", "HEAD"]),
+    Route("/sitemap.xml", shop_sitemap, methods=["GET", "HEAD"]),
     Route("/shop/manifest.webmanifest", shop_pwa_manifest, methods=["GET"]),
     Route("/shop/sw.js", shop_pwa_sw, methods=["GET"]),
     Route("/shop/pwa-icon/{size:int}.png", shop_pwa_icon, methods=["GET"]),
@@ -6592,3 +7289,13 @@ shop_routes = [
     Route("/shop/hero-img/{slide_id:int}", shop_hero_img, methods=["GET", "HEAD"]),
 ]
 
+# Apply the security headers to every shop route (fail-open: if route
+# rebuilding ever fails, the shop keeps serving without them).
+try:
+    shop_routes = [
+        Route(_r.path, _with_security_headers(_r.endpoint),
+              methods=list(_r.methods))
+        for _r in shop_routes
+    ]
+except Exception:
+    logger.exception("security headers wrap failed; serving without")

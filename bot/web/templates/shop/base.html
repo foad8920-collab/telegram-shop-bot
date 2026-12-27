@@ -12,6 +12,20 @@
 <meta name="apple-mobile-web-app-title" content="منصة اليمن">
 <link rel="apple-touch-icon" href="/shop/pwa-icon/192.png">
 <title>{{ title or "منصة اليمن الإلكترونية" }}</title>
+{% set _seo_desc = (seo.description if seo else "منصة اليمن الإلكترونية: اشتراكات رقمية وأرقام تفعيل وخدمات تيليجرام، بأسعار بالريال اليمني والسعودي والدولار.") %}
+<meta name="description" content="{{ _seo_desc }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="منصة اليمن الإلكترونية">
+<meta property="og:locale" content="ar_YE">
+<meta property="og:title" content="{{ (seo.title if seo else title) or 'منصة اليمن الإلكترونية' }}">
+<meta property="og:description" content="{{ _seo_desc }}">
+{% if seo and seo.url %}<meta property="og:url" content="{{ seo.url }}">
+<link rel="canonical" href="{{ seo.url }}">{% endif %}
+{% if seo and seo.image %}<meta property="og:image" content="{{ seo.image }}">{% endif %}
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{ (seo.title if seo else title) or 'منصة اليمن الإلكترونية' }}">
+<meta name="twitter:description" content="{{ _seo_desc }}">
+{% if seo and seo.image %}<meta name="twitter:image" content="{{ seo.image }}">{% endif %}
 <script>try{var t=localStorage.getItem('yemen-shop-theme');if(t){document.documentElement.setAttribute('data-theme',t);}}catch(e){}</script>
 <style>
 :root{--bg:#0a0f1a;--card:#131f33;--card-border:#1e2c47;--text:#e8eef7;--muted:#8fa3bf;--accent:#2f8cff;--accent-dark:#1f7ae0;--green:#1d7a3d;--red:#e5484d;--gold:#d4a017;--out-bg:#3d1b22;--out-border:#5c2430}

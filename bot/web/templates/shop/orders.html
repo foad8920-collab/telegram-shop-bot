@@ -28,6 +28,9 @@
 .smm-link{word-break:break-all;direction:ltr;text-align:left}
 .smm-pct{font-weight:800;font-size:1.1rem;text-align:center;margin:2px 0}
 .smm-sep{border:0;border-top:1px solid var(--card-border);margin:8px 0}
+.orders-pager{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.orders-pager a{flex:1 1 140px;min-height:44px;display:flex;align-items:center;justify-content:center;text-align:center}
+.orders-pager .pager-page{flex:1 1 100%;text-align:center;color:var(--muted,#9aa)}
 </style>
 <h1>طلباتي</h1>
 {% if bought_id %}
@@ -122,6 +125,13 @@
 {% endfor %}
 {% else %}
 <p class="card">لا توجد طلبات بعد — تصفح <a href="/shop">المتجر</a> واشترِ أول اشتراك.</p>
+{% endif %}
+{% if has_next or has_prev %}
+<nav class="orders-pager" aria-label="صفحات الطلبات">
+  {% if has_prev %}<a class="btn" href="/shop/orders?page={{ prev_page }}">⬅️ الأحدث</a>{% endif %}
+  {% if has_next %}<a class="btn" href="/shop/orders?page={{ next_page }}">عرض طلبات أقدم ⬇️</a>{% endif %}
+  <span class="pager-page">صفحة {{ page }}</span>
+</nav>
 {% endif %}
 <script>
 (function () {
