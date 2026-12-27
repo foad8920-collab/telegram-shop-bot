@@ -29,7 +29,7 @@ from bot.database.models.main import (
 )
 from bot.states import LocalBuy
 from bot.i18n import get_current_locale
-from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, normalize_binance_txid, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, TxVerifyError, account_info_display_lines
+from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, normalize_binance_txid, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, TxVerifyError, account_info_display_lines, apply_structured_accounts
 from bot.misc.services.updates_channel import send_purchase_post
 from bot.misc import EnvKeys
 
@@ -284,6 +284,7 @@ async def quantity_selected(call: CallbackQuery, state: FSMContext) -> None:
         )
         methods = result.scalars().all()
         methods = sorted(methods, key=payment_method_order_key)
+        await apply_structured_accounts(session, methods)
     await state.set_state(LocalBuy.choosing_payment)
     sub_name = data.get("sub_name", "")
     insufficient = balance < total
@@ -643,6 +644,7 @@ async def payment_method_handler(call: CallbackQuery, state: FSMContext) -> None
         if pm is None or not pm.is_active:
             await call.answer("This payment method is no longer available." if get_current_locale() == "en" else "طريقة الدفع هذه لم تعد متاحة.", show_alert=True)
             return
+        await apply_structured_accounts(session, [pm])
 
     _txid_kind = classify_txid_method(pm.name or "")
     if _txid_kind is None and pm.id == 1:
@@ -1147,6 +1149,7 @@ async def quantity_manual_receive(message: Message, state: FSMContext) -> None:
         )
         methods = result.scalars().all()
         methods = sorted(methods, key=payment_method_order_key)
+        await apply_structured_accounts(session, methods)
 
     balance = await _get_user_balance(message.from_user.id)
     sub_name = data.get("sub_name", "-")

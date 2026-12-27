@@ -450,7 +450,64 @@ def account_info_display_lines(method_name: str, account_info: str) -> list[str]
         lines = [f"<code>{value}</code>"]
         lines.extend(account_info_rest_lines(account_info, value))
         return _translate_account_labels(lines)
-    rendered = re.sub(r"\d{9,}", lambda m: f"<code>{m.group(0)}</code>", account_info or "")
+    rendered = re.sub(r"\d{6,}", lambda m: f"<code>{m.group(0)}</code>", account_info or "")
     if rendered != (account_info or ""):
         return _translate_account_labels(rendered.split("\n"))
     return _translate_account_labels([f"<code>{account_info}</code>"])
+
+def compose_accounts_text(accounts) -> str:
+    """Structured accounts -> legacy account_info text (display only).
+
+    Same colon format the old panel field used, so bot/site parsers,
+    copy buttons and label translation behave exactly as before.
+    """
+    blocks = []
+    for a in accounts or []:
+        label = str(getattr(a, "label", "") or "").strip()
+        number = str(getattr(a, "number", "") or "").strip()
+        holder = str(getattr(a, "holder_name", "") or "").strip()
+        if not label or not number:
+            continue
+        block = f"{label}: {number}"
+        if holder:
+            block += f"\n👤 الاسم: {holder}"
+        blocks.append(block)
+    return "\n\n".join(blocks)
+
+
+async def apply_structured_accounts(session, methods) -> None:
+    """Overlay structured accounts onto methods in memory (display only).
+
+    Fail-open by design: missing table, empty rows or any error leaves
+    each method's legacy account_info untouched, so purchase, receipt
+    and TxID flows can never break because of this display layer.
+    Never writes to the database; never changes method order or name
+    (Binance/TxID classification keys off the name, untouched).
+    """
+    try:
+        methods = [m for m in (methods or []) if getattr(m, "id", None)]
+        if not methods:
+            return
+        from sqlalchemy import text as _sql_text
+        rows = (await session.execute(_sql_text(
+            "SELECT method_id, label, number, holder_name "
+            "FROM payment_accounts WHERE is_active = true "
+            "AND method_id = ANY(:ids) "
+            "ORDER BY method_id, sort_order, id"
+        ), {"ids": [m.id for m in methods]})).fetchall()
+        if not rows:
+            return
+        from types import SimpleNamespace
+        by_method: dict = {}
+        for method_id, label, number, holder in rows:
+            by_method.setdefault(method_id, []).append(SimpleNamespace(
+                label=label, number=number, holder_name=holder))
+        for m in methods:
+            composed = compose_accounts_text(by_method.get(m.id))
+            if composed:
+                m.account_info = composed
+    except Exception:
+        try:
+            await session.rollback()
+        except Exception:
+            pass

@@ -23,7 +23,7 @@ from bot.database.models.main import (
 )
 from bot.states import SupplierBuy
 from bot.i18n import get_current_locale
-from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, normalize_binance_txid, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, TxVerifyError, account_info_display_lines
+from bot.misc.services.txid_verify import classify_txid_method, validate_txid_format, normalize_binance_txid, verify_binance_pay_txid, verify_tron_usdt_txid, copyable_account_value, account_info_rest_lines, payment_method_order_key, TxVerifyError, account_info_display_lines, apply_structured_accounts
 from bot.misc import EnvKeys
 from bot.database.methods.transactions import format_price_arabic_async
 
@@ -115,6 +115,7 @@ async def _payment_screen(state, user_id, data, qty, total):
             select(PaymentMethod).where(PaymentMethod.is_active == True).order_by(PaymentMethod.id)  # noqa: E712
         )
         methods = sorted(list(r.scalars().all()), key=payment_method_order_key)
+        await apply_structured_accounts(session, methods)
     await state.set_state(SupplierBuy.choosing_payment)
     en = get_current_locale() == "en"
     product_name = data.get("sb_product_name", "-")
@@ -800,6 +801,7 @@ async def supplier_buy_wallet(call: CallbackQuery, state: FSMContext) -> None:
         if pm is None or not pm.is_active:
             await call.answer("Payment method not available." if get_current_locale() == "en" else "طريقة الدفع غير متاحة.", show_alert=True)
             return
+        await apply_structured_accounts(session, [pm])
 
     unit_price = Decimal(str(data.get("sb_unit_price", "0")))
     total = _order_total(unit_price, qty, bool(data.get("sb_is_smm")))

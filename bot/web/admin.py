@@ -89,7 +89,7 @@ from bot.database.models.main import (
     Supplier, SupplierProduct, SupplierPricingRule,
     SupplierCategoryMarkup, SupplierPriceOverride,
     SupplierOrder, SupplierSyncLog,
-    LocalSubscription, BotButton, PaymentMethod,
+    LocalSubscription, BotButton, PaymentMethod, PaymentAccount,
     LocalSubscriptionOrder, LocalSubscriptionCode,
     
     User, Role, Categories, Goods, ItemValues,
@@ -2527,6 +2527,32 @@ class BotButtonView(ModelView, model=BotButton):
             pass
 
 
+class PaymentAccountView(ModelView, model=PaymentAccount):
+    # One row per account, each part its own field (label with flag,
+    # number, holder name) instead of one colon-separated text blob.
+    # Display data only; purchase/receipt/TxID logic never reads this.
+    column_list = [PaymentAccount.id, PaymentAccount.method,
+                   PaymentAccount.label, PaymentAccount.number,
+                   PaymentAccount.holder_name, PaymentAccount.sort_order,
+                   PaymentAccount.is_active]
+    column_searchable_list = [PaymentAccount.label, PaymentAccount.number]
+    column_sortable_list = [PaymentAccount.sort_order, PaymentAccount.id]
+    form_columns = [PaymentAccount.method, PaymentAccount.label,
+                    PaymentAccount.number, PaymentAccount.holder_name,
+                    PaymentAccount.sort_order, PaymentAccount.is_active]
+    column_labels = {
+        "id": "الرقم", "method": "طريقة الدفع",
+        "label": "التسمية (مع علم الدولة)",
+        "number": "رقم الحساب",
+        "holder_name": "اسم صاحب الحساب",
+        "sort_order": "الترتيب (الأصغر أولاً)",
+        "is_active": "نشط",
+    }
+    name = "حساب دفع"
+    name_plural = "حسابات طرق الدفع"
+    icon = "fa-solid fa-address-card"
+
+
 class PaymentMethodView(ModelView, model=PaymentMethod):
     column_list = [PaymentMethod.id, PaymentMethod.name, PaymentMethod.style, PaymentMethod.account_info, PaymentMethod.is_active]
     column_searchable_list = [PaymentMethod.name]
@@ -2601,6 +2627,7 @@ def create_admin_app(bot: Any = None) -> Starlette:
     admin.add_view(LocalSubscriptionOrderAdmin)
     admin.add_view(BotButtonView)
     admin.add_view(PaymentMethodView)
+    admin.add_view(PaymentAccountView)
 
     # SubWorld panel DISABLED 2026-11-28 (merge into the Yemen bot). Uncomment the block below to re-enable.
 #     # SubWorld panel (separate database, same login): served at /subworld

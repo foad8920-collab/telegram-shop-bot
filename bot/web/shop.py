@@ -3182,6 +3182,8 @@ async def _wallet_methods(session):
         select(PaymentMethod).where(PaymentMethod.is_active == True)  # noqa: E712
     )).scalars().all()
     rows = sorted(rows, key=payment_method_order_key)
+    from bot.misc.services.txid_verify import apply_structured_accounts
+    await apply_structured_accounts(session, rows)
     out = []
     for m in rows:
         kind = classify_txid_method(m.name or "") or "photo"

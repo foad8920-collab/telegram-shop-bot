@@ -659,6 +659,31 @@ class PaymentMethod(Database.BASE):
         return self.name or ""
 
 
+class PaymentAccount(Database.BASE):
+    """One structured account inside a payment method (display only).
+
+    Edited in the admin panel, one field per account part: label
+    (with flag), number, holder name. Renderers compose these into
+    the legacy account_info text format, so every existing display
+    parser keeps working; when no active rows exist the legacy
+    account_info column is shown unchanged (fallback).
+    """
+    __tablename__ = 'payment_accounts'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    method_id: Mapped[int] = mapped_column(
+        ForeignKey('payment_methods.id', ondelete='CASCADE'),
+        nullable=False, index=True)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    number: Mapped[str] = mapped_column(String(64), nullable=False)
+    holder_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    method = relationship('PaymentMethod', backref='accounts')
+
+    def __str__(self):
+        return f"{self.label}: {self.number}"
+
+
 # ============================================================
 #  Local Subscriptions  Orders & Codes
 # ============================================================
