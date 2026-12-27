@@ -454,6 +454,30 @@ class BotRiseClient:
                 raw=dict(item),
             ))
 
+        # --- Ready WhatsApp numbers (live 2026-12-27: 9 offers,
+        # previously never fetched). Purchase action store_order
+        # stays in raw; admin fulfilment until autobuy is wired.
+        for item in catalog.get("ready_whatsapp") or []:
+            if not isinstance(item, dict):
+                continue
+            pid = item.get("product_id") or item.get("id")
+            if pid is None:
+                continue
+            country = str(item.get("country") or "").strip()
+            name = str(item.get("name") or "رقم واتساب جاهز")
+            if country and country not in name:
+                name = f"{name} - {country}"
+            stock = item.get("stock")
+            out.append(self._make_product(
+                f"wa-ready-{pid}",
+                name,
+                item.get("price_usd") or item.get("price") or 0,
+                stock if isinstance(stock, int) else 0,
+                ["أرقام واتساب جاهزة"],
+                description=str(item.get("purchase_terms") or ""),
+                raw=dict(item),
+            ))
+
         # --- Games: الألعاب / {game} ---
         for item in catalog.get("games") or []:
             if not isinstance(item, dict):
@@ -833,39 +857,93 @@ class BotRiseClient:
     async def _fetch_sms_countries(
         self, services: list[dict]
     ) -> tuple[dict, int, int]:
-        """Full country list per service via getCountries.
+        """COMPLETE country/offer list per service via getCountries.
 
-        Returns (code -> parsed countries, fetched count, embedded
-        fallback count). One service failing never breaks the rest;
-        concurrency is capped so we do not hit the supplier with
-        every platform at once. The token rides the session header,
-        never the URL.
+        Live-verified 2026-12-27: the default view is a truncated
+        summary (tg=10, fb=6 countries) — that truncation is why
+        most platforms showed only ~6 cards. The full list needs
+        ``view=servers`` AND following ``next_offset`` until null
+        (tg: 63 -> +177 -> +98 = 338 offers). Every page is merged
+        and deduped; a page failing after retries marks the SMS
+        catalog partial so the sync preserves existing products
+        instead of deleting what we failed to fetch.
+        Requests are paced under the supplier 45/min account limit.
         """
         result: dict = {}
         fetched = 0
         embedded = 0
         if self._sms_countries_url and services:
-            semaphore = asyncio.Semaphore(2)  # v82: was 5; fewer parallel payloads in RAM
+            semaphore = asyncio.Semaphore(2)
+            pace_lock = asyncio.Lock()
+            last_start = [0.0]
+
+            async def _paced_get(url: str):
+                # >=1.4s between request starts: <=42/min.
+                async with pace_lock:
+                    now = asyncio.get_event_loop().time()
+                    wait = last_start[0] + 1.4 - now
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    last_start[0] = asyncio.get_event_loop().time()
+                last_err = None
+                for attempt in range(3):
+                    try:
+                        return await self._get_json(url)
+                    except Exception as e:  # 429/5xx/network: retry
+                        last_err = e
+                        if attempt < 2:
+                            await asyncio.sleep(5 * (attempt + 1))
+                raise last_err
 
             async def _one(item: dict):
                 code = self._sms_service_code(item)
                 if not code:
                     return None
+                entries: list[dict] = []
+                seen: set = set()
+                offset: Any = 0
+                complete = False
                 async with semaphore:
-                    try:
-                        payload = await self._get_json(
+                    for _page in range(40):  # hard loop cap
+                        url = (
                             f"{self._sms_countries_url}"
                             f"&service={quote(str(code), safe='')}"
+                            f"&view=servers&offset={offset}"
                         )
-                    except Exception as e:
-                        logger.info(
-                            "Bot Rise getCountries failed for %s: %s",
-                            code, e,
-                        )
-                        return (str(code), None)
-                entries = self._sms_country_entries(payload)
+                        try:
+                            payload = await _paced_get(url)
+                        except Exception as e:
+                            logger.warning(
+                                "Bot Rise getCountries %s offset=%s "
+                                "failed after retries: %s",
+                                code, offset, e,
+                            )
+                            break
+                        for entry in self._sms_country_entries(payload):
+                            key = (
+                                str(entry.get("country_code")
+                                    or entry.get("code") or ""),
+                                str(entry.get("server_id")
+                                    or entry.get("server") or ""),
+                                str(entry.get("price_usd")
+                                    or entry.get("price") or ""),
+                            )
+                            if key not in seen:
+                                seen.add(key)
+                                entries.append(entry)
+                        nxt = (payload.get("next_offset")
+                               if isinstance(payload, dict) else None)
+                        if nxt is None:
+                            complete = True
+                            break
+                        offset = nxt
+                if entries and not complete:
+                    # Fetched pages are real but incomplete: use
+                    # them, and flag partial so nothing existing
+                    # is hidden/deleted for missing pages.
+                    self.sms_partial = True
                 parsed = self._sms_countries({"countries": entries})
-                return (str(code), parsed or None)
+                return (str(code), parsed or None, len(entries))
 
             outcomes = await asyncio.gather(
                 *(_one(item) for item in services),
@@ -874,7 +952,7 @@ class BotRiseClient:
             for outcome in outcomes:
                 if isinstance(outcome, Exception) or not outcome:
                     continue
-                code, parsed = outcome
+                code, parsed, _n = outcome
                 if parsed:
                     result[code] = parsed
                     fetched += 1
@@ -883,6 +961,7 @@ class BotRiseClient:
             if code and str(code) not in result:
                 result[str(code)] = self._sms_countries(item)
                 embedded += 1
+                self.sms_partial = True
         return result, fetched, embedded
 
     @staticmethod
