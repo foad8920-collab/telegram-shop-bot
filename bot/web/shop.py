@@ -2371,6 +2371,18 @@ async def _ensure_site_tables(session):
         await session.execute(text(
             "CREATE INDEX IF NOT EXISTS idx_support_msg_user "
             "ON site_support_messages (user_id, id DESC)"))
+        # v209 audit fix: client idempotency key so a double tap /
+        # network retry can never create two messages or two alerts.
+        # Additive only; legacy rows keep '' and are never deduped.
+        await session.execute(text(
+            "ALTER TABLE site_support_messages "
+            "ADD COLUMN IF NOT EXISTS client_key "
+            "TEXT NOT NULL DEFAULT ''"))
+        await session.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS "
+            "idx_support_msg_client_key "
+            "ON site_support_messages (user_id, sender, client_key) "
+            "WHERE client_key <> ''"))
         _seeded = (await session.execute(text(
             "SELECT value FROM site_settings "
             "WHERE name = 'support_labels_seeded'"))).first()
@@ -6682,6 +6694,44 @@ def _support_tick_state(is_read, is_delivered):
     return "delivered" if is_delivered else "sent"
 
 
+def _support_client_key(raw):
+    """Idempotency key from the client, strict shape or '' (legacy
+    clients without a key keep the old behaviour, never deduped)."""
+    key = str(raw or "").strip()
+    return key if re.fullmatch(r"[A-Za-z0-9_-]{8,64}", key) else ""
+
+
+async def _support_existing_id(session, user_id, sender, client_key):
+    """Message id already stored for this client key, or None."""
+    if not client_key:
+        return None
+    await _ensure_site_tables(session)
+    row = (await session.execute(text(
+        "SELECT id FROM site_support_messages "
+        "WHERE user_id = :u AND sender = :s AND client_key = :k"),
+        {"u": int(user_id), "s": sender, "k": client_key})).first()
+    return row[0] if row else None
+
+
+async def _support_insert_text(session, user_id, user_name, sender,
+                               body, client_key):
+    """Insert one text message; returns (id, duplicate). The partial
+    unique index makes concurrent retries collapse to one row."""
+    row = (await session.execute(text(
+        "INSERT INTO site_support_messages "
+        "(user_id, user_name, sender, body, is_read, is_delivered, "
+        "client_key) VALUES (:u, :n, :s, :b, 0, 0, :k) "
+        "ON CONFLICT (user_id, sender, client_key) "
+        "WHERE client_key <> '' DO NOTHING RETURNING id"),
+        {"u": int(user_id), "n": str(user_name or "")[:100],
+         "s": sender, "b": body, "k": client_key})).first()
+    if row:
+        return row[0], False
+    existing = await _support_existing_id(session, user_id, sender,
+                                          client_key)
+    return existing, True
+
+
 async def _support_mark_received(session, user_id, reader, read=False):
     """Mark the OTHER side's messages delivered (their page received
     them) and, only when read=True (chat open and visible), read.
@@ -6887,23 +6937,30 @@ async def shop_support_send(request: Request):
     if not body:
         return JSONResponse({"ok": False, "error": "اكتب رسالتك أولاً."},
                             status_code=400)
-    if not _support_rate_ok(int(auth["telegram_id"])):
-        return _support_rate_response()
+    client_key = _support_client_key((data or {}).get("client_key"))
     async with Database().session() as session:
         blocked = await _customer_blocked_response(session, auth)
         if blocked is not None:
             return blocked
-        await session.execute(text(
-            "INSERT INTO site_support_messages "
-            "(user_id, user_name, sender, body, is_delivered) "
-            "VALUES (:u, :n, 'customer', :b, 0)"),
-            {"u": int(auth["telegram_id"]),
-             "n": str(auth.get("name") or "")[:100], "b": body})
+        # A retry of an already-stored message succeeds quietly:
+        # no second row, no second alert, no rate-limit charge.
+        existing = await _support_existing_id(
+            session, auth["telegram_id"], "customer", client_key)
+        if existing:
+            return JSONResponse({"ok": True, "duplicate": True,
+                                 "id": existing})
+        if not _support_rate_ok(int(auth["telegram_id"])):
+            return _support_rate_response()
+        msg_id, duplicate = await _support_insert_text(
+            session, auth["telegram_id"], auth.get("name"),
+            "customer", body, client_key)
         await _presence_clear_typing(session, "customer",
                                      auth["telegram_id"])
         await session.commit()
-    _support_alert(auth, body[:300])
-    return JSONResponse({"ok": True})
+    if not duplicate:
+        _support_alert(auth, body[:300])
+    return JSONResponse({"ok": True, "duplicate": duplicate,
+                         "id": msg_id})
 
 
 async def shop_support_messages(request: Request):
@@ -6995,20 +7052,19 @@ async def shop_settings_support_reply(request: Request):
     if not body or not uid:
         return JSONResponse({"ok": False, "error": "بيانات ناقصة."},
                             status_code=400)
+    client_key = _support_client_key((data or {}).get("client_key"))
     async with Database().session() as session:
         if await _support_block_row(session, uid) is not None:
             return JSONResponse(
                 {"ok": False,
                  "error": "هذا العميل محظور، ألغِ الحظر أولاً."},
                 status_code=409)
-        await session.execute(text(
-            "INSERT INTO site_support_messages "
-            "(user_id, user_name, sender, body, is_read, is_delivered) "
-            "VALUES (:u, '', 'admin', :b, 0, 0)"),
-            {"u": uid, "b": body})
+        msg_id, duplicate = await _support_insert_text(
+            session, uid, "", "admin", body, client_key)
         await _presence_clear_typing(session, "admin", uid)
         await session.commit()
-    return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, "duplicate": duplicate,
+                         "id": msg_id})
 
 
 async def shop_settings_support_messages(request: Request):
@@ -7124,6 +7180,11 @@ async def shop_settings_support_presence_list(request: Request):
     Blocked customers are always reported offline."""
     if not _is_shop_admin(request):
         return JSONResponse({"ok": False}, status_code=401)
+    # v209 audit fix: ?full=1 also returns the inbox rows so a new
+    # customer / message / unread badge appears without a manual
+    # refresh. The page asks for full only every ~12s (and on
+    # becoming visible); the 4s poll stays presence+ticks only.
+    full = request.query_params.get("full") == "1"
     async with Database().session() as session:
         # The inbox page received the list: delivered, never read.
         await _support_mark_list_delivered(session)
@@ -7132,12 +7193,19 @@ async def shop_settings_support_presence_list(request: Request):
         block_rows = (await session.execute(text(
             "SELECT user_id, kind, until FROM site_support_blocks"
         ))).all()
+        conversations = (await _support_conversations(session)
+                         if full else None)
+        labels = await _support_labels(session) if full else None
     for uid, kind, until in block_rows:
         if _support_block_active(kind, until):
             pmap[int(uid)] = _presence_offline()
-    return JSONResponse({"ok": True, "presence": {
+    payload = {"ok": True, "presence": {
         str(uid): state for uid, state in pmap.items()},
-        "ticks": ticks})
+        "ticks": ticks}
+    if full:
+        payload["conversations"] = conversations
+        payload["labels"] = labels
+    return JSONResponse(payload)
 
 
 async def shop_settings_support_block(request: Request):
@@ -7369,22 +7437,60 @@ def _support_image_mime(data):
     return None
 
 
+async def _read_upload_limited(upload, limit=_SUPPORT_IMG_MAX):
+    """Read an upload in chunks, refusing as soon as it passes the
+    limit, so an oversized file is never loaded whole into the
+    512MB instance memory. Returns bytes, or None when too big."""
+    size = getattr(upload, "size", None)
+    if size is not None and size > limit:
+        return None
+    chunks, total = [], 0
+    while True:
+        chunk = await upload.read(256 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _support_upload_too_big(request):
+    """Early refusal from Content-Length, before form parsing."""
+    try:
+        length = int(request.headers.get("content-length") or 0)
+    except (TypeError, ValueError):
+        return False
+    return length > _SUPPORT_IMG_MAX + 65536
+
+
 async def _support_store_image(session, user_id, user_name, sender,
-                               body, data):
+                               body, data, client_key=""):
+    """Returns (error, duplicate, msg_id)."""
     mime = _support_image_mime(data)
     if mime is None:
-        return "الصورة غير صالحة، أرسل PNG أو JPG أو GIF أو WebP."
+        return ("الصورة غير صالحة، أرسل PNG أو JPG أو GIF أو WebP.",
+                False, None)
     if len(data) > _SUPPORT_IMG_MAX:
-        return "الصورة أكبر من 5 ميغابايت."
+        return "الصورة أكبر من 5 ميغابايت.", False, None
     await _ensure_site_tables(session)
-    await session.execute(text(
+    row = (await session.execute(text(
         "INSERT INTO site_support_messages "
         "(user_id, user_name, sender, body, image, image_mime, "
-        "is_delivered) VALUES (:u, :n, :s, :b, :img, :mime, 0)"),
+        "is_delivered, client_key) "
+        "VALUES (:u, :n, :s, :b, :img, :mime, 0, :k) "
+        "ON CONFLICT (user_id, sender, client_key) "
+        "WHERE client_key <> '' DO NOTHING RETURNING id"),
         {"u": int(user_id), "n": str(user_name or "")[:100],
-         "s": sender, "b": body[:2000], "img": data, "mime": mime})
+         "s": sender, "b": body[:2000], "img": data, "mime": mime,
+         "k": client_key})).first()
     await session.commit()
-    return None
+    if row:
+        return None, False, row[0]
+    existing = await _support_existing_id(session, user_id, sender,
+                                          client_key)
+    return None, True, existing
 
 
 async def shop_support_send_image(request: Request):
@@ -7395,34 +7501,56 @@ async def shop_support_send_image(request: Request):
     if auth is None:
         return JSONResponse({"ok": False, "error": "سجّل الدخول أولاً."},
                             status_code=401)
+    if _support_upload_too_big(request):
+        return JSONResponse(
+            {"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
+            status_code=413)
     form = await request.form()
     upload = form.get("image")
     body = str(form.get("body") or "").strip()
+    client_key = _support_client_key(form.get("client_key"))
     if upload is None or not hasattr(upload, "read"):
         return JSONResponse({"ok": False, "error": "اختر صورة أولاً."},
                             status_code=400)
-    if not _support_rate_ok(int(auth["telegram_id"])):
-        return _support_rate_response()
-    data = await upload.read()
     async with Database().session() as session:
         blocked = await _customer_blocked_response(session, auth)
         if blocked is not None:
             return blocked
-        err = await _support_store_image(
+        existing = await _support_existing_id(
+            session, auth["telegram_id"], "customer", client_key)
+        if existing:
+            return JSONResponse({"ok": True, "duplicate": True,
+                                 "id": existing})
+        if not _support_rate_ok(int(auth["telegram_id"])):
+            return _support_rate_response()
+        data = await _read_upload_limited(upload)
+        if data is None:
+            return JSONResponse(
+                {"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
+                status_code=413)
+        err, duplicate, msg_id = await _support_store_image(
             session, auth["telegram_id"], auth.get("name"),
-            "customer", body, data)
+            "customer", body, data, client_key)
     if err:
         return JSONResponse({"ok": False, "error": err}, status_code=400)
-    _support_alert(auth, "🖼️ صورة مرفقة" + (": " + body[:300] if body else ""))
-    return JSONResponse({"ok": True})
+    if not duplicate:
+        _support_alert(auth, "🖼️ صورة مرفقة"
+                       + (": " + body[:300] if body else ""))
+    return JSONResponse({"ok": True, "duplicate": duplicate,
+                         "id": msg_id})
 
 
 async def shop_settings_support_reply_image(request: Request):
     if not _is_shop_admin(request):
         return JSONResponse({"ok": False}, status_code=401)
+    if _support_upload_too_big(request):
+        return JSONResponse(
+            {"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
+            status_code=413)
     form = await request.form()
     upload = form.get("image")
     body = str(form.get("body") or "").strip()
+    client_key = _support_client_key(form.get("client_key"))
     try:
         uid = int(form.get("user_id") or 0)
     except (TypeError, ValueError):
@@ -7430,18 +7558,32 @@ async def shop_settings_support_reply_image(request: Request):
     if not uid or upload is None or not hasattr(upload, "read"):
         return JSONResponse({"ok": False, "error": "بيانات ناقصة."},
                             status_code=400)
-    data = await upload.read()
     async with Database().session() as session:
         if await _support_block_row(session, uid) is not None:
             return JSONResponse(
                 {"ok": False,
                  "error": "هذا العميل محظور، ألغِ الحظر أولاً."},
                 status_code=409)
-        err = await _support_store_image(session, uid, "", "admin",
-                                         body, data)
+        existing = await _support_existing_id(session, uid, "admin",
+                                              client_key)
+        if existing:
+            return JSONResponse({"ok": True, "duplicate": True,
+                                 "id": existing})
+        # Same image rate limit as the customer side, keyed apart so
+        # admin replies never eat the customer's allowance.
+        if not _support_rate_ok("admin-img:%s" % uid):
+            return _support_rate_response()
+        data = await _read_upload_limited(upload)
+        if data is None:
+            return JSONResponse(
+                {"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
+                status_code=413)
+        err, duplicate, msg_id = await _support_store_image(
+            session, uid, "", "admin", body, data, client_key)
     if err:
         return JSONResponse({"ok": False, "error": err}, status_code=400)
-    return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, "duplicate": duplicate,
+                         "id": msg_id})
 
 
 async def shop_support_image(request: Request):

@@ -38,22 +38,28 @@
 .wa-notice{background:rgba(245,197,66,.14);color:var(--wa-amber);line-height:1.65;border:1px solid rgba(245,197,66,.3)}
 [data-theme="light"] .wa-notice{background:#fdf3c6;color:#7a5b00}
 .wa-row{display:flex;margin:3px 0 14px;position:relative}
-.wa-row.has-reaction{margin-bottom:23px}
+.wa-row.has-reaction{margin-bottom:36px}
 .wa-row.me{justify-content:flex-start}
 .wa-row.them{justify-content:flex-end}
-.wa-bub{max-width:80%;padding:8px 10px 6px;border-radius:10px;font-size:15px;line-height:1.65;box-shadow:0 1px 2px rgba(0,0,0,.28);position:relative;word-break:break-word;white-space:pre-line}
+.wa-bub{max-width:80%;min-width:96px;padding:8px 10px 5px;border-radius:10px;font-size:15px;line-height:1.65;box-shadow:0 1px 2px rgba(0,0,0,.28);position:relative;word-break:break-word;white-space:pre-line}
 .wa-row.me .wa-bub{background:var(--wa-out);border-start-start-radius:0}
 .wa-row.them .wa-bub{background:var(--wa-in);border-start-end-radius:0}
 .wa-row.me .wa-bub::before,.wa-row.them .wa-bub::before{content:"";position:absolute;top:0;border:6px solid transparent}
 .wa-row.me .wa-bub::before{inset-inline-start:-7px;border-top-color:var(--wa-out);border-inline-end-color:var(--wa-out)}
 .wa-row.them .wa-bub::before{inset-inline-end:-7px;border-top-color:var(--wa-in);border-inline-start-color:var(--wa-in)}
 .wa-bub img{max-width:100%;border-radius:8px;display:block;margin-bottom:6px}
-.wa-meta{display:inline-flex;gap:3px;align-items:center;float:left;margin:9px 0 0 9px;font-size:11px;color:var(--wa-mut);direction:ltr;white-space:nowrap}
-.wa-ticks{color:var(--wa-tick);font-weight:900;letter-spacing:-4px}
+.wa-text{display:block;overflow-wrap:anywhere}
+.wa-meta{display:flex;gap:4px;align-items:center;justify-content:flex-start;margin-top:3px;min-height:16px;line-height:1;font-size:11px;color:var(--wa-mut);direction:ltr;white-space:nowrap}
+.wa-ticks{display:inline-flex;align-items:center;color:var(--wa-tick)}
 .wa-ticks.grey{color:var(--wa-mut)}
-.wa-ticks.single{letter-spacing:0}
-.wa-react-btn{position:absolute;bottom:-10px;inset-inline-start:-3px;width:29px;height:29px;border-radius:50%;border:1px solid var(--wa-line);background:var(--wa-in);cursor:pointer;font-size:13px;line-height:1;padding:0;opacity:.92;z-index:3}
-.wa-reaction{position:absolute;bottom:-11px;inset-inline-end:10px;min-width:25px;height:22px;display:grid;place-items:center;background:var(--wa-in);border:1px solid var(--wa-line);border-radius:999px;padding:0 6px;font-size:12px;line-height:1;box-shadow:0 2px 6px rgba(0,0,0,.3);z-index:3}
+.wa-ticks svg{display:block}
+.wa-react-btn{position:absolute;top:50%;transform:translateY(-50%);width:34px;height:34px;border-radius:50%;border:1px solid var(--wa-line);background:var(--wa-in);cursor:pointer;font-size:15px;line-height:1;padding:0;opacity:0;pointer-events:none;z-index:3;box-shadow:0 2px 8px rgba(0,0,0,.35);transition:opacity .15s}
+.wa-row.me .wa-react-btn{inset-inline-end:-40px}
+.wa-row.them .wa-react-btn{inset-inline-start:-40px}
+@media (hover:hover){.wa-bub:hover .wa-react-btn,.wa-bub:focus-within .wa-react-btn{opacity:1;pointer-events:auto}}
+@media (hover:none){.wa-react-btn{opacity:.85;pointer-events:auto;width:36px;height:36px}.wa-row.me .wa-react-btn{inset-inline-end:-42px}.wa-row.them .wa-react-btn{inset-inline-start:-42px}}
+.wa-react-btn:focus-visible{opacity:1;pointer-events:auto;outline:2px solid var(--wa-accent)}
+.wa-reaction{position:absolute;bottom:-22px;inset-inline-start:12px;min-width:26px;height:22px;display:grid;place-items:center;background:var(--wa-in);border:1px solid var(--wa-line);border-radius:999px;padding:0 6px;font-size:12px;line-height:1;box-shadow:0 2px 6px rgba(0,0,0,.3);z-index:3}
 .wa-react-menu{display:none;gap:1px;background:var(--wa-in);border:1px solid var(--wa-line);border-radius:999px;padding:4px 6px;position:fixed;left:6px;top:6px;max-width:calc(100vw - 24px);z-index:95;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .wa-react-menu.open{display:flex}
 .wa-react-menu button{background:none;border:0;font-size:21px;cursor:pointer;padding:1px;min-width:39px;min-height:40px;border-radius:50%}
@@ -95,6 +101,10 @@
 .wa-pill textarea{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--wa-tx);font:inherit;font-size:15.5px;padding:12px 3px;resize:none;max-height:120px;line-height:1.55}
 .wa-pill textarea::placeholder{color:var(--wa-mut)}
 .wa-send{width:52px;height:52px;flex:0 0 52px;border:0;border-radius:50%;background:var(--wa-accent);color:#fff;display:grid;place-items:center;cursor:pointer;box-shadow:0 3px 9px rgba(0,0,0,.3)}
+.wa-send:disabled{opacity:.55;cursor:wait}
+.wa-send.sending #waSendIcon{display:grid;place-items:center;animation:wa-spin .8s linear infinite}
+@keyframes wa-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.wa-send.sending #waSendIcon{animation:none}}
 .wa-blockedbar{flex:0 0 auto;display:none;background:var(--wa-bar);color:var(--wa-mut);text-align:center;font-size:13.5px;padding:17px 14px 21px;line-height:1.7}
 .wa-blockedbar.show{display:block}
 .wa-err{flex:0 0 auto;display:none;color:#ff9a9e;font-size:13.5px;font-weight:700;text-align:center;padding:0 12px 10px;background:var(--wa-bar)}
@@ -149,7 +159,19 @@
   .wa-tagstrip .add{min-height:38px}
   .wa-chat{padding:12px 8px 16px}
   .wa-bub{max-width:86%}
-  .wa-grid{grid-template-columns:repeat(7,1fr)}
+  /* Mobile picker: bounded height, about five emoji rows plus search
+     and categories; the rest scrolls inside the panel. It never
+     covers the whole chat, and stays a floating overlay. */
+  .wa-picker.open{height:min(332px,52dvh);min-height:0;max-height:calc(100% - 176px)}
+  .wa-search{padding:6px 8px 2px}
+  .wa-search input{height:40px}
+  .wa-cats{padding:2px 4px 0}
+  .wa-cats button{flex-basis:40px;height:42px;font-size:20px}
+  .wa-catname{padding:3px 12px 0;font-size:11.5px;white-space:nowrap;overflow:hidden}
+  .wa-tones{flex:0 0 auto}
+  .wa-tones button{width:32px;height:34px;font-size:15px}
+  .wa-grid{grid-template-columns:repeat(8,1fr);padding:3px 6px 10px}
+  .wa-grid button{height:40px;font-size:24px}
   .wa-hname{max-width:38vw}
   .wa-composer{padding-bottom:calc(11px + env(safe-area-inset-bottom,0px))}
 }
@@ -316,6 +338,21 @@
     return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 140;
   }
 
+  // v209: WhatsApp ticks drawn as SVG (no letter-spacing tricks):
+  // sent = one grey, delivered = two grey, read = two blue.
+  function tickSvg(state) {
+    var grey = state !== "read";
+    var paths = state === "sent"
+      ? '<path d="M2.5 8.5 6 12 13.5 3.5"/>'
+      : '<path d="M1.5 8.5 5 12 12.5 3.5"/>' +
+        '<path d="M7.5 8.5 11 12 18.5 3.5"/>';
+    return '<span class="wa-ticks' + (grey ? " grey" : "") +
+      '" aria-hidden="true"><svg width="19" height="13" ' +
+      'viewBox="0 0 20 14" fill="none" stroke="currentColor" ' +
+      'stroke-width="2.1" stroke-linecap="round" ' +
+      'stroke-linejoin="round">' + paths + "</svg></span>";
+  }
+
   function renderMessages(keepScroll) {
     var wasNear = nearBottom();
     if (!messages.length) {
@@ -334,11 +371,7 @@
           var ts = m.tick_state ||
             (m.is_read ? "read"
              : (m.is_delivered ? "delivered" : "sent"));
-          ticks = ts === "read"
-            ? ' <span class="wa-ticks">✓✓</span>'
-            : (ts === "delivered"
-               ? ' <span class="wa-ticks grey">✓✓</span>'
-               : ' <span class="wa-ticks grey single">✓</span>');
+          ticks = tickSvg(ts);
         }
         html += '<div class="wa-row ' + (mine ? "me" : "them") +
           (m.reaction ? " has-reaction" : "") + '">' +
@@ -348,13 +381,14 @@
             '" target="_blank" rel="noopener"><img src="/shop/support/img/' +
             m.id + '" alt="صورة مرفقة" loading="lazy"></a>';
         }
-        html += esc(m.body) +
-          '<span class="wa-meta">' + esc(m.clock || m.time || "") +
-          ticks + "</span>";
+        html += '<span class="wa-text">' + esc(m.body) + "</span>" +
+          '<span class="wa-meta"><span>' + esc(m.clock || m.time || "") +
+          "</span>" + ticks + "</span>";
         if (m.reaction) {
           html += '<span class="wa-reaction">' + esc(m.reaction) + "</span>";
         }
-        html += '<button type="button" class="wa-react-btn" title="تفاعل">😊</button>' +
+        html += '<button type="button" class="wa-react-btn" ' +
+          'title="تفاعل" aria-label="تفاعل على الرسالة">😊</button>' +
           "</div></div>";
       });
       msgsEl.innerHTML = html;
@@ -447,7 +481,12 @@
   }
 
   function refreshMessages() {
-    var vis = document.visibilityState === "visible" ? "1" : "0";
+    // Hidden tab: no poll at all, so no fake "delivered" ticks and
+    // no wasted load. visibilitychange refreshes at once on return.
+    if (document.visibilityState !== "visible") {
+      return Promise.resolve();
+    }
+    var vis = "1";
     var url = ADMIN
       ? "/shop/settings/support/messages?u=" + OPEN_UID +
         "&visible=" + vis
@@ -506,12 +545,46 @@
     }
   });
 
-  function sendImage(file, body) {
+  // --- v209 audit fix: no double send, client or server side ---
+  var sendBtn = document.getElementById("waSend");
+  var sending = false;
+  var pendingKey = null, pendingSig = null;
+  var SPINNER = '<svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9"/></svg>';
+  function newClientKey() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "k" + Date.now().toString(36) +
+      Math.random().toString(36).slice(2, 14);
+  }
+  function clientKeyFor(sig) {
+    // A retry of the same content reuses its key, so the server
+    // collapses it even if the first attempt actually landed.
+    if (pendingKey && pendingSig === sig) return pendingKey;
+    pendingKey = newClientKey();
+    pendingSig = sig;
+    return pendingKey;
+  }
+  function setSending(on) {
+    sending = on;
+    sendBtn.disabled = on;
+    sendBtn.classList.toggle("sending", on);
+    sendBtn.setAttribute("aria-busy", on ? "true" : "false");
+    sendBtn.setAttribute("aria-label", on ? "جارٍ الإرسال" : "إرسال");
+    if (on) { sendIcon.innerHTML = SPINNER; }
+    else { syncSendIcon(); }
+  }
+
+  function sendImage(file, body, clientKey) {
     // Compress in the browser first (max 1280px, JPEG), as before v207.
     function sendBlob(blob) {
+      if (!blob || blob.size > 5 * 1024 * 1024) {
+        setSending(false);
+        showErr("الصورة أكبر من 5 ميغابايت، اختر صورة أصغر.");
+        return;
+      }
       var fd = new FormData();
       fd.append("image", blob, "receipt.jpg");
       fd.append("body", body);
+      fd.append("client_key", clientKey);
       if (ADMIN) fd.append("user_id", OPEN_UID);
       var url = ADMIN ? "/shop/settings/support/reply-image"
                       : "/shop/support/send-image";
@@ -519,13 +592,15 @@
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (d.ok) {
+            pendingKey = null; pendingSig = null;
             input.value = ""; clearFiles(); showErr(""); stopTyping();
             refreshMessages().then(scrollDown);
           } else {
             showErr(d.error || "تعذّر إرسال الصورة.");
           }
         })
-        .catch(function () { showErr("تعذّر الاتصال، أعد المحاولة."); });
+        .catch(function () { showErr("تعذّر الاتصال، أعد المحاولة."); })
+        .then(function () { setSending(false); });
     }
     var img = new Image();
     img.onload = function () {
@@ -543,10 +618,17 @@
 
   form.addEventListener("submit", function (ev) {
     ev.preventDefault();
+    if (sending) return;
     if (isBlocked()) { showErr("لا يمكنك مراسلة الدعم حالياً."); return; }
     var body = input.value.trim();
     var file = selectedFile();
-    if (file) { sendImage(file, body); return; }
+    if (file) {
+      var sig = "img:" + (file.name || "") + ":" + file.size + ":" +
+        (file.lastModified || 0) + ":" + body;
+      setSending(true);
+      sendImage(file, body, clientKeyFor(sig));
+      return;
+    }
     if (!body) {
       showErr("الرسائل الصوتية غير متاحة بعد، اكتب رسالتك أو أرفق صورة.");
       input.focus();
@@ -554,26 +636,31 @@
     }
     var url = ADMIN ? "/shop/settings/support/reply" : "/shop/support/send";
     var payload = ADMIN ? {body: body, user_id: OPEN_UID} : {body: body};
+    payload.client_key = clientKeyFor("txt:" + body);
+    setSending(true);
     postJson(url, payload)
       .then(function (d) {
         if (d.ok) {
-          input.value = ""; syncSendIcon(); showErr(""); stopTyping();
+          pendingKey = null; pendingSig = null;
+          input.value = ""; showErr(""); stopTyping();
           setPicker(false);
           refreshMessages().then(scrollDown);
         } else {
           showErr(d.error || "تعذّر الإرسال، أعد المحاولة.");
         }
       })
-      .catch(function () { showErr("تعذّر الاتصال، أعد المحاولة."); });
+      .catch(function () { showErr("تعذّر الاتصال، أعد المحاولة."); })
+      .then(function () { setSending(false); });
   });
 
-  msgsEl.addEventListener("click", function (ev) {
-    var btn = ev.target.closest(".wa-react-btn");
+  function closeReactMenus() {
     document.querySelectorAll(".wa-react-menu.open").forEach(function (m) {
       m.classList.remove("open");
     });
-    if (!btn || isBlocked()) return;
-    var bubble = btn.closest(".wa-bub");
+  }
+  function openReactMenu(bubble) {
+    closeReactMenus();
+    if (!bubble || isBlocked()) return;
     var menu = bubble.querySelector(".wa-react-menu");
     if (!menu) {
       menu = document.createElement("div");
@@ -593,8 +680,7 @@
       bubble.appendChild(menu);
     }
     menu.classList.add("open");
-    // v208: keep the whole picker inside the chat frame on both
-    // edges (it used to clip off the left edge + h-scroll).
+    // Keep the whole picker inside the chat frame on both edges.
     var chatRect = chat.getBoundingClientRect();
     var bubRect = bubble.getBoundingClientRect();
     var menuW = menu.offsetWidth, menuH = menu.offsetHeight;
@@ -602,9 +688,52 @@
       Math.max(bubRect.left, chatRect.left + 6),
       Math.max(chatRect.left + 6, chatRect.right - menuW - 6));
     var top = bubRect.top - menuH - 8;
-    if (top < chatRect.top + 6) top = bubRect.bottom + 10;
+    if (top < chatRect.top + 6) top = bubRect.bottom + 26;
     menu.style.left = left + "px";
     menu.style.top = top + "px";
+  }
+  var suppressClickUntil = 0;
+  msgsEl.addEventListener("click", function (ev) {
+    if (Date.now() < suppressClickUntil) return;
+    var btn = ev.target.closest(".wa-react-btn");
+    if (btn) { openReactMenu(btn.closest(".wa-bub")); return; }
+    closeReactMenus();
+  });
+  // Touch: long-press the bubble itself (WhatsApp style); the faint
+  // side button outside the bubble is the visible alternative.
+  var pressTimer = null, pressBubble = null, pressXY = null;
+  function cancelPress() {
+    if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+    pressBubble = null;
+  }
+  msgsEl.addEventListener("pointerdown", function (ev) {
+    if (ev.pointerType === "mouse") return;
+    if (ev.target.closest("a,button")) return;
+    var bubble = ev.target.closest(".wa-bub");
+    if (!bubble || isBlocked()) return;
+    pressBubble = bubble;
+    pressXY = [ev.clientX, ev.clientY];
+    pressTimer = setTimeout(function () {
+      suppressClickUntil = Date.now() + 600;
+      openReactMenu(pressBubble);
+      cancelPress();
+    }, 480);
+  });
+  msgsEl.addEventListener("pointermove", function (ev) {
+    if (pressXY && (Math.abs(ev.clientX - pressXY[0]) > 10 ||
+                    Math.abs(ev.clientY - pressXY[1]) > 10)) {
+      cancelPress();
+    }
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(function (t) {
+    msgsEl.addEventListener(t, cancelPress);
+  });
+  msgsEl.addEventListener("contextmenu", function (ev) {
+    if (ev.target.closest(".wa-bub")) ev.preventDefault();
+  });
+  msgsEl.addEventListener("dblclick", function (ev) {
+    var bubble = ev.target.closest(".wa-bub");
+    if (bubble && !ev.target.closest("a,button")) openReactMenu(bubble);
   });
   chat.addEventListener("scroll", function () {
     document.querySelectorAll(".wa-react-menu.open").forEach(function (m) {
@@ -868,8 +997,14 @@
   });
   document.addEventListener("click", function (ev) {
     if (!picker.classList.contains("open")) return;
+    // Root cause of the panel closing on category switch: the inner
+    // handler re-renders (innerHTML) first, detaching the clicked
+    // button, so picker.contains(ev.target) is false by the time this
+    // bubbles to document. composedPath() keeps the original path.
+    var path = ev.composedPath ? ev.composedPath() : [];
+    if (path.indexOf(picker) > -1) return;
     if (picker.contains(ev.target)) return;
-    if (ev.target.closest("#waEmojiBtn")) return;
+    if (ev.target.closest && ev.target.closest("#waEmojiBtn")) return;
     setPicker(false);
   });
   document.addEventListener("keydown", function (ev) {
@@ -1106,6 +1241,13 @@
       }
       if (d) {
         var did = parseInt(d.dataset.del, 10);
+        var dlab = labelById(did);
+        if (!dlab) return;
+        if (!window.confirm(
+              "حذف تصنيف «" + dlab.name + "» نهائياً؟\n" +
+              "سيُزال من " + dlab.count + " عميل، ولا يمكن التراجع.")) {
+          return;
+        }
         postJson("/shop/settings/support/labels/delete", {label_id: did})
           .then(function (res) {
             if (res.ok) {

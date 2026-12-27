@@ -33,9 +33,9 @@
 .wl-line2{display:flex;align-items:center;gap:7px;margin-top:2px}
 .wl-last{flex:1;min-width:0;font-size:13.5px;color:var(--wl-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wl-last.blocked{color:var(--wl-red);font-weight:800}
-.wl-ticks{color:var(--wl-tick);font-weight:900;letter-spacing:-4px;font-size:12px}
+.wl-ticks{display:inline-flex;align-items:center;flex:0 0 auto;color:var(--wl-tick)}
 .wl-ticks.grey{color:var(--wl-mut)}
-.wl-ticks.single{letter-spacing:0}
+.wl-ticks svg{display:block}
 .wl-badge{min-width:22px;height:22px;border-radius:999px;background:var(--wl-badge);color:#fff;font-size:12px;font-weight:900;display:grid;place-items:center;padding:0 7px}
 .wl-pin{font-size:13px}
 .wl-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
@@ -154,7 +154,13 @@
       body: JSON.stringify(payload)
     }).then(function (r) { return r.json(); });
   }
+  var baseTitle = document.title;
   function render() {
+    var unreadTotal = conversations.reduce(function (sum, c) {
+      return sum + (c.block ? 0 : (c.unread || 0));
+    }, 0);
+    document.title = unreadTotal
+      ? "(" + unreadTotal + ") " + baseTitle : baseTitle;
     var unread = conversations.filter(function (c) {
       return c.unread;
     }).length;
@@ -226,11 +232,7 @@
         esc(when) + "</span></span>" +
         '<span class="wl-line2">' +
         (c.last_sender === "admin" && !c.block && !typing
-          ? (c.last_tick_state === "sent"
-             ? '<span class="wl-ticks grey single">✓</span>'
-             : (c.last_tick_state === "delivered"
-                ? '<span class="wl-ticks grey">✓✓</span>'
-                : '<span class="wl-ticks">✓✓</span>'))
+          ? tickSvg(c.last_tick_state || "read")
           : "") +
         '<span class="wl-last' + (c.block ? " blocked"
           : (typing ? " typing" : "")) + '">' +
@@ -246,6 +248,19 @@
         "</span></a>";
     }).join("") : '<div class="wl-empty">لا محادثات هنا بعد<br>' +
       "جرّب بحثاً أو تصنيفاً ثانياً</div>";
+  }
+  // v209: WhatsApp ticks as SVG, same three states as the chat.
+  function tickSvg(state) {
+    var grey = state !== "read";
+    var paths = state === "sent"
+      ? '<path d="M2.5 8.5 6 12 13.5 3.5"/>'
+      : '<path d="M1.5 8.5 5 12 12.5 3.5"/>' +
+        '<path d="M7.5 8.5 11 12 18.5 3.5"/>';
+    return '<span class="wl-ticks' + (grey ? " grey" : "") +
+      '" aria-hidden="true"><svg width="18" height="12" ' +
+      'viewBox="0 0 20 14" fill="none" stroke="currentColor" ' +
+      'stroke-width="2.1" stroke-linecap="round" ' +
+      'stroke-linejoin="round">' + paths + "</svg></span>";
   }
   chipsEl.addEventListener("click", function (ev) {
     var b = ev.target.closest("[data-filter]");
@@ -319,6 +334,13 @@
     var d = ev.target.closest("[data-del]");
     if (!d) return;
     var did = parseInt(d.dataset.del, 10);
+    var dlab = labelById(did);
+    if (!dlab) return;
+    if (!window.confirm(
+          "حذف تصنيف «" + dlab.name + "» نهائياً؟\n" +
+          "سيُزال من " + dlab.count + " عميل، ولا يمكن التراجع.")) {
+      return;
+    }
     postJson("/shop/settings/support/labels/delete", {label_id: did})
       .then(function (res) {
         if (res.ok) {
@@ -388,13 +410,40 @@
     if (ev.target === overlay) overlay.className = "wl-overlay";
   });
 
-  function pollPresence() {
+  // v209 audit fix: the inbox updates itself. Presence+ticks every
+  // 4s as before; the full rows (new customer/message/unread/order)
+  // every 3rd tick (~12s) and at once when the tab becomes visible.
+  // Search text, active filter and scroll position survive updates,
+  // and nothing re-renders when nothing actually changed.
+  var pollTick = 0;
+  var lastFullSig = "";
+  function pollPresence(forceFull) {
     if (document.visibilityState !== "visible") return;
-    fetch("/shop/settings/support/presence-list")
+    pollTick += 1;
+    var full = forceFull || pollTick % 3 === 0;
+    fetch("/shop/settings/support/presence-list" +
+          (full ? "?full=1" : ""))
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (!d.ok || !d.presence) return;
         var changed = false;
+        if (full && d.conversations) {
+          var sig = JSON.stringify([d.conversations, d.labels || []]);
+          if (sig !== lastFullSig) {
+            lastFullSig = sig;
+            var scrollTop = listEl.scrollTop;
+            conversations = d.conversations;
+            if (d.labels) labels = d.labels;
+            if (["all", "unread", "pinned", "blocked", "online"]
+                  .indexOf(filter) < 0 &&
+                !labelById(parseInt(filter, 10))) {
+              filter = "all";
+            }
+            render();
+            listEl.scrollTop = scrollTop;
+            changed = false;
+          }
+        }
         conversations.forEach(function (c) {
           var p = d.presence[String(c.user_id)] ||
                   {online: false, typing: false, text: ""};
@@ -409,10 +458,17 @@
             changed = true;
           }
         });
-        if (changed) render();
+        if (changed) {
+          var keepScroll = listEl.scrollTop;
+          render();
+          listEl.scrollTop = keepScroll;
+        }
       }).catch(function () {});
   }
-  setInterval(pollPresence, 4000);
+  setInterval(function () { pollPresence(false); }, 4000);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") pollPresence(true);
+  });
 
   render();
 })();
