@@ -96,13 +96,13 @@ def _target_prompt(kind):
     en = get_current_locale() == "en"
     if kind == "smm":
         body = ("Send the link of the post, reel, page or account to boost:"
-                if en else "أرسل رابط المنشور أو الريلز أو الصفحة أو الحساب المطلوب:")
+                if en else "رابط المنشور أو الصفحة المطلوب تنفيذ الخدمة عليها:\nمثال: https://www.facebook.com/share/p/xxxx — وتأكد أن المنشور عام")
     elif kind == "game":
         body = ("Send your player ID (and any required fields, one per line):"
-                if en else "أرسل معرف اللاعب (وأي بيانات مطلوبة، كل واحدة في سطر):")
+                if en else "معرّف اللاعب داخل اللعبة (Player ID):\nمثال: 512345678 — تجده في ملفك داخل اللعبة")
     else:
         body = ("Send the Telegram username to receive it:"
-                if en else "أرسل اسم مستخدم تيليجرام الذي سيستلم:")
+                if en else "معرّف حساب تيليجرام الذي سيستلم الاشتراك:\nمثال: @username")
     cancel = "To cancel: /cancel" if en else "للإلغاء: /cancel"
     return NL.join(["<b>" + body + "</b>", "", cancel])
 

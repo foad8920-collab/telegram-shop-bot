@@ -27,9 +27,9 @@
   {% if item.category %}<p class="category">{{ item.category }}</p>{% endif %}
   {% if item.image_url %}<img class="detail-img" src="{{ item.image_url }}" alt="{{ item.name }}" loading="lazy" onerror="this.style.display='none'">{% endif %}
   <div class="price-box">
-    {% if item.prices.usd %}<div class="usd">{{ item.prices.usd }}</div>
-    {% if item.prices.sar %}<div>{{ item.prices.sar }}</div>{% endif %}
-    {% if item.prices.yer %}<div>{{ item.prices.yer }}</div>{% endif %}
+    {% if item.prices.usd %}<div class="usd">🇺🇸 {{ item.prices.usd }} دولار أمريكي</div>
+    {% if item.prices.sar %}<div>🇸🇦 {{ item.prices.sar }}</div>{% endif %}
+    {% if item.prices.yer %}<div>🇾🇪 {{ item.prices.yer }}</div>{% endif %}
     {% else %}<div>السعر غير متوفر حالياً</div>{% endif %}
   </div>
   <p class="stock-line">
@@ -55,7 +55,7 @@
     {% endif %}
   </section>
   {% endif %}
-  <section class="desc-section">
+  {% if item.description %}<section class="desc-section">
     <div class="desc-head">
       <h2>عرض المنتج</h2>
       <div class="desc-actions">
@@ -93,6 +93,7 @@
     });
   })();
   </script>
+  {% endif %}
   {% if item.stock.state == 'out' %}
   <p class="out-note">نفدت الكمية من هذا المنتج حالياً. سيعود للتوفر بعد المزامنة التالية مع المورد أو بعد إضافة أكواد جديدة.</p>
   {% endif %}
@@ -126,7 +127,7 @@
 <div class="br-card">
       <p class="br-title">💙 أهلاً بك يا غالي</p>
       <p class="br-text">الشراء في هذا القسم يكون عبر رصيدك في المتجر، وأقل مبلغ للشحن 100 ريال يمني.<br>اشحن رصيدك واشترِ مباشرة، وأي مبلغ باقٍ يظل في حسابك لطلباتك القادمة 🌹</p>
-      <div class="br-bal"><span>رصيدك الحالي</span><b>{{ auth.balance.usd if auth.balance else "—" }}</b></div>
+      <div class="br-bal"><span>💰 رصيدك الحالي</span><span>🇺🇸 {{ auth.balance.usd if auth.balance else "—" }} دولار أمريكي<br>🇸🇦 {{ auth.balance.sar if auth.balance else "" }}<br>🇾🇪 {{ auth.balance.yer if auth.balance else "" }}</span></div>
       <a class="br-cta" href="/shop/wallet?err=balance_only">💙 أقل شحن للرصيد: 100 ريال</a>
     </div>{% endif %}
     <div class="pay-methods">
@@ -137,17 +138,21 @@
     </div>
     <div class="pay-panel" id="panel-balance">
     <form method="post" action="{{ item.buy.url }}" class="wallet-form" id="buy-form">
-      {% if item.buy.target_kind %}<label>{{ item.buy.target_label }}
-        <input type="text" name="target_url" class="target-url-input" placeholder="{{ item.buy.target_placeholder }}" required>
-      </label>
-      {% if item.buy.is_smm %}<p class="sub">السعر لكل 1000، والحد الأدنى للكمية {{ item.buy.min_qty }}.</p>{% endif %}
-      {% endif %}
+      <div class="br-bal"><span>💰 رصيدك الحالي</span><span>🇺🇸 {{ auth.balance.usd if auth.balance else "—" }} دولار أمريكي<br>🇸🇦 {{ auth.balance.sar if auth.balance else "" }}<br>🇾🇪 {{ auth.balance.yer if auth.balance else "" }}</span></div>
       <label>الكمية
         <input type="number" name="qty" id="buy-qty" value="{{ item.buy.default_qty }}" min="{{ item.buy.min_qty }}" max="{{ item.buy.max_qty }}" required>
       </label>
-      <p class="buy-total">الإجمالي: <b id="buy-total"></b></p>
-      <p class="buy-balance">رصيدك: {{ auth.balance.usd if auth.balance else "—" }} — <a href="/shop/wallet">اشحن رصيدك</a></p>
-      <button type="submit" class="btn btn-block">🛒 شراء بالرصيد</button>
+      {% if item.buy.target_kind %}<label>{{ item.buy.target_label }}
+        <input type="text" name="target_url" id="buy-target" class="target-url-input" placeholder="{{ item.buy.target_placeholder }}" required>
+      </label>
+      <p class="sub">{{ item.buy.target_example }}</p>
+      {% if item.buy.is_smm %}<p class="sub">السعر لكل 1000، والكمية هي العدد الفعلي، والحد الأدنى {{ item.buy.min_qty }}.</p>{% endif %}
+      {% endif %}
+      <p class="buy-total">الإجمالي:<br><b id="buy-total"></b></p>
+      <p class="buy-balance">بعد إتمام الشراء سيكون رصيدك:<br><b id="buy-after"></b></p>
+      <p class="buy-insufficient" id="buy-insufficient" hidden>💙 رصيدك لا يكفي لهذا الطلب، اشحن رصيدك أولاً.</p>
+      <button type="submit" class="btn btn-block" id="buy-submit">🛒 شراء بالرصيد</button>
+      <a class="btn btn-block" id="buy-topup" href="/shop/wallet?err=balance_only" hidden>💙 أقل شحن للرصيد: 100 ريال</a>
     </form>
     <script>
       (function () {
@@ -157,13 +162,35 @@
         var sar = parseFloat("{{ item.buy.unit_sar }}");
         var yer = parseFloat("{{ item.buy.unit_yer }}");
         function fmt(n) { return parseFloat(n.toFixed(4)).toLocaleString("en-US", {maximumFractionDigits: 4}); }
+        var bal = parseFloat("{{ auth.balance.raw_usd if auth.balance else 0 }}") || 0;
+        var balSar = parseFloat("{{ auth.balance.raw_sar if auth.balance else 0 }}") || 0;
+        var balYer = parseFloat("{{ auth.balance.raw_yer if auth.balance else 0 }}") || 0;
+        var after = document.getElementById("buy-after");
+        var ins = document.getElementById("buy-insufficient");
+        var submit = document.getElementById("buy-submit");
+        var topup = document.getElementById("buy-topup");
+        function stack(u, a, y) {
+          return "🇺🇸 " + fmt(u) + " $ دولار أمريكي\n🇸🇦 " + fmt(a) + " ريال سعودي\n🇾🇪 " + fmt(y) + " ريال يمني";
+        }
         function upd() {
           var n = parseInt(q.value, 10);
           if (!n || n < 1) n = 1;
-          t.textContent = "$" + fmt(usd * n) + " — " + fmt(sar * n) + " ريال سعودي — " + fmt(yer * n) + " ريال يمني";
+          t.style.whiteSpace = "pre-line";
+          t.textContent = stack(usd * n, sar * n, yer * n);
+          after.style.whiteSpace = "pre-line";
+          after.textContent = stack(bal - usd * n, balSar - sar * n, balYer - yer * n);
+          var ok = bal >= usd * n;
+          ins.hidden = ok; submit.hidden = !ok; topup.hidden = ok;
         }
         q.addEventListener("input", upd);
         upd();
+        document.getElementById("buy-form").addEventListener("submit", function (e) {
+          var tg = document.getElementById("buy-target");
+          var msg = "تأكيد أخير قبل الخصم:\nالاشتراك: {{ item.name }}\nالكمية: " + q.value;
+          if (tg) msg += "\nالهدف المكتوب: " + tg.value;
+          msg += "\n" + t.textContent + "\nبعد إتمام الشراء سيكون رصيدك:\n" + after.textContent;
+          if (!window.confirm(msg)) e.preventDefault();
+        });
       })();
     </script>
     </div>
