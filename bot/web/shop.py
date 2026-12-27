@@ -3260,8 +3260,9 @@ async def _wallet_methods(session):
                         _cards[-1]["holder"] = _row["label"]
                     elif _row["label"].strip():
                         _pending = _row["label"]
-                if len(_cards) < 2:
-                    _cards = []
+                # Every wallet renders account cards, even a single
+                # account (Jeeb/Floosak/OneCash/Mobile Money and any
+                # future method added in admin): no minimum count.
         out.append({
             "id": m.id,
             "name": m.name,

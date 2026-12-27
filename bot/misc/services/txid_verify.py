@@ -452,33 +452,35 @@ def account_info_display_lines(method_name: str, account_info: str) -> list[str]
         return _translate_account_labels(lines)
     rendered = re.sub(r"\d{6,}", lambda m: f"<code>{m.group(0)}</code>", account_info or "")
     if rendered != (account_info or ""):
-        # Card grouping: blank-line blocks (structured accounts) get a
-        # separator + bold label so each holder clearly belongs to its
-        # account. Single-block/legacy text renders exactly as before.
+        # Card grouping for EVERY wallet, one account or many, present
+        # or future: bold label, number alone in <code> + copy hint,
+        # holder under it, separator between accounts. Legacy inline
+        # "label: number" splits into label line + number line.
         blocks = [b for b in rendered.split("\n\n") if b.strip()]
-        if len(blocks) > 1 and all(
-                re.search(r"\d{6,}", b) for b in blocks):
+        if blocks and all(re.search(r"\d{6,}", b) for b in blocks):
             out = []
             for i, block in enumerate(blocks):
                 if i:
                     out.append("━━━━━━━━━━━━━━")
-                lines = block.split("\n")
-                if lines and "<code>" not in lines[0]:
-                    lines[0] = f"<b>{lines[0]}</b>"
-                lines = [
-                    ln + " 📋 اضغط الرقم لنسخه"
-                    if re.fullmatch(r"<code>\d{6,}</code>", ln.strip())
-                    else ln
-                    for ln in lines
-                ]
-                out.extend(lines)
+                first = True
+                for ln in block.split("\n"):
+                    ln = ln.strip()
+                    if not ln:
+                        continue
+                    m = re.fullmatch(
+                        r"(.*?)[:：]?\s*(<code>\d{6,}</code>)", ln)
+                    if m and m.group(1).strip():
+                        out.append(f"<b>{m.group(1).strip()}</b>")
+                        out.append(m.group(2) + "\u00a0\u00a0\u00a0\u00a0📋 اضغط الرقم لنسخه")
+                    elif re.fullmatch(r"<code>\d{6,}</code>", ln):
+                        out.append(ln + "\u00a0\u00a0\u00a0\u00a0📋 اضغط الرقم لنسخه")
+                    elif first and "👤" not in ln:
+                        out.append(f"<b>{ln}</b>")
+                    else:
+                        out.append(ln)
+                    first = False
             return _translate_account_labels(out)
-        return _translate_account_labels([
-            ln + " 📋 اضغط الرقم لنسخه"
-            if re.fullmatch(r"<code>\d{6,}</code>", ln.strip())
-            else ln
-            for ln in rendered.split("\n")
-        ])
+        return _translate_account_labels(rendered.split("\n"))
     return _translate_account_labels([f"<code>{account_info}</code>"])
 
 def compose_accounts_text(accounts) -> str:
