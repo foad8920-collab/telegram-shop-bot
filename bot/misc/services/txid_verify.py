@@ -452,7 +452,33 @@ def account_info_display_lines(method_name: str, account_info: str) -> list[str]
         return _translate_account_labels(lines)
     rendered = re.sub(r"\d{6,}", lambda m: f"<code>{m.group(0)}</code>", account_info or "")
     if rendered != (account_info or ""):
-        return _translate_account_labels(rendered.split("\n"))
+        # Card grouping: blank-line blocks (structured accounts) get a
+        # separator + bold label so each holder clearly belongs to its
+        # account. Single-block/legacy text renders exactly as before.
+        blocks = [b for b in rendered.split("\n\n") if b.strip()]
+        if len(blocks) > 1 and all(
+                re.search(r"\d{6,}", b) for b in blocks):
+            out = []
+            for i, block in enumerate(blocks):
+                if i:
+                    out.append("━━━━━━━━━━━━━━")
+                lines = block.split("\n")
+                if lines and "<code>" not in lines[0]:
+                    lines[0] = f"<b>{lines[0]}</b>"
+                lines = [
+                    ln + " 📋 اضغط الرقم لنسخه"
+                    if re.fullmatch(r"<code>\d{6,}</code>", ln.strip())
+                    else ln
+                    for ln in lines
+                ]
+                out.extend(lines)
+            return _translate_account_labels(out)
+        return _translate_account_labels([
+            ln + " 📋 اضغط الرقم لنسخه"
+            if re.fullmatch(r"<code>\d{6,}</code>", ln.strip())
+            else ln
+            for ln in rendered.split("\n")
+        ])
     return _translate_account_labels([f"<code>{account_info}</code>"])
 
 def compose_accounts_text(accounts) -> str:
@@ -506,6 +532,13 @@ async def apply_structured_accounts(session, methods) -> None:
             composed = compose_accounts_text(by_method.get(m.id))
             if composed:
                 m.account_info = composed
+                m.structured_accounts = [
+                    {"label": a.label, "number": a.number,
+                     "holder": a.holder_name}
+                    for a in by_method.get(m.id) or []
+                    if str(a.label or "").strip()
+                    and str(a.number or "").strip()
+                ]
     except Exception:
         try:
             await session.rollback()

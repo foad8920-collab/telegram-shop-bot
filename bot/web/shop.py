@@ -3240,6 +3240,28 @@ async def _wallet_methods(session):
             if any(_k in _nm for _k in _keys):
                 _slug = _s
                 break
+        # Account cards: structured accounts first; else group legacy
+        # copy_rows (label -> number -> holder) into cards. Binance/
+        # crypto keep flat rows untouched (account_cards empty).
+        _cards = []
+        if kind == "photo":
+            for _a in getattr(m, "structured_accounts", None) or []:
+                _cards.append({"label": _a["label"], "value": _a["number"],
+                               "holder": _a.get("holder") or ""})
+            if not _cards:
+                _pending = ""
+                for _row in _rows:
+                    if _row["value"]:
+                        _cards.append({"label": _pending or _row["label"],
+                                       "value": _row["value"], "holder": ""})
+                        _pending = ""
+                    elif _cards and ("الاسم" in _row["label"]
+                                     or "👤" in _row["label"]):
+                        _cards[-1]["holder"] = _row["label"]
+                    elif _row["label"].strip():
+                        _pending = _row["label"]
+                if len(_cards) < 2:
+                    _cards = []
         out.append({
             "id": m.id,
             "name": m.name,
@@ -3247,6 +3269,7 @@ async def _wallet_methods(session):
             "copyable": value,
             "rest_lines": _rest,
             "copy_rows": _rows,
+            "account_cards": _cards,
             "slug": _slug,
             "initial": (m.name or "؟").strip()[:1] or "؟",
             "txid_hint": hint,

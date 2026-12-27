@@ -36,13 +36,28 @@
   <div class="pay-panel" id="panel-topup-m{{ m.id }}"{% if not loop.first %} hidden{% endif %}>
     <div class="wallet-head"><img class="wallet-logo" src="/wallet-img/{{ m.slug }}.png" alt="{{ m.name }}" loading="lazy" onerror="this.style.display='none'"><span class="wallet-badge"><span class="wallet-initial">{{ m.initial }}</span>{{ m.name }}</span></div>
     {% if m.kind == 'photo' %}
-    <p class="sub">الدفع بالريال اليمني عبر المحفظة كون المحافظ تحسب الدولار بسعر 530 ريال للدولار الواحد</p>
-    {% endif %}
+        {% endif %}
     <p>حوّل إلى هذا الرقم/العنوان:</p>
+    {% if m.account_cards %}<style>
+.acct-card{border:1px solid var(--gold,#f5c542);border-radius:14px;padding:12px 14px;margin:10px 0;background:rgba(255,255,255,.03)}
+.acct-card .acct-label{font-weight:800;margin:0 0 8px}
+.acct-card .copy-row{margin:0}
+.acct-card .acct-holder{margin:8px 0 0;opacity:.9}
+@media(max-width:900px){.acct-card{padding:12px}.acct-card .copy-btn{min-height:44px}}
+</style>
+    {% for c in m.account_cards %}
+      <div class="acct-card">
+      {% if c.label %}<p class="acct-label">{{ c.label }}</p>{% endif %}
+        <p class="copy-row"><code>{{ c.value }}</code> <button type="button" class="btn ghost copy-btn" data-copy="{{ c.value }}" data-mon="نسخ حساب الشحن">📋 نسخ الرقم</button></p>
+      {% if c.holder %}<p class="acct-holder">{{ c.holder if "👤" in c.holder else "👤 الاسم: " ~ c.holder }}</p>{% endif %}
+      </div>
+    {% endfor %}
+    {% else %}
     {% for row in m.copy_rows %}
     {% if row.label %}<p class="copy-label">{{ row.label }}</p>{% endif %}
     {% if row.value %}<p class="copy-row"><code>{{ row.value }}</code> <button type="button" class="btn ghost copy-btn" data-copy="{{ row.value }}" data-mon="نسخ حساب الشحن">📋 نسخ الرقم</button></p>{% endif %}
     {% endfor %}
+    {% endif %}
     {% if m.kind != 'photo' %}
     <form method="post" action="/shop/wallet/topup-txid" class="wallet-form">
       <input type="hidden" name="method_id" value="{{ m.id }}">
