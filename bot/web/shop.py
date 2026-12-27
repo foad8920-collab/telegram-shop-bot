@@ -2443,7 +2443,7 @@ async def _replace_service_buttons(session, pairs):
 
 # --- Hero ad slider (v87): up to 6 images on the shop front page. ---
 HERO_MAX_SLIDES = 15          # stored slides (active + inactive)
-HERO_MAX_ACTIVE = 6           # shown on the front page, hard cap
+HERO_MAX_ACTIVE = 15           # shown on the front page, hard cap
 HERO_MAX_IMAGE_BYTES = 3 * 1024 * 1024   # upload ceiling (pre-compress)
 HERO_TARGET_BYTES = 200 * 1024           # stored/served target
 HERO_MAX_PX = 1200                       # desktop long edge
