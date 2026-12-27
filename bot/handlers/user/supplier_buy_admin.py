@@ -1102,10 +1102,10 @@ async def buy_reject_reason_receive(message: Message, state: FSMContext) -> None
 #  vnvccv.shop/Ayma/api/v2 + api_sms.php). Delivery/code/status
 #  shown to admin only; customer delivery stays manual
 #  sb_send_content. Failure leaves order pending/manual.
-#  Sections: digital, sms, tg, game, store, smm.
+#  Sections: digital, sms, tg, game, store, smm, wa-ready.
 # ============================================================
 
-_AUTOBUY_SECTIONS = ("digital", "sms", "tg", "game", "store", "smm")
+_AUTOBUY_SECTIONS = ("wa-ready", "digital", "sms", "tg", "game", "store", "smm")
 
 
 def _autobuy_section(external_id) -> str:
@@ -1187,9 +1187,36 @@ def _autobuy_plan(order, product):
             return None, "معرّف المنتج الرقمي غير رقمي."
         return plan(_autobuy_payload(pid, qty, unit_cost), unit_cost * qty)
 
-    if qty != 1 and section in ("sms", "tg", "game", "store"):
+    if qty != 1 and section in ("sms", "tg", "game", "store", "wa-ready"):
         return None, ("الشراء التلقائي لهذا القسم لكمية 1 فقط حالياً؛ "
                       "هذا الطلب كميته أكثر، اشترِه يدوياً.")
+
+    if section == "wa-ready":
+        # Ready WhatsApp number: store_order (docs ready_whatsapp).
+        # No customer target needed; number+code come from supplier
+        # status and are shown to admin only.
+        pid = str(raw.get("product_id") or raw.get("id")
+                  or ext[len("wa-ready-"):]).strip()
+        if not pid:
+            return None, "معرّف عرض رقم واتساب الجاهز غير موجود."
+        total = (unit_cost * qty).quantize(Decimal("0.000001"))
+        payload = {"action": "store_order", "product_id": pid,
+                   "quantity": qty,
+                   "expected_price_usd": float(total),
+                   # Same key+payload on any retry after a lost
+                   # response, per supplier docs: no double charge.
+                   "idempotency_key": f"wa-ready-order-{order.id}"}
+        revision = str(raw.get("policy_revision") or "").strip()
+        if revision:
+            payload["policy_revision"] = revision
+        detail = []
+        country = str(raw.get("country") or "").strip()
+        if country:
+            detail.append(f"الدولة: <b>{html.escape(country)}</b>")
+        terms = str(raw.get("purchase_terms") or "").strip()
+        if terms:
+            detail.append(f"شروط العرض: {html.escape(terms[:500])}")
+        return plan(payload, total, detail=detail)
 
     if section == "sms":
         service = str(raw.get("service_code") or
@@ -1378,6 +1405,7 @@ def _autobuy_status_request(section, external_id, supplier_api_url):
         "store": (f"{v2}?action=telegram_store_status&order_id={ext}", "📊 متابعة الحالة"),
         "smm": (f"{v2}?action=order_status&order_number={ext}", "📊 متابعة الحالة"),
         "digital": (f"{v2}?action=order_status&order_number={ext}", "📊 متابعة الحالة"),
+        "wa-ready": (f"{v2}?action=store_order_status&order_id={ext}", "📩 جلب الرقم والكود"),
     }
     return routes.get(section, ("", ""))
 
@@ -1436,7 +1464,8 @@ def _autobuy_result_markup(order_id, section):
     rows = [] if section == "smm" else [[InlineKeyboardButton(
         text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
         callback_data=f"sb_send_content:{order_id}", style="success")]]
-    label = "📩 جلب الكود" if section in ("sms", "tg") else "📊 متابعة الحالة"
+    label = ("📩 جلب الرقم والكود" if section == "wa-ready" else
+             "📩 جلب الكود" if section in ("sms", "tg") else "📊 متابعة الحالة")
     rows.append([InlineKeyboardButton(
         text=label, callback_data=f"sb_autobuy_status:{order_id}",
         style="primary")])

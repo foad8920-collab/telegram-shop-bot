@@ -4017,7 +4017,7 @@ def _is_botrise_autobuy(supplier_id, external_id) -> bool:
     return (
         int(supplier_id or 0) == 8
         and ext.split("-", 1)[0] in
-        ("digital", "sms", "tg", "game", "store", "smm")
+        ("digital", "sms", "tg", "game", "store", "smm", "wa")
         and "-" in ext
     )
 
