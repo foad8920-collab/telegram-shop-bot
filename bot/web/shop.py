@@ -1492,7 +1492,7 @@ async def shop_local_detail(request: Request):
             qty = int(getattr(sub, "sellable_quantity", None) or 0)
             title = sub.name
             is_active = bool(sub.is_active)
-            description = (sub.description or "لا يوجد وصف.").strip()
+            description = (sub.description or "").strip()
             item = {
                 "kind": "local", "id": sub.id, "name": sub.name,
                 "category": sub.category or "عام", "description": description,
@@ -1566,7 +1566,7 @@ async def shop_supplier_detail(request: Request):
             is_visible = bool(prod.is_visible)
             item = _supplier_card(prod, rates, supplier_name)
             item["description"] = (
-                _display_product_name(description) or "لا يوجد وصف.")
+                _display_product_name(description) or "")
             item["description_full"] = item["description"]
             # v79: same unique server number as the folder page,
             # ranked among all siblings in the DB.
@@ -4216,21 +4216,21 @@ def _product_summary(external_id, description, delivery_label=None):
         summary["lines"] = [
             "ماذا تستلم: تنفيذ خدمة الزيادة على الرابط الذي تدخله عند الشراء.",
             "زمن التسليم: التنفيذ تدريجي، وقد يستغرق من ساعات إلى أيام حسب الخدمة والكمية.",
-            "ما نحتاجه منك: رابط الحساب أو المنشور المستهدف، وكمية لا تقل عن الحد الأدنى للخدمة.",
+            "ما نحتاجه منك: رابط صحيح وعام، وكمية لا تقل عن الحد الأدنى.",
             "الضمان: يُنفَّذ الطلب على الرابط المدخل؛ تأكد من صحة الرابط وأنه عام قبل الشراء، ولا تكرر الطلب على نفس الرابط أثناء التنفيذ.",
         ]
     elif ext.startswith("store-"):
         summary["lines"] = [
             "ماذا تستلم: يُسلَّم على معرّف حساب تيليجرام الذي تكتبه قبل الشراء.",
             "زمن التسليم: بعد تأكيد الدفع ومراجعة الطلب.",
-            "ما نحتاجه منك: معرّف حساب تيليجرام الذي سيستلم الاشتراك، وتأكد من صحته لأن التسليم يكون عليه مباشرة.",
+            "ما نحتاجه منك: تأكد من صحة المعرّف قبل الشراء.",
             "الضمان: على التسليم للمعرّف المكتوب؛ الخطأ في المعرّف لا يمكن استرجاعه.",
         ]
     elif ext.startswith("game-"):
         summary["lines"] = [
             "ماذا تستلم: شحناً على معرّف اللاعب الذي تكتبه قبل الشراء.",
             "زمن التسليم: بعد تأكيد الدفع ومراجعة الطلب.",
-            "ما نحتاجه منك: معرّف اللاعب داخل اللعبة، وتأكد منه قبل الشراء.",
+            "ما نحتاجه منك: تأكد من صحة المعرّف قبل الشراء.",
             "الضمان: على الشحن للمعرّف المكتوب؛ الشحن لا يُسترجع بعد تنفيذه.",
         ]
     elif ext.startswith(("tg-", "wa-ready-")):

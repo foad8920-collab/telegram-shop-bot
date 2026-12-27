@@ -4,6 +4,7 @@
 {% if error %}
 <p class="error">{{ error }}</p>
 {% elif item %}
+<style>.cur-tag{display:inline-block;min-width:34px;text-align:center;padding:1px 7px;border-radius:999px;background:rgba(245,197,66,.16);border:1px solid rgba(245,197,66,.45);color:#fde68a;font-weight:800;font-size:.82em;margin-inline-end:6px}.qty-row{display:block;margin:14px 0}.qty-row input{display:block;width:140px;max-width:100%;margin-top:6px;min-height:48px;font-size:1.05rem}</style>
 <article class="detail{% if item.stock.state == 'out' %} out{% endif %}">
   {% if item.stock.state != 'out' %}
   <div class="sticky-buy">
@@ -27,9 +28,9 @@
   {% if item.category %}<p class="category">{{ item.category }}</p>{% endif %}
   {% if item.image_url %}<img class="detail-img" src="{{ item.image_url }}" alt="{{ item.name }}" loading="lazy" onerror="this.style.display='none'">{% endif %}
   <div class="price-box">
-    {% if item.prices.usd %}<div class="usd">🇺🇸 {{ item.prices.usd }} دولار أمريكي</div>
-    {% if item.prices.sar %}<div>🇸🇦 {{ item.prices.sar }}</div>{% endif %}
-    {% if item.prices.yer %}<div>🇾🇪 {{ item.prices.yer }}</div>{% endif %}
+    {% if item.prices.usd %}<div class="usd"><span class="cur-tag">$</span> {{ item.prices.usd }} دولار أمريكي</div>
+    {% if item.prices.sar %}<div><span class="cur-tag">ر.س</span> {{ item.prices.sar }}</div>{% endif %}
+    {% if item.prices.yer %}<div><span class="cur-tag">ر.ي</span> {{ item.prices.yer }}</div>{% endif %}
     {% else %}<div>السعر غير متوفر حالياً</div>{% endif %}
   </div>
   <p class="stock-line">
@@ -103,19 +104,21 @@
   {% if item.buy %}
   <section class="card buy-card" id="buySection">
     <h2>الشراء من الموقع</h2>
-    <div class="buy-steps">
+{% if not item.buy.balance_only %}    <div class="buy-steps">
       <p><b>طريقة الشراء بثلاث خطوات:</b></p>
       <ol>
         <li>اختر المنتج والكمية وطريقة الدفع.</li>
-        {% if item.buy.balance_only %}<li>اشحن رصيدك في المتجر (من 100 ريال) ثم ادفع من رصيدك.</li>{% else %}<li>ادفع بمحفظة يمنية أو Binance أو USDT أو من رصيدك في الموقع.</li>{% endif %}
+        <li>ادفع بمحفظة يمنية أو Binance أو USDT أو من رصيدك في الموقع.</li>
         <li>ارفع صورة السند أو الصق رقم العملية (TxID)، وسنتحقق من الدفع ونسلمك طلبك.</li>
       </ol>
-    </div>
+    </div>{% endif %}
     {% if auth %}
     {% if item.buy.balance_only %}<style>
 .br-card{position:relative;overflow:hidden;border:1px solid rgba(245,197,66,.55);border-radius:20px;padding:20px 18px;margin:14px 0;background:linear-gradient(145deg,rgba(10,25,47,.96),rgba(8,47,73,.92) 55%,rgba(30,41,59,.95));box-shadow:0 18px 40px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.08);color:#f8fafc}
 .br-card::before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 88% 8%,rgba(56,189,248,.28),transparent 34%),radial-gradient(circle at 8% 96%,rgba(245,197,66,.20),transparent 36%);pointer-events:none}
 .br-card>*{position:relative}
+.cur-tag{display:inline-block;min-width:34px;text-align:center;padding:1px 7px;border-radius:999px;background:rgba(245,197,66,.16);border:1px solid rgba(245,197,66,.45);color:#fde68a;font-weight:800;font-size:.82em;margin-inline-end:6px}
+.qty-row{display:block;margin:14px 0}.qty-row input{display:block;width:140px;max-width:100%;margin-top:6px;min-height:48px;font-size:1.05rem}
 .br-title{font-size:1.18rem;font-weight:900;margin:0 0 10px;color:#fde68a}
 .br-text{margin:0;line-height:1.9;font-size:1rem}
 .br-bal{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:16px 0;padding:12px 14px;border:1px solid rgba(245,197,66,.35);border-radius:14px;background:rgba(2,6,23,.45)}
@@ -127,8 +130,6 @@
 <div class="br-card">
       <p class="br-title">💙 أهلاً بك يا غالي</p>
       <p class="br-text">الشراء في هذا القسم يكون عبر رصيدك في المتجر، وأقل مبلغ للشحن 100 ريال يمني.<br>اشحن رصيدك واشترِ مباشرة، وأي مبلغ باقٍ يظل في حسابك لطلباتك القادمة 🌹</p>
-      <div class="br-bal"><span>💰 رصيدك الحالي</span><span>🇺🇸 {{ auth.balance.usd if auth.balance else "—" }} دولار أمريكي<br>🇸🇦 {{ auth.balance.sar if auth.balance else "" }}<br>🇾🇪 {{ auth.balance.yer if auth.balance else "" }}</span></div>
-      <a class="br-cta" href="/shop/wallet?err=balance_only">💙 أقل شحن للرصيد: 100 ريال</a>
     </div>{% endif %}
     <div class="pay-methods">
       <button type="button" class="btn ghost pay-method active" data-panel="panel-balance" data-mon="اختيار طريقة دفع" data-mon-target="رصيد الموقع">💰 رصيد الموقع</button>
@@ -138,8 +139,8 @@
     </div>
     <div class="pay-panel" id="panel-balance">
     <form method="post" action="{{ item.buy.url }}" class="wallet-form" id="buy-form">
-      <div class="br-bal"><span>💰 رصيدك الحالي</span><span>🇺🇸 {{ auth.balance.usd if auth.balance else "—" }} دولار أمريكي<br>🇸🇦 {{ auth.balance.sar if auth.balance else "" }}<br>🇾🇪 {{ auth.balance.yer if auth.balance else "" }}</span></div>
-      <label>الكمية
+      <div class="br-bal"><span>💰 رصيدك الحالي</span><span><span class="cur-tag">$</span> {{ auth.balance.usd if auth.balance else "—" }} دولار أمريكي<br><span class="cur-tag">ر.س</span> {{ auth.balance.sar if auth.balance else "" }}<br><span class="cur-tag">ر.ي</span> {{ auth.balance.yer if auth.balance else "" }}</span></div>
+      <label class="qty-row">الكمية
         <input type="number" name="qty" id="buy-qty" value="{{ item.buy.default_qty }}" min="{{ item.buy.min_qty }}" max="{{ item.buy.max_qty }}" required>
       </label>
       {% if item.buy.target_kind %}<label>{{ item.buy.target_label }}
@@ -161,7 +162,7 @@
         var usd = parseFloat("{{ item.buy.unit_usd }}");
         var sar = parseFloat("{{ item.buy.unit_sar }}");
         var yer = parseFloat("{{ item.buy.unit_yer }}");
-        function fmt(n) { return parseFloat(n.toFixed(4)).toLocaleString("en-US", {maximumFractionDigits: 4}); }
+        function fmt(n) { return n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
         var bal = parseFloat("{{ auth.balance.raw_usd if auth.balance else 0 }}") || 0;
         var balSar = parseFloat("{{ auth.balance.raw_sar if auth.balance else 0 }}") || 0;
         var balYer = parseFloat("{{ auth.balance.raw_yer if auth.balance else 0 }}") || 0;
@@ -170,7 +171,7 @@
         var submit = document.getElementById("buy-submit");
         var topup = document.getElementById("buy-topup");
         function stack(u, a, y) {
-          return "🇺🇸 " + fmt(u) + " $ دولار أمريكي\n🇸🇦 " + fmt(a) + " ريال سعودي\n🇾🇪 " + fmt(y) + " ريال يمني";
+          return "<span class="cur-tag">$</span> " + fmt(u) + " $ دولار أمريكي\n<span class="cur-tag">ر.س</span> " + fmt(a) + " ريال سعودي\n<span class="cur-tag">ر.ي</span> " + fmt(y) + " ريال يمني";
         }
         function upd() {
           var n = parseInt(q.value, 10);
