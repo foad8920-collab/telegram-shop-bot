@@ -3,7 +3,7 @@
 <style>
 /* v207 WhatsApp-style support chat. Mobile first, no pink. */
 .wa-wrap{max-width:780px;margin:0 auto;width:100%}
-.wa{--wa-bg:#0b141a;--wa-head:#16263f;--wa-tx:#e9edef;--wa-mut:#9db2c8;--wa-in:#1d2f4d;--wa-out:#005c4b;--wa-bar:#0a1424;--wa-pill:#1d2f4d;--wa-accent:#00a884;--wa-tick:#53bdeb;--wa-line:rgba(245,197,66,.28);--wa-doodle:rgba(245,197,66,.05);--wa-red:#e5484d;--wa-amber:#f5c542;display:flex;flex-direction:column;border-radius:22px;overflow:hidden;border:1px solid var(--wa-line);background:var(--wa-bg);color:var(--wa-tx);box-shadow:0 18px 45px rgba(0,0,0,.38);font-family:Cairo,system-ui,"Segoe UI",Tahoma,Arial,sans-serif}
+.wa{position:relative;height:min(80dvh,740px);min-height:480px;--wa-bg:#0b141a;--wa-head:#16263f;--wa-tx:#e9edef;--wa-mut:#9db2c8;--wa-in:#1d2f4d;--wa-out:#005c4b;--wa-bar:#0a1424;--wa-pill:#1d2f4d;--wa-accent:#00a884;--wa-tick:#53bdeb;--wa-line:rgba(245,197,66,.28);--wa-doodle:rgba(245,197,66,.05);--wa-red:#e5484d;--wa-amber:#f5c542;display:flex;flex-direction:column;border-radius:22px;overflow:hidden;border:1px solid var(--wa-line);background:var(--wa-bg);color:var(--wa-tx);box-shadow:0 18px 45px rgba(0,0,0,.38);font-family:Cairo,system-ui,"Segoe UI",Tahoma,Arial,sans-serif}
 [data-theme="light"] .wa{--wa-bg:#efeae2;--wa-head:#ffffff;--wa-tx:#111b21;--wa-mut:#667781;--wa-in:#ffffff;--wa-out:#d9fdd3;--wa-bar:#f0f2f5;--wa-pill:#ffffff;--wa-line:rgba(184,134,11,.35);--wa-doodle:rgba(0,0,0,.05)}
 .wa *{box-sizing:border-box}
 .wa-head{background:linear-gradient(145deg,var(--wa-head),rgba(245,197,66,.10));display:flex;align-items:center;gap:8px;padding:9px 10px;flex:0 0 auto;position:relative;z-index:6}
@@ -11,6 +11,18 @@
 .wa-ava{width:44px;height:44px;border-radius:50%;flex:0 0 44px;display:grid;place-items:center;background:linear-gradient(135deg,#f6c453,#b8860b);color:#231a00;font-weight:900;font-size:20px}
 .wa-hname{font-weight:800;font-size:16.5px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
 .wa-hstatus{font-size:12.5px;color:var(--wa-accent);line-height:1.35}
+.wa-hstatus.away{color:var(--wa-mut)}
+.wa-hstatus.typing{font-weight:800}
+.wa-ava-wrap{position:relative;flex:0 0 44px}
+.wa-online-dot{display:none;position:absolute;bottom:1px;inset-inline-end:1px;width:13px;height:13px;border-radius:50%;background:#25d366;border:2.5px solid var(--wa-head);z-index:2}
+.wa-online-dot.on{display:block}
+.wa-typing-row{display:none;margin:3px 0 14px;justify-content:flex-end}
+.wa-typing-row.show{display:flex}
+.wa-typing-bub{background:var(--wa-in);border-radius:10px;border-start-end-radius:0;padding:13px 15px;display:flex;gap:5px;box-shadow:0 1px 2px rgba(0,0,0,.28)}
+.wa-typing-bub span{width:8px;height:8px;border-radius:50%;background:var(--wa-mut);animation:waTyping 1.2s infinite}
+.wa-typing-bub span:nth-child(2){animation-delay:.18s}
+.wa-typing-bub span:nth-child(3){animation-delay:.36s}
+@keyframes waTyping{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-4px);opacity:1}}
 .wa-hicons{margin-inline-start:auto;display:flex;align-items:center}
 .wa-menu{display:none;position:absolute;top:60px;inset-inline-end:8px;background:var(--wa-in);border:1px solid var(--wa-line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.4);padding:6px 0;min-width:225px;z-index:12}
 .wa-menu.open{display:block}
@@ -20,12 +32,13 @@
 .wa-tagstrip{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--wa-head);border-top:1px solid var(--wa-line);flex:0 0 auto}
 .wa-tag{font-size:12px;font-weight:800;border-radius:999px;padding:3px 10px;border:1px solid}
 .wa-tagstrip .add{min-height:42px;border:1px dashed var(--wa-mut);background:transparent;color:var(--wa-mut);border-radius:999px;font:inherit;font-size:12.5px;font-weight:800;padding:5px 14px;cursor:pointer}
-.wa-chat{height:min(58dvh,560px);min-height:320px;overflow-y:auto;padding:14px 10px 18px;background-color:var(--wa-bg);background-image:radial-gradient(circle at 18px 18px,var(--wa-doodle) 2px,transparent 2.6px),radial-gradient(circle at 54px 48px,var(--wa-doodle) 1.6px,transparent 2.2px),radial-gradient(circle at 88px 14px,var(--wa-doodle) 1.3px,transparent 1.9px);background-size:104px 72px}
+.wa-chat{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:clip;padding:14px 10px 18px;background-color:var(--wa-bg);background-image:radial-gradient(circle at 18px 18px,var(--wa-doodle) 2px,transparent 2.6px),radial-gradient(circle at 54px 48px,var(--wa-doodle) 1.6px,transparent 2.2px),radial-gradient(circle at 88px 14px,var(--wa-doodle) 1.3px,transparent 1.9px);background-size:104px 72px}
 .wa-date,.wa-notice{width:fit-content;max-width:94%;margin:0 auto 12px;text-align:center;border-radius:9px;padding:5px 13px;font-size:12px;box-shadow:0 1px 2px rgba(0,0,0,.22)}
 .wa-date{background:var(--wa-in);color:var(--wa-mut);font-weight:700}
 .wa-notice{background:rgba(245,197,66,.14);color:var(--wa-amber);line-height:1.65;border:1px solid rgba(245,197,66,.3)}
 [data-theme="light"] .wa-notice{background:#fdf3c6;color:#7a5b00}
-.wa-row{display:flex;margin:3px 0 11px;position:relative}
+.wa-row{display:flex;margin:3px 0 14px;position:relative}
+.wa-row.has-reaction{margin-bottom:23px}
 .wa-row.me{justify-content:flex-start}
 .wa-row.them{justify-content:flex-end}
 .wa-bub{max-width:80%;padding:8px 10px 6px;border-radius:10px;font-size:15px;line-height:1.65;box-shadow:0 1px 2px rgba(0,0,0,.28);position:relative;word-break:break-word;white-space:pre-line}
@@ -38,11 +51,12 @@
 .wa-meta{display:inline-flex;gap:3px;align-items:center;float:left;margin:9px 0 0 9px;font-size:11px;color:var(--wa-mut);direction:ltr;white-space:nowrap}
 .wa-ticks{color:var(--wa-tick);font-weight:900;letter-spacing:-4px}
 .wa-ticks.grey{color:var(--wa-mut)}
-.wa-react-btn{position:absolute;bottom:-13px;inset-inline-start:-9px;width:40px;height:40px;border-radius:50%;border:1px solid var(--wa-line);background:var(--wa-in);cursor:pointer;font-size:15px;line-height:1;padding:0;opacity:.92}
-.wa-reaction{position:absolute;bottom:-13px;inset-inline-end:9px;background:var(--wa-in);border:1px solid var(--wa-line);border-radius:999px;padding:1px 7px;font-size:14px;box-shadow:0 2px 6px rgba(0,0,0,.3)}
-.wa-react-menu{display:none;gap:2px;background:var(--wa-in);border:1px solid var(--wa-line);border-radius:999px;padding:5px 7px;position:absolute;bottom:calc(100% + 8px);inset-inline-start:0;z-index:8;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.wa-ticks.single{letter-spacing:0}
+.wa-react-btn{position:absolute;bottom:-10px;inset-inline-start:-3px;width:29px;height:29px;border-radius:50%;border:1px solid var(--wa-line);background:var(--wa-in);cursor:pointer;font-size:13px;line-height:1;padding:0;opacity:.92;z-index:3}
+.wa-reaction{position:absolute;bottom:-11px;inset-inline-end:10px;min-width:25px;height:22px;display:grid;place-items:center;background:var(--wa-in);border:1px solid var(--wa-line);border-radius:999px;padding:0 6px;font-size:12px;line-height:1;box-shadow:0 2px 6px rgba(0,0,0,.3);z-index:3}
+.wa-react-menu{display:none;gap:1px;background:var(--wa-in);border:1px solid var(--wa-line);border-radius:999px;padding:4px 6px;position:fixed;left:6px;top:6px;max-width:calc(100vw - 24px);z-index:95;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .wa-react-menu.open{display:flex}
-.wa-react-menu button{background:none;border:0;font-size:23px;cursor:pointer;padding:2px;min-width:42px;min-height:42px;border-radius:50%}
+.wa-react-menu button{background:none;border:0;font-size:21px;cursor:pointer;padding:1px;min-width:39px;min-height:40px;border-radius:50%}
 .wa-empty{text-align:center;color:var(--wa-mut);padding:34px 14px;font-size:14.5px;line-height:1.9}
 .wa-banner{display:none;margin:0 10px 12px;border-radius:14px;padding:13px 15px;font-size:13.5px;line-height:1.7;text-align:center}
 .wa-banner.show{display:block}
@@ -51,8 +65,12 @@
 [data-theme="light"] .wa-banner.site{color:#b42318}
 .wa-banner b{display:block;font-size:15px}
 .wa-banner button{margin-top:9px;min-height:44px;border:0;border-radius:999px;background:var(--wa-accent);color:#fff;font:inherit;font-weight:900;padding:10px 24px;cursor:pointer}
-.wa-picker{display:none;background:var(--wa-bar);border-top:1px solid var(--wa-line);flex:0 0 auto}
-.wa-picker.open{display:block}
+/* Emoji picker: independent floating panel (WhatsApp Web style).
+   Absolutely positioned over the chat, above the composer; opening
+   or closing it never changes chat/composer layout, height or place. */
+.wa-picker{display:none;position:absolute;inset-inline-start:8px;bottom:84px;z-index:30;width:min(430px,calc(100% - 16px));background:var(--wa-bar);border:1px solid var(--wa-line);border-radius:18px;box-shadow:0 18px 45px rgba(0,0,0,.5);overflow:hidden}
+.wa-picker.open{display:flex;flex-direction:column;height:min(340px,52dvh);max-height:calc(100% - 150px);min-height:240px}
+.wa-search,.wa-cats,.wa-catname{flex:0 0 auto}
 .wa-search{padding:10px 10px 4px}
 .wa-search input{width:100%;height:44px;border:0;outline:0;border-radius:24px;background:var(--wa-pill);color:var(--wa-tx);font:inherit;font-size:14.5px;padding:0 17px}
 .wa-search input::placeholder{color:var(--wa-mut)}
@@ -64,11 +82,11 @@
 .wa-tones{display:flex;gap:3px}
 .wa-tones button{width:40px;height:40px;border:2px solid transparent;border-radius:50%;background:transparent;font-size:18px;cursor:pointer;padding:0}
 .wa-tones button.on{border-color:var(--wa-accent)}
-.wa-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:1px;padding:5px 8px 13px;max-height:248px;overflow-y:auto}
+.wa-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:1px;padding:5px 8px 13px;flex:1 1 auto;min-height:0;overflow-y:auto;align-content:start}
 .wa-grid button{height:46px;border:0;background:transparent;font-size:27px;cursor:pointer;border-radius:11px;padding:0}
 .wa-grid button:hover{background:rgba(0,168,132,.14)}
 .wa-grid .wa-none{grid-column:1/-1;text-align:center;color:var(--wa-mut);padding:26px 10px;font-size:14px}
-.wa-attach-chip{display:none;align-items:center;gap:8px;margin:8px 10px 0;background:var(--wa-pill);border:1px solid var(--wa-line);border-radius:13px;padding:8px 12px;font-size:13px}
+.wa-attach-chip{flex:0 0 auto;display:none;align-items:center;gap:8px;margin:8px 10px 0;background:var(--wa-pill);border:1px solid var(--wa-line);border-radius:13px;padding:8px 12px;font-size:13px}
 .wa-attach-chip.show{display:flex}
 .wa-attach-chip button{margin-inline-start:auto;width:40px;height:40px;border:0;background:transparent;color:var(--wa-red);font-size:18px;cursor:pointer}
 .wa-composer{display:flex;align-items:flex-end;gap:7px;padding:8px 8px 11px;background:var(--wa-bar);flex:0 0 auto}
@@ -77,14 +95,14 @@
 .wa-pill textarea{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--wa-tx);font:inherit;font-size:15.5px;padding:12px 3px;resize:none;max-height:120px;line-height:1.55}
 .wa-pill textarea::placeholder{color:var(--wa-mut)}
 .wa-send{width:52px;height:52px;flex:0 0 52px;border:0;border-radius:50%;background:var(--wa-accent);color:#fff;display:grid;place-items:center;cursor:pointer;box-shadow:0 3px 9px rgba(0,0,0,.3)}
-.wa-blockedbar{display:none;background:var(--wa-bar);color:var(--wa-mut);text-align:center;font-size:13.5px;padding:17px 14px 21px;line-height:1.7}
+.wa-blockedbar{flex:0 0 auto;display:none;background:var(--wa-bar);color:var(--wa-mut);text-align:center;font-size:13.5px;padding:17px 14px 21px;line-height:1.7}
 .wa-blockedbar.show{display:block}
-.wa-err{display:none;color:#ff9a9e;font-size:13.5px;font-weight:700;text-align:center;padding:0 12px 10px;background:var(--wa-bar)}
+.wa-err{flex:0 0 auto;display:none;color:#ff9a9e;font-size:13.5px;font-weight:700;text-align:center;padding:0 12px 10px;background:var(--wa-bar)}
 [data-theme="light"] .wa-err{color:#b42318}
 .wa-err.show{display:block}
 .wa-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.58);z-index:90;align-items:flex-end;justify-content:center}
 .wa-overlay.open{display:flex}
-.wa-sheet{background:var(--card);color:var(--text);width:100%;max-width:560px;max-height:94dvh;overflow-y:auto;border-radius:24px 24px 0 0;padding:21px 19px 19px;font-family:Cairo,system-ui,Tahoma,Arial,sans-serif}
+.wa-sheet{box-sizing:border-box;max-width:min(560px,100vw);background:var(--card);color:var(--text);width:100%;max-width:560px;max-height:94dvh;overflow-y:auto;border-radius:24px 24px 0 0;padding:21px 19px 19px;font-family:Cairo,system-ui,Tahoma,Arial,sans-serif}
 .wa-sheet h3{margin:0 0 5px;font-size:19px}
 .wa-sheet p{margin:0 0 14px;color:var(--muted);font-size:13.5px;line-height:1.7}
 .wa-opt{display:flex;gap:11px;width:100%;text-align:right;border:2px solid var(--card-border);background:transparent;color:var(--text);border-radius:15px;padding:14px;margin-bottom:10px;cursor:pointer;font:inherit;min-height:56px}
@@ -101,7 +119,7 @@
 .wa-tags{display:flex;flex-wrap:wrap;gap:8px}
 .wa-tags button{min-height:42px;border:1px solid var(--card-border);background:transparent;color:var(--text);border-radius:999px;font:inherit;font-size:13.5px;font-weight:800;padding:8px 16px;cursor:pointer}
 .wa-tags button.on{background:#00a884;border-color:#00a884;color:#fff}
-.wa-actions{display:flex;gap:10px;margin-top:21px}
+.wa-actions{display:flex;gap:10px;margin-top:21px;position:sticky;bottom:0;background:var(--card);padding:10px 0 2px}
 .wa-actions button{flex:1;min-height:52px;border-radius:999px;font:inherit;font-size:15px;font-weight:900;cursor:pointer}
 .wa-cancel{border:1px solid var(--card-border);background:transparent;color:var(--text)}
 .wa-confirm{border:0;background:#d92d20;color:#fff}
@@ -112,8 +130,10 @@
 .wa-labname{flex:1;font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px;min-width:0}
 .wa-dot{width:11px;height:11px;border-radius:50%;flex:0 0 11px}
 .wa-labcount{font-size:12.5px;color:var(--muted)}
-.wa-del{width:42px;height:42px;border:0;background:transparent;font-size:17px;cursor:pointer;border-radius:50%}
-.wa-newname{width:100%;height:50px;border:1.5px solid var(--card-border);outline:0;border-radius:14px;background:var(--bg);color:var(--text);font:inherit;font-size:15px;padding:0 16px}
+.wa-del,.wa-edit{width:42px;height:42px;flex:0 0 42px;border:0;background:transparent;font-size:17px;cursor:pointer;border-radius:50%}
+#waLabRows{max-height:34dvh;overflow-y:auto;overflow-x:hidden}
+.wa-labname{min-width:0;overflow-wrap:anywhere}
+.wa-newname{box-sizing:border-box;width:100%;height:50px;border:1.5px solid var(--card-border);outline:0;border-radius:14px;background:var(--bg);color:var(--text);font:inherit;font-size:15px;padding:0 16px}
 .wa-newname:focus{border-color:#00a884}
 .wa-pickrow{display:flex;flex-wrap:wrap;gap:7px}
 .wa-pickrow button{width:46px;height:46px;border:2px solid transparent;border-radius:14px;background:rgba(127,150,180,.16);font-size:22px;cursor:pointer}
@@ -123,7 +143,11 @@
 .wa-sheet-err{display:none;color:#e5484d;font-size:13px;font-weight:800;margin-top:10px}
 @media (max-width:600px){
   .wa{border-radius:18px}
-  .wa-chat{height:54dvh;min-height:300px;padding:12px 8px 16px}
+  .wa{height:min(86dvh,700px);min-height:500px}
+  .wa-head{padding:7px 8px}
+  .wa-tagstrip{padding:6px 10px}
+  .wa-tagstrip .add{min-height:38px}
+  .wa-chat{padding:12px 8px 16px}
   .wa-bub{max-width:86%}
   .wa-grid{grid-template-columns:repeat(7,1fr)}
   .wa-hname{max-width:38vw}
@@ -139,7 +163,7 @@
     <a class="wa-iconbtn" href="/shop/settings/support" aria-label="رجوع لقائمة المحادثات">
       <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg>
     </a>
-    <div class="wa-ava">{{ (customer_name or "?")[0] }}</div>
+    <div class="wa-ava-wrap"><div class="wa-ava">{{ (customer_name or "?")[0] }}</div><span class="wa-online-dot" id="waOnlineDot"></span></div>
     <div style="min-width:0">
       <div class="wa-hname">{{ customer_name }}</div>
       <div class="wa-hstatus" id="waStatus">{% if block %}محظور {% if block.kind == "site" %}من الموقع{% else %}من المحادثة{% endif %}{% else %}عميل {{ open_uid }}{% endif %}</div>
@@ -154,10 +178,10 @@
     <button type="button" class="wa-iconbtn" onclick="history.back()" aria-label="رجوع">
       <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg>
     </button>
-    <div class="wa-ava">ي</div>
+    <div class="wa-ava-wrap"><div class="wa-ava">ي</div><span class="wa-online-dot" id="waOnlineDot"></span></div>
     <div style="min-width:0">
       <div class="wa-hname">الدعم الفني</div>
-      <div class="wa-hstatus">منصة اليمن الإلكترونية · نرد عليك هنا</div>
+      <div class="wa-hstatus away" id="waStatus">منصة اليمن الإلكترونية · نرد عليك هنا</div>
     </div>
     {% endif %}
   </div>
@@ -169,14 +193,8 @@
   <div class="wa-chat" id="waChat">
     <div class="wa-notice">🔒 محادثتك مع الدعم خاصة وآمنة داخل منصة اليمن الإلكترونية، لا يراها أي عميل آخر</div>
     <div id="waMsgs"></div>
+    <div class="wa-typing-row" id="waTypingRow" aria-hidden="true"><div class="wa-typing-bub"><span></span><span></span><span></span></div></div>
     <div class="wa-banner" id="waBanner"></div>
-  </div>
-
-  <div class="wa-picker" id="waPicker">
-    <div class="wa-search"><input id="waEmojiQ" type="search" placeholder="ابحث عن إيموجي… جرّب: ضحك، قلب، نار، فلوس"></div>
-    <div class="wa-cats" id="waCats"></div>
-    <div class="wa-catname"><span id="waCatName"></span><span class="wa-tones" id="waTones"></span></div>
-    <div class="wa-grid" id="waGrid"></div>
   </div>
 
   <div class="wa-attach-chip" id="waAttachChip">
@@ -186,8 +204,8 @@
 
   <form class="wa-composer" id="waForm">
     <div class="wa-pill">
-      <button type="button" id="waEmojiBtn" aria-label="الإيموجي">
-        <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.4 2.2 2 3.5 2s2.5-.6 3.5-2"/><circle cx="9" cy="9.5" r=".6" fill="currentColor"/><circle cx="15" cy="9.5" r=".6" fill="currentColor"/></svg>
+      <button type="button" id="waEmojiBtn" aria-label="الإيموجي" aria-expanded="false"><span id="waEmojiIcon">
+        <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.4 2.2 2 3.5 2s2.5-.6 3.5-2"/><circle cx="9" cy="9.5" r=".6" fill="currentColor"/><circle cx="15" cy="9.5" r=".6" fill="currentColor"/></svg></span>
       </button>
       <textarea id="waInput" rows="1" maxlength="2000" placeholder="اكتب رسالة"></textarea>
       <label for="waImage" title="إرفاق صورة" aria-label="إرفاق صورة">
@@ -201,6 +219,12 @@
     </div>
     <button type="submit" class="wa-send" id="waSend" aria-label="إرسال"><span id="waSendIcon"></span></button>
   </form>
+  <div class="wa-picker" id="waPicker">
+    <div class="wa-search"><input id="waEmojiQ" type="search" placeholder="ابحث عن إيموجي… جرّب: ضحك، قلب، نار، فلوس"></div>
+    <div class="wa-cats" id="waCats"></div>
+    <div class="wa-catname"><span id="waCatName"></span><span class="wa-tones" id="waTones"></span></div>
+    <div class="wa-grid" id="waGrid"></div>
+  </div>
   <div class="wa-blockedbar" id="waBlockedBar"></div>
   <p class="wa-err" id="waErr"></p>
 </div>
@@ -240,6 +264,7 @@
     <div class="wa-pickrow" id="waLabelColors"></div>
     <p class="wa-sheet-err" id="waLabelErr"></p>
     <div class="wa-actions">
+      <button type="button" class="wa-cancel" id="waLabelCancel" style="display:none">إلغاء التعديل</button>
       <button type="button" class="wa-cancel" id="waLabelClose">تم</button>
       <button type="button" class="wa-create" id="waLabelCreate">إنشاء وإضافة</button>
     </div>
@@ -306,11 +331,17 @@
         var mine = m.sender === mySender();
         var ticks = "";
         if (mine) {
-          ticks = m.is_read
+          var ts = m.tick_state ||
+            (m.is_read ? "read"
+             : (m.is_delivered ? "delivered" : "sent"));
+          ticks = ts === "read"
             ? ' <span class="wa-ticks">✓✓</span>'
-            : ' <span class="wa-ticks grey">✓✓</span>';
+            : (ts === "delivered"
+               ? ' <span class="wa-ticks grey">✓✓</span>'
+               : ' <span class="wa-ticks grey single">✓</span>');
         }
-        html += '<div class="wa-row ' + (mine ? "me" : "them") + '">' +
+        html += '<div class="wa-row ' + (mine ? "me" : "them") +
+          (m.reaction ? " has-reaction" : "") + '">' +
           '<div class="wa-bub" data-id="' + m.id + '">';
         if (m.has_image) {
           html += '<a href="/shop/support/img/' + m.id +
@@ -346,6 +377,7 @@
       var ub = document.getElementById("waUnblockBtn");
       if (ub) ub.addEventListener("click", unblockCustomer);
       form.style.display = "none";
+      if (typeof setPicker === "function") setPicker(false);
       bar.textContent = "هذا العميل محظور، لا تصل رسائله ولا يمكنك مراسلته حتى تلغي الحظر";
       bar.className = "wa-blockedbar show";
       var st = document.getElementById("waStatus");
@@ -355,6 +387,7 @@
       banner.className = "wa-banner show chat";
       banner.innerHTML = "<b>لا يمكنك مراسلة الدعم حالياً</b>";
       form.style.display = "none";
+      if (typeof setPicker === "function") setPicker(false);
       bar.textContent = "لا يمكنك مراسلة الدعم حالياً.";
       bar.className = "wa-blockedbar show";
     } else {
@@ -414,9 +447,11 @@
   }
 
   function refreshMessages() {
+    var vis = document.visibilityState === "visible" ? "1" : "0";
     var url = ADMIN
-      ? "/shop/settings/support/messages?u=" + OPEN_UID
-      : "/shop/support/messages";
+      ? "/shop/settings/support/messages?u=" + OPEN_UID +
+        "&visible=" + vis
+      : "/shop/support/messages?visible=" + vis;
     return fetch(url).then(function (r) { return r.json(); })
       .then(function (d) {
         if (!d.ok || !d.messages) return;
@@ -425,6 +460,7 @@
           chatBlocked = d.chat_blocked;
           renderBlockState();
         }
+        if (d.presence) { presence = d.presence; renderPresence(); }
         renderMessages(true);
       }).catch(function () {});
   }
@@ -460,7 +496,9 @@
     });
   });
   document.getElementById("waAttachRemove").addEventListener("click", clearFiles);
-  input.addEventListener("input", syncSendIcon);
+  input.addEventListener("input", function () {
+    syncSendIcon(); notifyTyping();
+  });
   input.addEventListener("keydown", function (ev) {
     if (ev.key === "Enter" && !ev.shiftKey) {
       ev.preventDefault();
@@ -481,7 +519,7 @@
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (d.ok) {
-            input.value = ""; clearFiles(); showErr("");
+            input.value = ""; clearFiles(); showErr(""); stopTyping();
             refreshMessages().then(scrollDown);
           } else {
             showErr(d.error || "تعذّر إرسال الصورة.");
@@ -519,8 +557,8 @@
     postJson(url, payload)
       .then(function (d) {
         if (d.ok) {
-          input.value = ""; syncSendIcon(); showErr("");
-          picker.className = "wa-picker";
+          input.value = ""; syncSendIcon(); showErr(""); stopTyping();
+          setPicker(false);
           refreshMessages().then(scrollDown);
         } else {
           showErr(d.error || "تعذّر الإرسال، أعد المحاولة.");
@@ -555,10 +593,160 @@
       bubble.appendChild(menu);
     }
     menu.classList.add("open");
+    // v208: keep the whole picker inside the chat frame on both
+    // edges (it used to clip off the left edge + h-scroll).
+    var chatRect = chat.getBoundingClientRect();
+    var bubRect = bubble.getBoundingClientRect();
+    var menuW = menu.offsetWidth, menuH = menu.offsetHeight;
+    var left = Math.min(
+      Math.max(bubRect.left, chatRect.left + 6),
+      Math.max(chatRect.left + 6, chatRect.right - menuW - 6));
+    var top = bubRect.top - menuH - 8;
+    if (top < chatRect.top + 6) top = bubRect.bottom + 10;
+    menu.style.left = left + "px";
+    menu.style.top = top + "px";
+  });
+  chat.addEventListener("scroll", function () {
+    document.querySelectorAll(".wa-react-menu.open").forEach(function (m) {
+      m.classList.remove("open");
+    });
+  }, {passive: true});
+  window.addEventListener("resize", function () {
+    document.querySelectorAll(".wa-react-menu.open").forEach(function (m) {
+      m.classList.remove("open");
+    });
   });
 
   setInterval(refreshMessages, 10000);
   renderMessages(false);
+  // --- v208: real presence + typing, WhatsApp movements ---
+  var presence = {{ presence | tojson }};
+  var statusEl = document.getElementById("waStatus");
+  var onlineDot = document.getElementById("waOnlineDot");
+  var typingRow = document.getElementById("waTypingRow");
+  var defaultStatus = ADMIN ? ("عميل " + OPEN_UID)
+                            : "منصة اليمن الإلكترونية · نرد عليك هنا";
+  function renderPresence() {
+    if (isBlocked()) {
+      if (onlineDot) onlineDot.className = "wa-online-dot";
+      if (typingRow) typingRow.className = "wa-typing-row";
+      if (!ADMIN && statusEl) {
+        statusEl.textContent = "لا يمكنك مراسلة الدعم حالياً";
+        statusEl.className = "wa-hstatus";
+      }
+      return;
+    }
+    var p = presence || {};
+    if (onlineDot) {
+      onlineDot.className = "wa-online-dot" + (p.online ? " on" : "");
+    }
+    if (typingRow) {
+      var showTyping = !!p.typing;
+      typingRow.className = "wa-typing-row" + (showTyping ? " show" : "");
+      if (showTyping && nearBottom()) scrollDown();
+    }
+    if (statusEl) {
+      if (p.typing) {
+        statusEl.textContent = "يكتب الآن...";
+        statusEl.className = "wa-hstatus typing";
+      } else if (p.online) {
+        statusEl.textContent = "متصل الآن";
+        statusEl.className = "wa-hstatus";
+      } else {
+        statusEl.textContent = p.text || defaultStatus;
+        statusEl.className = "wa-hstatus away";
+      }
+    }
+  }
+  function presenceUrl() {
+    return ADMIN ? "/shop/settings/support/presence"
+                 : "/shop/support/presence";
+  }
+  function presencePayload(extra) {
+    var payload = extra || {};
+    if (ADMIN) payload.user_id = OPEN_UID;
+    return payload;
+  }
+  function sendPresence(extra, beacon) {
+    if (isBlocked()) return;
+    var payload = presencePayload(extra);
+    if (beacon && navigator.sendBeacon) {
+      try {
+        navigator.sendBeacon(presenceUrl(), new Blob(
+          [JSON.stringify(payload)], {type: "application/json"}));
+        return;
+      } catch (e) {}
+    }
+    postJson(presenceUrl(), payload).catch(function () {});
+  }
+  function heartbeat() {
+    if (document.visibilityState === "visible") sendPresence({});
+  }
+  var lastTypingSent = 0, typingStopTimer = null, typingActive = false;
+  function notifyTyping() {
+    if (isBlocked()) return;
+    if (!input.value.trim()) { stopTyping(); return; }
+    var now = Date.now();
+    if (now - lastTypingSent > 3000) {
+      lastTypingSent = now;
+      typingActive = true;
+      sendPresence({typing: true});
+    }
+    if (typingStopTimer) clearTimeout(typingStopTimer);
+    typingStopTimer = setTimeout(stopTyping, 4000);
+  }
+  function stopTyping() {
+    if (typingStopTimer) { clearTimeout(typingStopTimer);
+                           typingStopTimer = null; }
+    if (typingActive) {
+      typingActive = false;
+      lastTypingSent = 0;
+      sendPresence({typing: false});
+    }
+  }
+  function applyTicks(ticks) {
+    if (!ticks) return;
+    var changed = false;
+    messages.forEach(function (m) {
+      var s = ticks[String(m.id)];
+      if (s && m.tick_state !== s) {
+        m.tick_state = s;
+        m.is_read = s === "read";
+        m.is_delivered = s !== "sent";
+        changed = true;
+      }
+    });
+    if (changed) renderMessages(true);
+  }
+  function pollPresence() {
+    if (document.visibilityState !== "visible") return;
+    var url = presenceUrl() +
+      (ADMIN ? "?u=" + OPEN_UID + "&visible=1" : "?visible=1");
+    fetch(url).then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) return;
+        if (d.presence) { presence = d.presence; renderPresence(); }
+        applyTicks(d.ticks);
+      }).catch(function () {});
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") {
+      heartbeat(); pollPresence(); refreshMessages();
+    } else {
+      stopTyping();
+      sendPresence({offline: true, typing: false}, true);
+    }
+  });
+  window.addEventListener("pagehide", function () {
+    sendPresence({offline: true, typing: false}, true);
+  });
+  heartbeat();
+  pollPresence();
+  refreshMessages();
+  renderPresence();
+  setInterval(heartbeat, 20000);
+  setInterval(pollPresence, 3000);
+
   if (ADMIN) renderTags();
   renderBlockState();
   syncSendIcon();
@@ -649,11 +837,47 @@
     }).join("") : '<div class="wa-none">لا نتائج، جرّب كلمة ثانية</div>';
     gridEl.scrollTop = 0;
   }
-  document.getElementById("waEmojiBtn").addEventListener("click", function () {
-    picker.className = "wa-picker" +
-      (picker.classList.contains("open") ? "" : " open");
-    if (picker.classList.contains("open")) renderPicker();
+  // Floating emoji panel (WhatsApp Web style): an independent overlay
+  // above the composer. It is out of flow, so opening/closing never
+  // moves or resizes the chat or the composer, and no forced blur.
+  function positionPicker() {
+    if (!picker.classList.contains("open")) return;
+    var root = document.getElementById("waRoot");
+    var anchorTop = form.offsetTop;
+    if (attachChip.classList.contains("show")) {
+      anchorTop = Math.min(anchorTop, attachChip.offsetTop);
+    }
+    picker.style.bottom =
+      Math.max(8, root.clientHeight - anchorTop + 8) + "px";
+  }
+  function setPicker(open) {
+    picker.className = "wa-picker" + (open ? " open" : "");
+    var btn = document.getElementById("waEmojiBtn");
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      renderPicker();
+      positionPicker();
+    }
+  }
+  document.getElementById("waEmojiBtn").addEventListener("click",
+    function () {
+      setPicker(!picker.classList.contains("open"));
+    });
+  input.addEventListener("focus", function () {
+    if (picker.classList.contains("open")) setPicker(false);
   });
+  document.addEventListener("click", function (ev) {
+    if (!picker.classList.contains("open")) return;
+    if (picker.contains(ev.target)) return;
+    if (ev.target.closest("#waEmojiBtn")) return;
+    setPicker(false);
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && picker.classList.contains("open")) {
+      setPicker(false);
+    }
+  });
+  window.addEventListener("resize", positionPicker);
   catsEl.addEventListener("click", function (ev) {
     var b = ev.target.closest("[data-cat]");
     if (!b) return;
@@ -677,7 +901,8 @@
       localStorage.setItem("supportEmojiRecent", JSON.stringify(recent));
     } catch (err) {}
     syncSendIcon();
-    input.focus();
+    notifyTyping();
+    positionPicker();
   });
 
   // --- Admin only: menu, two-level block, free labels, pin ---
@@ -796,6 +1021,7 @@
     });
 
     var labelDraft = {icon: "📌", color: "#0f766e"};
+    var editingLabelId = null;
     var labelOverlay = document.getElementById("waLabelOverlay");
     function renderLabelSheet() {
       document.getElementById("waLabelTitle").textContent =
@@ -808,6 +1034,8 @@
           '<span class="wa-labname"><span class="wa-dot" style="background:' +
           l.color + '"></span>' + l.icon + " " + esc(l.name) + "</span>" +
           '<span class="wa-labcount">' + l.count + " عميل</span>" +
+          '<button type="button" class="wa-edit" data-edit="' + l.id +
+          '" aria-label="تعديل التصنيف">✏️</button>' +
           '<button type="button" class="wa-del" data-del="' + l.id +
           '" aria-label="حذف التصنيف">🗑️</button></div>';
       }).join("");
@@ -826,14 +1054,38 @@
             '" class="colordot' + (labelDraft.color === c ? " on" : "") +
             '" style="background:' + c + '" aria-label="لون"></button>';
         }).join("");
+      document.getElementById("waLabelCreate").textContent =
+        editingLabelId ? "حفظ التعديل" : "إنشاء وإضافة";
+      document.getElementById("waLabelCancel").style.display =
+        editingLabelId ? "" : "none";
+    }
+    function resetLabelForm() {
+      editingLabelId = null;
+      labelDraft = {icon: "📌", color: "#0f766e"};
+      document.getElementById("waNewLabel").value = "";
     }
     function openLabelSheet() {
       document.getElementById("waLabelErr").style.display = "none";
+      resetLabelForm();
       renderLabelSheet();
       labelOverlay.className = "wa-overlay open";
     }
     window.openLabelSheet = openLabelSheet;
     document.getElementById("waLabRows").addEventListener("click", function (ev) {
+      var ed = ev.target.closest("[data-edit]");
+      if (ed) {
+        var lab = labelById(parseInt(ed.dataset.edit, 10));
+        if (!lab) return;
+        editingLabelId = lab.id;
+        labelDraft = {icon: lab.icon, color: lab.color};
+        var ni = document.getElementById("waNewLabel");
+        ni.value = lab.name;
+        document.getElementById("waLabelErr").style.display = "none";
+        renderLabelSheet();
+        ni.scrollIntoView({block: "center"});
+        ni.focus();
+        return;
+      }
       var t = ev.target.closest("[data-toggle]");
       var d = ev.target.closest("[data-del]");
       if (t) {
@@ -858,6 +1110,7 @@
           .then(function (res) {
             if (res.ok) {
               labels = res.labels;
+              if (editingLabelId === did) resetLabelForm();
               userLabelIds = userLabelIds.filter(function (x) {
                 return x !== did;
               });
@@ -885,8 +1138,11 @@
         e.style.display = "block";
         return;
       }
-      postJson("/shop/settings/support/labels/create", {
-        name: name, icon: labelDraft.icon, color: labelDraft.color
+      var wasEditing = editingLabelId;
+      postJson(wasEditing ? "/shop/settings/support/labels/edit"
+                          : "/shop/settings/support/labels/create", {
+        label_id: wasEditing, name: name,
+        icon: labelDraft.icon, color: labelDraft.color
       }).then(function (res) {
         if (!res.ok) {
           e.textContent = res.error || "تعذّر إنشاء التصنيف.";
@@ -894,9 +1150,11 @@
           return;
         }
         labels = res.labels;
-        nameInput.value = "";
+        resetLabelForm();
         e.style.display = "none";
-        if (res.label_id) {
+        if (wasEditing) {
+          renderLabelSheet(); renderTags();
+        } else if (res.label_id) {
           postJson("/shop/settings/support/labels/toggle", {
             user_id: OPEN_UID, label_id: res.label_id, on: true
           }).then(function (r2) {
@@ -915,6 +1173,10 @@
         e.textContent = "تعذّر الاتصال، أعد المحاولة.";
         e.style.display = "block";
       });
+    });
+    document.getElementById("waLabelCancel").addEventListener("click", function () {
+      resetLabelForm();
+      renderLabelSheet();
     });
     document.getElementById("waLabelClose").addEventListener("click", function () {
       labelOverlay.className = "wa-overlay";

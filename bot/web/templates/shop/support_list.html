@@ -13,7 +13,7 @@
 .wl-search{padding:5px 14px 9px;background:var(--wl-head)}
 .wl-search input{width:100%;height:46px;border:0;outline:0;border-radius:25px;background:var(--wl-search);color:var(--wl-tx);font:inherit;font-size:14.5px;padding:0 18px}
 .wl-search input::placeholder{color:var(--wl-mut)}
-.wl-chips{display:flex;gap:8px;padding:3px 14px 12px;overflow-x:auto;scrollbar-width:none;background:var(--wl-head)}
+.wl-chips{display:flex;flex-wrap:wrap;gap:8px;padding:3px 14px 12px;background:var(--wl-head)}
 .wl-chips::-webkit-scrollbar{display:none}
 .wl-chips button{flex:0 0 auto;min-height:40px;border:0;border-radius:999px;background:var(--wl-chip);color:var(--wl-mut);font:inherit;font-size:13px;font-weight:800;padding:8px 15px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .wl-chips button.on{background:var(--wl-chip-on);color:var(--wl-accent)}
@@ -22,6 +22,9 @@
 .wl-row{display:flex;gap:12px;align-items:center;width:100%;padding:11px 14px;color:var(--wl-tx);text-decoration:none;min-height:72px}
 .wl-row:hover{background:rgba(0,168,132,.09)}
 .wl-ava{width:52px;height:52px;border-radius:50%;flex:0 0 52px;display:grid;place-items:center;color:#fff;font-weight:900;font-size:21px}
+.wl-ava-wrap{position:relative;flex:0 0 52px}
+.wl-online-dot{position:absolute;bottom:1px;inset-inline-end:1px;width:14px;height:14px;border-radius:50%;background:#25d366;border:2.5px solid var(--wl-bg);z-index:2}
+.wl-last.typing{color:var(--wl-accent);font-weight:800}
 .wl-mid{flex:1;min-width:0;border-bottom:1px solid var(--wl-line);padding-bottom:11px}
 .wl-line1{display:flex;align-items:baseline;gap:8px}
 .wl-name{font-weight:800;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -31,6 +34,8 @@
 .wl-last{flex:1;min-width:0;font-size:13.5px;color:var(--wl-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wl-last.blocked{color:var(--wl-red);font-weight:800}
 .wl-ticks{color:var(--wl-tick);font-weight:900;letter-spacing:-4px;font-size:12px}
+.wl-ticks.grey{color:var(--wl-mut)}
+.wl-ticks.single{letter-spacing:0}
 .wl-badge{min-width:22px;height:22px;border-radius:999px;background:var(--wl-badge);color:#fff;font-size:12px;font-weight:900;display:grid;place-items:center;padding:0 7px}
 .wl-pin{font-size:13px}
 .wl-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
@@ -38,15 +43,17 @@
 .wl-empty{text-align:center;color:var(--wl-mut);padding:48px 16px;font-size:14.5px;line-height:1.9}
 .wl-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.58);z-index:90;align-items:flex-end;justify-content:center}
 .wl-overlay.open{display:flex}
-.wl-sheet{background:var(--card);color:var(--text);width:100%;max-width:560px;max-height:94dvh;overflow-y:auto;border-radius:24px 24px 0 0;padding:21px 19px 19px;font-family:Cairo,system-ui,Tahoma,Arial,sans-serif}
+.wl-sheet{box-sizing:border-box;max-width:min(560px,100vw);background:var(--card);color:var(--text);width:100%;max-width:560px;max-height:94dvh;overflow-y:auto;border-radius:24px 24px 0 0;padding:21px 19px 19px;font-family:Cairo,system-ui,Tahoma,Arial,sans-serif}
 .wl-sheet h3{margin:0 0 5px;font-size:19px}
 .wl-sheet p{margin:0 0 14px;color:var(--muted);font-size:13.5px;line-height:1.7}
 .wl-labrow{display:flex;align-items:center;gap:11px;padding:10px 2px;border-bottom:1px solid var(--card-border)}
 .wl-labname{flex:1;font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px;min-width:0}
 .wl-labcount{font-size:12.5px;color:var(--muted)}
-.wl-del{width:42px;height:42px;border:0;background:transparent;font-size:17px;cursor:pointer;border-radius:50%}
+.wl-del,.wl-edit{width:42px;height:42px;flex:0 0 42px;border:0;background:transparent;font-size:17px;cursor:pointer;border-radius:50%}
+#wlLabRows{max-height:36dvh;overflow-y:auto;overflow-x:hidden}
+.wl-labname{min-width:0;overflow-wrap:anywhere}
 .wl-label{font-size:13px;font-weight:900;color:var(--muted);margin:16px 0 9px}
-.wl-newname{width:100%;height:50px;border:1.5px solid var(--card-border);outline:0;border-radius:14px;background:var(--bg);color:var(--text);font:inherit;font-size:15px;padding:0 16px}
+.wl-newname{box-sizing:border-box;width:100%;height:50px;border:1.5px solid var(--card-border);outline:0;border-radius:14px;background:var(--bg);color:var(--text);font:inherit;font-size:15px;padding:0 16px}
 .wl-newname:focus{border-color:#00a884}
 .wl-pickrow{display:flex;flex-wrap:wrap;gap:7px}
 .wl-pickrow button{width:46px;height:46px;border:2px solid transparent;border-radius:14px;background:rgba(127,150,180,.16);font-size:22px;cursor:pointer}
@@ -54,7 +61,7 @@
 .wl-pickrow .colordot{border-radius:50%;width:42px;height:42px}
 .wl-pickrow .colordot.on{border-color:var(--text);transform:scale(1.12)}
 .wl-sheet-err{display:none;color:#e5484d;font-size:13px;font-weight:800;margin-top:10px}
-.wl-actions{display:flex;gap:10px;margin-top:21px}
+.wl-actions{display:flex;gap:10px;margin-top:21px;position:sticky;bottom:0;background:var(--card);padding:10px 0 2px}
 .wl-actions button{flex:1;min-height:52px;border-radius:999px;font:inherit;font-size:15px;font-weight:900;cursor:pointer}
 .wl-cancel{border:1px solid var(--card-border);background:transparent;color:var(--text)}
 .wl-create{border:0;background:#00a884;color:#fff}
@@ -93,6 +100,7 @@
     <div class="wl-pickrow" id="wlLabelColors"></div>
     <p class="wl-sheet-err" id="wlLabelErr"></p>
     <div class="wl-actions">
+      <button type="button" class="wl-cancel" id="wlLabelCancel" style="display:none">إلغاء التعديل</button>
       <button type="button" class="wl-cancel" id="wlLabelClose">تم</button>
       <button type="button" class="wl-create" id="wlLabelCreate">إنشاء التصنيف</button>
     </div>
@@ -106,6 +114,7 @@
   var labels = {{ labels | tojson }};
   var filter = "all";
   var draft = {icon: "📌", color: "#0f766e"};
+  var editingId = null;
   var listEl = document.getElementById("wlList");
   var chipsEl = document.getElementById("wlChips");
   var q = document.getElementById("wlQ");
@@ -155,9 +164,13 @@
     var blocked = conversations.filter(function (c) {
       return c.block;
     }).length;
+    var online = conversations.filter(function (c) {
+      return c.presence && c.presence.online && !c.block;
+    }).length;
     var chips = [["all", "الكل", null],
                  ["unread", "غير مقروءة " + unread, null],
                  ["pinned", "📌 المثبتة " + pinned, null],
+                 ["online", "🟢 المتصلون " + online, null],
                  ["blocked", "🚫 المحظورون " + blocked, null]]
       .concat(labels.map(function (l) {
         return [String(l.id), l.icon + " " + l.name + " " + l.count, l.color];
@@ -173,7 +186,10 @@
       if (filter === "unread" && !c.unread) return false;
       if (filter === "pinned" && !c.pinned) return false;
       if (filter === "blocked" && !c.block) return false;
-      if (["all", "unread", "pinned", "blocked"].indexOf(filter) < 0 &&
+      if (filter === "online" &&
+          !(c.presence && c.presence.online && !c.block)) return false;
+      if (["all", "unread", "pinned", "blocked", "online"]
+            .indexOf(filter) < 0 &&
           c.label_ids.indexOf(parseInt(filter, 10)) < 0) return false;
       if (query) {
         var labNames = c.label_ids.map(function (id) {
@@ -190,24 +206,34 @@
     listEl.innerHTML = rows.length ? rows.map(function (c) {
       var initial = (c.name || "?").replace("أبو ", "").charAt(0);
       var color = AVA_COLORS[Math.abs(c.user_id) % AVA_COLORS.length];
+      var typing = !c.block && c.presence && c.presence.typing;
       var last = c.block
         ? "🚫 محظور " + (c.block.kind === "site"
             ? "من الموقع كاملاً" : "من المحادثة") +
           (c.block.reason ? " · " + c.block.reason : "")
-        : (c.last_image && !c.last_body ? "📷 صورة" : c.last_body);
+        : (typing ? "يكتب الآن..."
+           : (c.last_image && !c.last_body ? "📷 صورة" : c.last_body));
       var when = c.day === "اليوم" ? c.clock : (c.day || c.clock || "");
       return '<a class="wl-row" href="/shop/settings/support/chat/' +
         c.user_id + '">' +
-        '<span class="wl-ava" style="background:' + color + '">' +
-        esc(initial) + "</span>" +
+        '<span class="wl-ava-wrap"><span class="wl-ava" ' +
+        'style="background:' + color + '">' + esc(initial) + "</span>" +
+        (!c.block && c.presence && c.presence.online
+          ? '<span class="wl-online-dot"></span>' : "") + "</span>" +
         '<span class="wl-mid"><span class="wl-line1">' +
         '<span class="wl-name">' + esc(c.name) + "</span>" +
         '<span class="wl-time' + (c.unread ? " unread" : "") + '">' +
         esc(when) + "</span></span>" +
         '<span class="wl-line2">' +
-        (c.last_sender === "admin" && !c.block
-          ? '<span class="wl-ticks">✓✓</span>' : "") +
-        '<span class="wl-last' + (c.block ? " blocked" : "") + '">' +
+        (c.last_sender === "admin" && !c.block && !typing
+          ? (c.last_tick_state === "sent"
+             ? '<span class="wl-ticks grey single">✓</span>'
+             : (c.last_tick_state === "delivered"
+                ? '<span class="wl-ticks grey">✓✓</span>'
+                : '<span class="wl-ticks">✓✓</span>'))
+          : "") +
+        '<span class="wl-last' + (c.block ? " blocked"
+          : (typing ? " typing" : "")) + '">' +
         esc(last) + "</span>" +
         (c.pinned ? '<span class="wl-pin">📌</span>' : "") +
         (c.unread && !c.block
@@ -238,6 +264,8 @@
           'style="background:' + l.color + '"></span>' +
           l.icon + " " + esc(l.name) + "</span>" +
           '<span class="wl-labcount">' + l.count + " عميل</span>" +
+          '<button type="button" class="wl-edit" data-edit="' + l.id +
+          '" aria-label="تعديل التصنيف">✏️</button>' +
           '<button type="button" class="wl-del" data-del="' + l.id +
           '" aria-label="حذف التصنيف">🗑️</button></div>';
       }).join("") ||
@@ -257,13 +285,37 @@
           '" class="colordot' + (draft.color === c ? " on" : "") +
           '" style="background:' + c + '" aria-label="لون"></button>';
       }).join("");
+    document.getElementById("wlLabelCreate").textContent =
+      editingId ? "حفظ التعديل" : "إنشاء التصنيف";
+    document.getElementById("wlLabelCancel").style.display =
+      editingId ? "" : "none";
   }
+    function resetLabelForm() {
+      editingId = null;
+      draft = {icon: "📌", color: "#0f766e"};
+      document.getElementById("wlNewLabel").value = "";
+    }
   document.getElementById("wlManage").addEventListener("click", function () {
     document.getElementById("wlLabelErr").style.display = "none";
+    resetLabelForm();
     renderSheet();
     overlay.className = "wl-overlay open";
   });
   document.getElementById("wlLabRows").addEventListener("click", function (ev) {
+    var ed = ev.target.closest("[data-edit]");
+    if (ed) {
+      var lab = labelById(parseInt(ed.dataset.edit, 10));
+      if (!lab) return;
+      editingId = lab.id;
+      draft = {icon: lab.icon, color: lab.color};
+      var ni = document.getElementById("wlNewLabel");
+      ni.value = lab.name;
+      document.getElementById("wlLabelErr").style.display = "none";
+      renderSheet();
+      ni.scrollIntoView({block: "center"});
+      ni.focus();
+      return;
+    }
     var d = ev.target.closest("[data-del]");
     if (!d) return;
     var did = parseInt(d.dataset.del, 10);
@@ -271,6 +323,7 @@
       .then(function (res) {
         if (res.ok) {
           labels = res.labels;
+          if (editingId === did) resetLabelForm();
           conversations.forEach(function (c) {
             c.label_ids = c.label_ids.filter(function (x) {
               return x !== did;
@@ -303,8 +356,11 @@
       e.style.display = "block";
       return;
     }
-    postJson("/shop/settings/support/labels/create", {
-      name: name, icon: draft.icon, color: draft.color
+    var wasEditing = editingId;
+    postJson(wasEditing ? "/shop/settings/support/labels/edit"
+                        : "/shop/settings/support/labels/create", {
+      label_id: wasEditing, name: name,
+      icon: draft.icon, color: draft.color
     }).then(function (res) {
       if (!res.ok) {
         e.textContent = res.error || "تعذّر إنشاء التصنيف.";
@@ -312,7 +368,7 @@
         return;
       }
       labels = res.labels;
-      nameInput.value = "";
+      resetLabelForm();
       e.style.display = "none";
       renderSheet();
       render();
@@ -321,12 +377,42 @@
       e.style.display = "block";
     });
   });
+  document.getElementById("wlLabelCancel").addEventListener("click", function () {
+    resetLabelForm();
+    renderSheet();
+  });
   document.getElementById("wlLabelClose").addEventListener("click", function () {
     overlay.className = "wl-overlay";
   });
   overlay.addEventListener("click", function (ev) {
     if (ev.target === overlay) overlay.className = "wl-overlay";
   });
+
+  function pollPresence() {
+    if (document.visibilityState !== "visible") return;
+    fetch("/shop/settings/support/presence-list")
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok || !d.presence) return;
+        var changed = false;
+        conversations.forEach(function (c) {
+          var p = d.presence[String(c.user_id)] ||
+                  {online: false, typing: false, text: ""};
+          var old = c.presence || {};
+          if (old.online !== p.online || old.typing !== p.typing) {
+            changed = true;
+          }
+          c.presence = p;
+          var t = d.ticks && d.ticks[String(c.user_id)];
+          if (t && c.last_tick_state !== t) {
+            c.last_tick_state = t;
+            changed = true;
+          }
+        });
+        if (changed) render();
+      }).catch(function () {});
+  }
+  setInterval(pollPresence, 4000);
 
   render();
 })();

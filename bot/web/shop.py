@@ -2327,6 +2327,14 @@ async def _ensure_site_tables(session):
         await session.execute(text(
             "ALTER TABLE site_support_messages "
             "ADD COLUMN IF NOT EXISTS reaction TEXT NOT NULL DEFAULT ''"))
+        # v208 ticks: is_delivered defaults to 1 so every pre-existing
+        # row keeps its old state (unread = grey double tick, read =
+        # blue); new inserts set 0 explicitly = single grey tick
+        # until the other side's page actually receives the message.
+        await session.execute(text(
+            "ALTER TABLE site_support_messages "
+            "ADD COLUMN IF NOT EXISTS is_delivered "
+            "INTEGER NOT NULL DEFAULT 1"))
         # v207: WhatsApp-style support (labels, two-level block, pins).
         # Additive only; created automatically like the rest of the
         # site tables, nothing existing is altered or deleted.
@@ -2351,6 +2359,15 @@ async def _ensure_site_tables(session):
             "CREATE TABLE IF NOT EXISTS site_support_pins "
             "(user_id BIGINT PRIMARY KEY, "
             "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+        # v208: real presence/typing, one light row per
+        # actor+conversation. Additive only.
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_support_presence "
+            "(actor TEXT NOT NULL, user_id BIGINT NOT NULL, "
+            "last_seen TIMESTAMPTZ NOT NULL DEFAULT now(), "
+            "typing_until TIMESTAMPTZ, "
+            "is_online INTEGER NOT NULL DEFAULT 1, "
+            "PRIMARY KEY (actor, user_id))"))
         await session.execute(text(
             "CREATE INDEX IF NOT EXISTS idx_support_msg_user "
             "ON site_support_messages (user_id, id DESC)"))
@@ -6433,6 +6450,154 @@ def _support_block_until(duration, now=None):
     return (now or datetime.now(timezone.utc)) + timedelta(days=days)
 
 
+
+# --- v208: real presence / typing (WhatsApp-style) ---
+# One light row per actor+conversation: actor 'customer' is that
+# customer in their own chat; actor 'admin' is the admin inside that
+# customer's chat only, so a customer never sees a fake "online".
+_PRESENCE_ONLINE_WINDOW = 45
+_PRESENCE_TYPING_SECONDS = 4
+_PRESENCE_WRITE_MIN_INTERVAL = 2.0
+_presence_last_write = {}
+
+
+def _parse_support_uid(raw):
+    """Strict support user id: optional minus + digits, never zero.
+
+    Email customers have negative ids, and Starlette's {user_id:int}
+    convertor rejects negatives (the v207 "Not Found" on old chats),
+    so the chat route takes a plain segment and validates it here.
+    """
+    s = str(raw if raw is not None else "").strip()
+    if not re.fullmatch(r"-?\d{1,19}", s):
+        return None
+    uid = int(s)
+    return uid or None
+
+
+def _presence_last_seen_text(age):
+    if age is None:
+        return ""
+    if age < 90:
+        return "آخر ظهور قبل لحظات"
+    mins = int(age // 60)
+    if mins < 60:
+        if mins == 1:
+            return "آخر ظهور قبل دقيقة"
+        if mins == 2:
+            return "آخر ظهور قبل دقيقتين"
+        if mins <= 10:
+            return f"آخر ظهور قبل {mins} دقائق"
+        return f"آخر ظهور قبل {mins} دقيقة"
+    hours = int(age // 3600)
+    if hours < 24:
+        if hours == 1:
+            return "آخر ظهور قبل ساعة"
+        if hours == 2:
+            return "آخر ظهور قبل ساعتين"
+        if hours <= 10:
+            return f"آخر ظهور قبل {hours} ساعات"
+        return f"آخر ظهور قبل {hours} ساعة"
+    days = int(age // 86400)
+    if days == 1:
+        return "آخر ظهور أمس"
+    if days == 2:
+        return "آخر ظهور قبل يومين"
+    if days <= 30:
+        return f"آخر ظهور قبل {days} أيام"
+    return "آخر ظهور منذ مدة طويلة"
+
+
+def _presence_state(last_seen=None, typing_until=None, is_online=0,
+                    now=None):
+    """Pure presence state: online / typing / Arabic status text."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+
+    def _aware(dt):
+        if dt is None:
+            return None
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+    last_seen = _aware(last_seen)
+    typing_until = _aware(typing_until)
+    age = None
+    if last_seen is not None:
+        age = max(0.0, (now - last_seen).total_seconds())
+    online = bool(is_online) and age is not None and \
+        age <= _PRESENCE_ONLINE_WINDOW
+    typing = bool(is_online) and typing_until is not None and \
+        typing_until > now
+    if typing:
+        online = True
+    text = "متصل الآن" if online else _presence_last_seen_text(age)
+    return {"online": online, "typing": typing, "text": text}
+
+
+def _presence_offline():
+    return {"online": False, "typing": False, "text": ""}
+
+
+async def _presence_row(session, actor, user_id):
+    await _ensure_site_tables(session)
+    row = (await session.execute(text(
+        "SELECT last_seen, typing_until, is_online "
+        "FROM site_support_presence "
+        "WHERE actor = :a AND user_id = :u"),
+        {"a": actor, "u": int(user_id)})).first()
+    if row is None:
+        return _presence_offline()
+    return _presence_state(row[0], row[1], row[2])
+
+
+async def _presence_touch(session, actor, user_id, typing=None,
+                          offline=False):
+    """Heartbeat / typing write, rate-limited to protect the small
+    Render instance. typing=None keeps the typing flag untouched."""
+    key = (actor, int(user_id))
+    now_ts = time.time()
+    if not offline and typing is not False:
+        if now_ts - _presence_last_write.get(key, 0) < \
+                _PRESENCE_WRITE_MIN_INTERVAL:
+            return False
+    if len(_presence_last_write) > 5000:
+        _presence_last_write.clear()
+    _presence_last_write[key] = now_ts
+    await _ensure_site_tables(session)
+    typing_until = None
+    if typing:
+        typing_until = datetime.now(timezone.utc) + timedelta(
+            seconds=_PRESENCE_TYPING_SECONDS)
+    await session.execute(text(
+        "INSERT INTO site_support_presence "
+        "(actor, user_id, last_seen, typing_until, is_online) "
+        "VALUES (:a, :u, now(), :tu, :on) "
+        "ON CONFLICT (actor, user_id) DO UPDATE SET "
+        "last_seen = now(), is_online = EXCLUDED.is_online, "
+        "typing_until = CASE WHEN :tset THEN EXCLUDED.typing_until "
+        "ELSE site_support_presence.typing_until END"),
+        {"a": actor, "u": int(user_id), "tu": typing_until,
+         "on": 0 if offline else 1, "tset": typing is not None})
+    await session.commit()
+    return True
+
+
+async def _presence_clear_typing(session, actor, user_id):
+    await session.execute(text(
+        "UPDATE site_support_presence SET typing_until = NULL "
+        "WHERE actor = :a AND user_id = :u"),
+        {"a": actor, "u": int(user_id)})
+
+
+async def _presence_customer_map(session):
+    """{user_id: state} for every customer who ever opened support."""
+    await _ensure_site_tables(session)
+    rows = (await session.execute(text(
+        "SELECT user_id, last_seen, typing_until, is_online "
+        "FROM site_support_presence WHERE actor = 'customer'"))).all()
+    return {int(r[0]): _presence_state(r[1], r[2], r[3]) for r in rows}
+
 def _support_label_clean(name, icon, color):
     """Validate an admin label; returns (name, icon, color) or None.
     Colours are an allowlist with no pink, per the owner's rule."""
@@ -6508,11 +6673,78 @@ def _support_day_clock(dt):
         return "", ""
 
 
+def _support_tick_state(is_read, is_delivered):
+    """WhatsApp tick state: sent (single grey) / delivered (double
+    grey) / read (double blue). Read always wins, so a legacy read
+    row can never regress."""
+    if is_read:
+        return "read"
+    return "delivered" if is_delivered else "sent"
+
+
+async def _support_mark_received(session, user_id, reader, read=False):
+    """Mark the OTHER side's messages delivered (their page received
+    them) and, only when read=True (chat open and visible), read.
+    Callers must skip this entirely for blocked conversations, so a
+    blocked customer never generates fake delivered/read ticks."""
+    other = "admin" if reader == "customer" else "customer"
+    if read:
+        sql = ("UPDATE site_support_messages "
+               "SET is_delivered = 1, is_read = 1 "
+               "WHERE user_id = :u AND sender = :s "
+               "AND (is_delivered = 0 OR is_read = 0)")
+    else:
+        sql = ("UPDATE site_support_messages SET is_delivered = 1 "
+               "WHERE user_id = :u AND sender = :s "
+               "AND is_delivered = 0")
+    await session.execute(text(sql),
+                          {"u": int(user_id), "s": other})
+    await session.commit()
+
+
+async def _support_mark_list_delivered(session):
+    """Admin inbox received the list: customer messages count as
+    delivered (double grey), never read, and never for a customer
+    with an active block."""
+    await _ensure_site_tables(session)
+    await session.execute(text(
+        "UPDATE site_support_messages m SET is_delivered = 1 "
+        "WHERE m.sender = 'customer' AND m.is_delivered = 0 "
+        "AND NOT EXISTS (SELECT 1 FROM site_support_blocks b "
+        "WHERE b.user_id = m.user_id AND (b.kind = 'site' "
+        "OR b.until IS NULL OR b.until > now()))"))
+    await session.commit()
+
+
+async def _support_tick_map(session, user_id, sender, limit=200):
+    """{msg_id: tick_state} for the sender's own messages, piggybacked
+    on the 3s presence poll so ticks update without a page reload."""
+    await _ensure_site_tables(session)
+    rows = (await session.execute(text(
+        "SELECT id, is_read, is_delivered FROM site_support_messages "
+        "WHERE user_id = :u AND sender = :s "
+        "ORDER BY id DESC LIMIT :n"),
+        {"u": int(user_id), "s": sender, "n": limit})).all()
+    return {str(r[0]): _support_tick_state(r[1], r[2]) for r in rows}
+
+
+async def _support_last_tick_map(session):
+    """{user_id: tick_state} of each conversation's last admin
+    message, for the inbox list row."""
+    await _ensure_site_tables(session)
+    rows = (await session.execute(text(
+        "SELECT DISTINCT ON (user_id) user_id, is_read, is_delivered "
+        "FROM site_support_messages WHERE sender = 'admin' "
+        "ORDER BY user_id, id DESC"))).all()
+    return {str(int(r[0])): _support_tick_state(r[1], r[2])
+            for r in rows}
+
+
 async def _support_rows(session, user_id, limit=200):
     await _ensure_site_tables(session)
     rows = (await session.execute(text(
         "SELECT id, sender, body, created_at, "
-        "(image IS NOT NULL), reaction, is_read "
+        "(image IS NOT NULL), reaction, is_read, is_delivered "
         "FROM site_support_messages "
         "WHERE user_id = :u ORDER BY id DESC LIMIT :n"),
         {"u": int(user_id), "n": limit})).all()
@@ -6522,7 +6754,9 @@ async def _support_rows(session, user_id, limit=200):
         out.append({"id": r[0], "sender": r[1], "body": r[2],
                     "time": _fmt_dt(r[3]), "day": day, "clock": clock,
                     "has_image": bool(r[4]), "reaction": r[5] or "",
-                    "is_read": bool(r[6])})
+                    "is_read": bool(r[6]),
+                    "is_delivered": bool(r[7]),
+                    "tick_state": _support_tick_state(r[6], r[7])})
     return out
 
 
@@ -6553,7 +6787,8 @@ async def _support_conversations(session, limit=200):
     await _ensure_site_tables(session)
     rows = (await session.execute(text(
         "SELECT m.user_id, m.user_name, m.sender, m.body, "
-        "(m.image IS NOT NULL), m.created_at, agg.unread, agg.name "
+        "(m.image IS NOT NULL), m.created_at, agg.unread, agg.name, "
+        "m.is_read, m.is_delivered "
         "FROM (SELECT DISTINCT ON (user_id) * "
         "      FROM site_support_messages "
         "      ORDER BY user_id, id DESC) m "
@@ -6578,6 +6813,7 @@ async def _support_conversations(session, limit=200):
                                 "until": _fmt_dt(until) if until else ""}
     pin_rows = (await session.execute(text(
         "SELECT user_id FROM site_support_pins"))).all()
+    presence_map = await _presence_customer_map(session)
     pins = {int(r[0]) for r in pin_rows}
     convs = []
     for r in rows:
@@ -6588,8 +6824,12 @@ async def _support_conversations(session, limit=200):
             "last_sender": r[2], "last_body": (r[3] or "")[:160],
             "last_image": bool(r[4]), "time": _fmt_dt(r[5]),
             "day": day, "clock": clock, "unread": int(r[6] or 0),
+            "last_tick_state": _support_tick_state(r[8], r[9]),
             "label_ids": labels_by_user.get(uid, []),
             "block": blocks.get(uid), "pinned": uid in pins,
+            "presence": (_presence_offline() if uid in blocks
+                         else presence_map.get(uid,
+                                               _presence_offline())),
         })
     convs.sort(key=lambda c: (not c["pinned"],))
     return convs
@@ -6606,17 +6846,19 @@ async def shop_support(request: Request):
             return resp
         ui = await _site_ui_ctx(session)
         block = await _support_block_row(session, auth["telegram_id"])
+        presence = (_presence_offline() if block else
+                    await _presence_row(session, "admin",
+                                        auth["telegram_id"]))
+        # No read marking here: a bare page load may be a hidden
+        # background tab. The page JS acks delivered/read through
+        # the messages + presence polls with its real visibility.
         messages = await _support_rows(session, auth["telegram_id"])
-        await session.execute(text(
-            "UPDATE site_support_messages SET is_read = 1 "
-            "WHERE user_id = :u AND sender = 'admin'"),
-            {"u": int(auth["telegram_id"])})
-        await session.commit()
     chat_blocked = bool(block and block["kind"] == "chat")
     return templates.TemplateResponse(request, "shop/support.html", {
         "title": "الدعم الفني", "auth": auth, "messages": messages,
         "admin_mode": False, "open_uid": None, "customer_name": "",
         "chat_blocked": chat_blocked, "block": None,
+        "presence": presence,
         "labels": [], "user_label_ids": [], "pinned": False, **ui})
 
 
@@ -6653,9 +6895,12 @@ async def shop_support_send(request: Request):
             return blocked
         await session.execute(text(
             "INSERT INTO site_support_messages "
-            "(user_id, user_name, sender, body) VALUES (:u, :n, 'customer', :b)"),
+            "(user_id, user_name, sender, body, is_delivered) "
+            "VALUES (:u, :n, 'customer', :b, 0)"),
             {"u": int(auth["telegram_id"]),
              "n": str(auth.get("name") or "")[:100], "b": body})
+        await _presence_clear_typing(session, "customer",
+                                     auth["telegram_id"])
         await session.commit()
     _support_alert(auth, body[:300])
     return JSONResponse({"ok": True})
@@ -6665,11 +6910,20 @@ async def shop_support_messages(request: Request):
     auth = _shop_auth(request)
     if auth is None:
         return JSONResponse({"ok": False}, status_code=401)
+    visible = request.query_params.get("visible") == "1"
     async with Database().session() as session:
-        messages = await _support_rows(session, auth["telegram_id"])
         block = await _support_block_row(session, auth["telegram_id"])
+        if block is None:
+            await _support_mark_received(
+                session, auth["telegram_id"], "customer",
+                read=visible)
+        messages = await _support_rows(session, auth["telegram_id"])
+        presence = (_presence_offline() if block else
+                    await _presence_row(session, "admin",
+                                        auth["telegram_id"]))
     return JSONResponse({"ok": True, "messages": messages,
-                         "chat_blocked": bool(block)})
+                         "chat_blocked": bool(block),
+                         "presence": presence})
 
 
 async def shop_settings_support(request: Request):
@@ -6680,15 +6934,13 @@ async def shop_settings_support(request: Request):
     """
     if not _is_shop_admin(request):
         return RedirectResponse("/shop/settings/login", status_code=302)
-    try:
-        legacy_uid = int(request.query_params.get("u") or 0) or None
-    except ValueError:
-        legacy_uid = None
+    legacy_uid = _parse_support_uid(request.query_params.get("u"))
     if legacy_uid:
         return RedirectResponse(
             f"/shop/settings/support/chat/{legacy_uid}", status_code=302)
     async with Database().session() as session:
         ui = await _site_ui_ctx(session)
+        await _support_mark_list_delivered(session)
         conversations = await _support_conversations(session)
         labels = await _support_labels(session)
     return templates.TemplateResponse(request, "shop/support_list.html", {
@@ -6700,18 +6952,14 @@ async def shop_settings_support_chat(request: Request):
     """Admin standalone full-page chat with one customer (v207)."""
     if not _is_shop_admin(request):
         return RedirectResponse("/shop/settings/login", status_code=302)
-    try:
-        open_uid = int(request.path_params["user_id"])
-    except (KeyError, TypeError, ValueError):
+    open_uid = _parse_support_uid(request.path_params.get("user_id"))
+    if open_uid is None:
         return RedirectResponse("/shop/settings/support", status_code=302)
     async with Database().session() as session:
         ui = await _site_ui_ctx(session)
+        # Read marking happens in the JS polls with real visibility,
+        # never on a bare (possibly hidden-tab) page load.
         messages = await _support_rows(session, open_uid)
-        await session.execute(text(
-            "UPDATE site_support_messages SET is_read = 1 "
-            "WHERE user_id = :u AND sender = 'customer'"),
-            {"u": open_uid})
-        await session.commit()
         name_row = (await session.execute(text(
             "SELECT MAX(user_name) FROM site_support_messages "
             "WHERE user_id = :u"), {"u": open_uid})).first()
@@ -6721,12 +6969,15 @@ async def shop_settings_support_chat(request: Request):
         pin_row = (await session.execute(text(
             "SELECT 1 FROM site_support_pins WHERE user_id = :u"),
             {"u": open_uid})).first()
+        presence = (_presence_offline() if block else
+                    await _presence_row(session, "customer", open_uid))
     return templates.TemplateResponse(request, "shop/support.html", {
         "title": "محادثة الدعم", "auth": _shop_auth(request),
         "messages": messages, "admin_mode": True, "open_uid": open_uid,
         "customer_name": (name_row[0] if name_row else "") or str(open_uid),
         "chat_blocked": False, "block": block, "labels": labels,
-        "user_label_ids": user_label_ids, "pinned": bool(pin_row), **ui})
+        "user_label_ids": user_label_ids, "pinned": bool(pin_row),
+        "presence": presence, **ui})
 
 
 async def shop_settings_support_reply(request: Request):
@@ -6752,8 +7003,10 @@ async def shop_settings_support_reply(request: Request):
                 status_code=409)
         await session.execute(text(
             "INSERT INTO site_support_messages "
-            "(user_id, user_name, sender, body, is_read) "
-            "VALUES (:u, '', 'admin', :b, 0)"), {"u": uid, "b": body})
+            "(user_id, user_name, sender, body, is_read, is_delivered) "
+            "VALUES (:u, '', 'admin', :b, 0, 0)"),
+            {"u": uid, "b": body})
+        await _presence_clear_typing(session, "admin", uid)
         await session.commit()
     return JSONResponse({"ok": True})
 
@@ -6761,19 +7014,20 @@ async def shop_settings_support_reply(request: Request):
 async def shop_settings_support_messages(request: Request):
     if not _is_shop_admin(request):
         return JSONResponse({"ok": False}, status_code=401)
-    try:
-        uid = int(request.query_params.get("u") or 0)
-    except ValueError:
-        uid = 0
-    if not uid:
+    uid = _parse_support_uid(request.query_params.get("u"))
+    if uid is None:
         return JSONResponse({"ok": False}, status_code=400)
+    visible = request.query_params.get("visible") == "1"
     async with Database().session() as session:
+        block = await _support_block_row(session, uid)
+        if block is None:
+            await _support_mark_received(session, uid, "admin",
+                                         read=visible)
         messages = await _support_rows(session, uid)
-        await session.execute(text(
-            "UPDATE site_support_messages SET is_read = 1 "
-            "WHERE user_id = :u AND sender = 'customer'"), {"u": uid})
-        await session.commit()
-    return JSONResponse({"ok": True, "messages": messages})
+        presence = (_presence_offline() if block else
+                    await _presence_row(session, "customer", uid))
+    return JSONResponse({"ok": True, "messages": messages,
+                         "presence": presence})
 
 
 async def _admin_json_body(request):
@@ -6789,6 +7043,101 @@ def _admin_uid(data):
         return int((data or {}).get("user_id") or 0)
     except (TypeError, ValueError):
         return 0
+
+
+
+async def shop_support_presence(request: Request):
+    """v208 customer presence: POST heartbeat/typing, GET admin state.
+
+    The customer only ever sees the admin presence scoped to their
+    own conversation. Blocked customers write nothing and see
+    nothing.
+    """
+    auth = _shop_auth(request)
+    if auth is None:
+        return JSONResponse({"ok": False}, status_code=401)
+    uid = int(auth["telegram_id"])
+    async with Database().session() as session:
+        block = await _support_block_row(session, uid)
+        if block is not None:
+            return JSONResponse({"ok": True,
+                                 "presence": _presence_offline(),
+                                 "ticks": await _support_tick_map(
+                                     session, uid, "customer")})
+        if request.method == "POST":
+            data = await _admin_json_body(request)
+            typing = data.get("typing")
+            await _presence_touch(
+                session, "customer", uid,
+                typing=bool(typing) if typing is not None else None,
+                offline=bool(data.get("offline")))
+            return JSONResponse({"ok": True})
+        # The JS only polls presence while the chat is visible, and
+        # says so explicitly: that is the honest read ack.
+        if request.query_params.get("visible") == "1":
+            await _support_mark_received(session, uid, "customer",
+                                         read=True)
+        presence = await _presence_row(session, "admin", uid)
+        ticks = await _support_tick_map(session, uid, "customer")
+    return JSONResponse({"ok": True, "presence": presence,
+                         "ticks": ticks})
+
+
+async def shop_settings_support_presence(request: Request):
+    """v208 admin presence for one chat: POST heartbeat/typing
+    (scoped to that customer), GET that customer's state."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    if request.method == "POST":
+        data = await _admin_json_body(request)
+        uid = _parse_support_uid(data.get("user_id"))
+    else:
+        data = {}
+        uid = _parse_support_uid(request.query_params.get("u"))
+    if uid is None:
+        return JSONResponse({"ok": False}, status_code=400)
+    async with Database().session() as session:
+        block = await _support_block_row(session, uid)
+        if block is not None:
+            return JSONResponse({"ok": True,
+                                 "presence": _presence_offline(),
+                                 "ticks": await _support_tick_map(
+                                     session, uid, "admin")})
+        if request.method == "POST":
+            typing = data.get("typing")
+            await _presence_touch(
+                session, "admin", uid,
+                typing=bool(typing) if typing is not None else None,
+                offline=bool(data.get("offline")))
+            return JSONResponse({"ok": True})
+        if request.query_params.get("visible") == "1":
+            await _support_mark_received(session, uid, "admin",
+                                         read=True)
+        presence = await _presence_row(session, "customer", uid)
+        ticks = await _support_tick_map(session, uid, "admin")
+    return JSONResponse({"ok": True, "presence": presence,
+                         "ticks": ticks})
+
+
+async def shop_settings_support_presence_list(request: Request):
+    """v208 lightweight presence map for the admin inbox poll.
+    Blocked customers are always reported offline."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    async with Database().session() as session:
+        # The inbox page received the list: delivered, never read.
+        await _support_mark_list_delivered(session)
+        pmap = await _presence_customer_map(session)
+        ticks = await _support_last_tick_map(session)
+        block_rows = (await session.execute(text(
+            "SELECT user_id, kind, until FROM site_support_blocks"
+        ))).all()
+    for uid, kind, until in block_rows:
+        if _support_block_active(kind, until):
+            pmap[int(uid)] = _presence_offline()
+    return JSONResponse({"ok": True, "presence": {
+        str(uid): state for uid, state in pmap.items()},
+        "ticks": ticks})
 
 
 async def shop_settings_support_block(request: Request):
@@ -6820,6 +7169,9 @@ async def shop_settings_support_block(request: Request):
             "reason = EXCLUDED.reason, until = EXCLUDED.until, "
             "updated_at = now()"),
             {"u": uid, "k": kind, "r": reason, "until": until})
+        await session.execute(text(
+            "DELETE FROM site_support_presence WHERE user_id = :u"),
+            {"u": uid})
         await session.commit()
     name = (name_row[0] if name_row else "") or str(uid)
     kind_ar = "من الموقع كاملاً" if kind == "site" else "من محادثة الدعم"
@@ -6901,6 +7253,47 @@ async def shop_settings_support_label_create(request: Request):
                 status_code=409)
         labels = await _support_labels(session)
     return JSONResponse({"ok": True, "label_id": row[0] if row else None,
+                         "labels": labels})
+
+
+
+async def shop_settings_support_label_edit(request: Request):
+    """v208: edit a label name/icon/colour (admin only, same
+    validation as create: allowlisted colours, never pink)."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    try:
+        label_id = int(data.get("label_id") or 0)
+    except (TypeError, ValueError):
+        label_id = 0
+    clean = _support_label_clean(data.get("name"), data.get("icon"),
+                                 data.get("color"))
+    if not label_id or clean is None:
+        return JSONResponse(
+            {"ok": False, "error": "اسم التصنيف أو أيقونته أو لونه غير صالح."},
+            status_code=400)
+    name, icon, color = clean
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        try:
+            row = (await session.execute(text(
+                "UPDATE site_support_labels "
+                "SET name = :n, icon = :i, color = :c "
+                "WHERE id = :l RETURNING id"),
+                {"n": name, "i": icon, "c": color, "l": label_id})).first()
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return JSONResponse(
+                {"ok": False, "error": "هذا التصنيف موجود أصلاً."},
+                status_code=409)
+        if row is None:
+            return JSONResponse(
+                {"ok": False, "error": "التصنيف غير موجود."},
+                status_code=404)
+        labels = await _support_labels(session)
+    return JSONResponse({"ok": True, "label_id": label_id,
                          "labels": labels})
 
 
@@ -6986,8 +7379,8 @@ async def _support_store_image(session, user_id, user_name, sender,
     await _ensure_site_tables(session)
     await session.execute(text(
         "INSERT INTO site_support_messages "
-        "(user_id, user_name, sender, body, image, image_mime) "
-        "VALUES (:u, :n, :s, :b, :img, :mime)"),
+        "(user_id, user_name, sender, body, image, image_mime, "
+        "is_delivered) VALUES (:u, :n, :s, :b, :img, :mime, 0)"),
         {"u": int(user_id), "n": str(user_name or "")[:100],
          "s": sender, "b": body[:2000], "img": data, "mime": mime})
     await session.commit()
@@ -7809,9 +8202,18 @@ shop_routes = [
     Route("/shop/support/img/{msg_id:int}", shop_support_image, methods=["GET"]),
     Route("/shop/settings/support/reply-image", shop_settings_support_reply_image, methods=["POST"]),
     Route("/shop/support/messages", shop_support_messages, methods=["GET"]),
+    Route("/shop/support/presence", shop_support_presence,
+          methods=["GET", "POST"]),
     Route("/shop/support/react", shop_support_react, methods=["POST"]),
     Route("/shop/settings/support", shop_settings_support, methods=["GET"]),
-    Route("/shop/settings/support/chat/{user_id:int}", shop_settings_support_chat, methods=["GET"]),
+    # Plain segment on purpose: {user_id:int} rejects the negative
+    # ids of email customers (v207 Not Found); the handler validates
+    # strictly with _parse_support_uid and stays admin-only.
+    Route("/shop/settings/support/chat/{user_id}", shop_settings_support_chat, methods=["GET"]),
+    Route("/shop/settings/support/presence", shop_settings_support_presence,
+          methods=["GET", "POST"]),
+    Route("/shop/settings/support/presence-list",
+          shop_settings_support_presence_list, methods=["GET"]),
     Route("/shop/settings/support/reply", shop_settings_support_reply, methods=["POST"]),
     Route("/shop/settings/support/messages", shop_settings_support_messages, methods=["GET"]),
     Route("/shop/settings/support/block", shop_settings_support_block, methods=["POST"]),
@@ -7819,6 +8221,7 @@ shop_routes = [
     Route("/shop/settings/support/pin", shop_settings_support_pin, methods=["POST"]),
     Route("/shop/settings/support/labels/create", shop_settings_support_label_create, methods=["POST"]),
     Route("/shop/settings/support/labels/delete", shop_settings_support_label_delete, methods=["POST"]),
+    Route("/shop/settings/support/labels/edit", shop_settings_support_label_edit, methods=["POST"]),
     Route("/shop/settings/support/labels/toggle", shop_settings_support_label_toggle, methods=["POST"]),
     Route("/shop/track/{token}", shop_track, methods=["GET", "HEAD"]),
     Route("/shop/buy/local/{sub_id:int}", shop_buy_local, methods=["POST"]),
