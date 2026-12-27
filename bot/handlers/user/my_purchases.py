@@ -37,6 +37,14 @@ def _fmt(value) -> str:
         return f"{value}$"
 
 
+def _price3(value) -> str:
+    try:
+        from bot.database.methods.transactions import format_price_compact as _fpc
+        return _fpc(value)
+    except Exception:
+        return f"{value}$"
+
+
 def _truncate(text: str, length: int = 40) -> str:
     text = str(text or "-")
     return text[:length] + ("..." if len(text) > length else "")
@@ -544,7 +552,7 @@ async def _order_details_supplier(order_id: int, user_id: int):
     lines = [
         f"<b>{prod_name}</b>",
         "====================",
-        (f"Price: <b>{_fmt(order.selling_price)}</b>" if get_current_locale() == "en" else f"السعر: <b>{_fmt(order.selling_price)}</b>"),
+        (f"Price: <b>{_price3(order.selling_price)}</b>" if get_current_locale() == "en" else f"السعر: <b>{_price3(order.selling_price)}</b>"),
         (f"Quantity: <b>{order.quantity}</b>" if get_current_locale() == "en" else f"الكمية: <b>{order.quantity}</b>"),
         (f"Order: <code>#{order.id}</code>" if get_current_locale() == "en" else f"الطلب: <code>#{order.id}</code>"),
         "====================",
@@ -583,7 +591,7 @@ async def _order_details_local(order_id: int, user_id: int):
     lines = [
         f"<b>{sub_name}</b>",
         "====================",
-        (f"Price: <b>{_fmt(order.total_price)}</b>" if get_current_locale() == "en" else f"السعر: <b>{_fmt(order.total_price)}</b>"),
+        (f"Price: <b>{_price3(order.total_price)}</b>" if get_current_locale() == "en" else f"السعر: <b>{_price3(order.total_price)}</b>"),
         (f"Quantity: <b>{order.quantity}</b>" if get_current_locale() == "en" else f"الكمية: <b>{order.quantity}</b>"),
         (f"Order: <code>#{order.id}</code>" if get_current_locale() == "en" else f"الطلب: <code>#{order.id}</code>"),
         "====================",
@@ -619,7 +627,7 @@ async def _order_details_general(order_id: int, user_id: int):
     lines = [
         f"<b>{item.item_name}</b>",
         "====================",
-        (f"Price: <b>{_fmt(item.price)}</b>" if get_current_locale() == "en" else f"السعر: <b>{_fmt(item.price)}</b>"),
+        (f"Price: <b>{_price3(item.price)}</b>" if get_current_locale() == "en" else f"السعر: <b>{_price3(item.price)}</b>"),
         (f"Order: <code>#{item.id}</code>" if get_current_locale() == "en" else f"الطلب: <code>#{item.id}</code>"),
         "====================",
         (f"{chr(0x2705)} <b>Delivered</b>" if get_current_locale() == "en" else f"{chr(0x2705)} <b>تم التسليم</b>"),

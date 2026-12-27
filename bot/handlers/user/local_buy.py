@@ -101,8 +101,12 @@ async def _get_user_balance(user_id: int) -> Decimal:
     return Decimal(str(row[0] or 0)).quantize(Decimal("0.01"))
 
 
-def _fmt(value: Decimal) -> str:
-    return f"{value.quantize(Decimal('0.01'))}" + chr(36)
+def _fmt(value) -> str:
+    try:
+        from bot.database.methods.transactions import format_price_compact as _fpc
+        return _fpc(value)
+    except Exception:
+        return f"{value}$"
 
 
 def _quantity_keyboard(sub_id: int, max_qty: int) -> InlineKeyboardMarkup:
@@ -243,7 +247,7 @@ async def start_buy_flow(call: CallbackQuery, state: FSMContext) -> None:
     text = NL.join([
         f" <b>{sub.name}</b>",
         "",
-        f" السعر للوحدة: <b>{sub.price}$</b>",
+        f" السعر للوحدة: <b>{_fmt(sub.price)}</b>",
         f" المتوفر: <b>{available_qty}</b>",
         f" رصيدك: <b>{_fmt(balance)}</b>",
         "",

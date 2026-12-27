@@ -54,6 +54,15 @@ _CUR_NAME_AR = {"YER": "الريال اليمني", "SAR": "الريال الس�
 _CUR_NAME_EN = {"YER": "Yemeni riyals", "SAR": "Saudi riyals", "USD": "US dollars"}
 
 
+
+def _price3(value) -> str:
+    try:
+        from bot.database.methods.transactions import format_price_compact as _fpc
+        return _fpc(value)
+    except Exception:
+        return f"{value}$"
+
+
 def _pm_display_name(pm):
     """Display name for a payment method: English/Arabic + icon (display only)."""
     _name = (getattr(pm, "name", "") or "")
@@ -939,8 +948,8 @@ async def pay_manual_txid(message: Message, state: FSMContext):
         elif reason == "wrong_receiver":
             await message.answer((" This transaction did not reach the store account - make sure you transferred to the correct number/address." if get_current_locale() == "en" else " هذه العملية لم تصل إلى حساب المتجر - تأكد أنك حوّلت إلى الرقم/العنوان الصحيح."))
         elif reason == "amount_low":
-            arrived = f"${received}" if received is not None else "مبلغ أقل"
-            await message.answer((f" The transferred amount ({arrived}) is less than required (${expected}) - complete the difference with a new transaction or send a receipt photo.") if get_current_locale() == "en" else (f" المبلغ المحوَّل ({arrived}) أقل من المطلوب (${expected}) - أكمل الفرق بعملية جديدة أو أرسل صورة السند."))
+            arrived = _price3(received) if received is not None else "مبلغ أقل"
+            await message.answer((f" The transferred amount ({arrived}) is less than required ({_price3(expected)}) - complete the difference with a new transaction or send a receipt photo.") if get_current_locale() == "en" else (f" المبلغ المحوَّل ({arrived}) أقل من المطلوب ({_price3(expected)}) - أكمل الفرق بعملية جديدة أو أرسل صورة السند."))
         elif reason == "wrong_type":
             await message.answer((" This transaction is not a Binance Pay transfer between users - check the ID." if get_current_locale() == "en" else " هذه العملية ليست تحويل Binance Pay بين مستخدمين - تأكد من الايدي."))
         elif reason == "tx_failed":
@@ -980,9 +989,9 @@ async def pay_manual_txid(message: Message, state: FSMContext):
     except Exception:
         new_balance = None
     _entered_txt, _usd_txt = _topup_display(data)
-    _bal_line = (f"\n Your balance now: <b>${new_balance}</b>" if get_current_locale() == "en" else f"\n رصيدك الآن: <b>${new_balance}</b>") if new_balance is not None else ""
+    _bal_line = (f"\n Your balance now: <b>{_price3(new_balance)}</b>" if get_current_locale() == "en" else f"\n رصيدك الآن: <b>{_price3(new_balance)}</b>") if new_balance is not None else ""
     await message.answer(
-        ((f" Transaction verified!\n\n" + f" Your balance was topped up by <b>${received}</b> (requested: {_entered_txt}).{_bal_line}") if get_current_locale() == "en" else (f" تم التحقق من العملية!\n\n" + f" شُحن رصيدك بـ <b>${received}</b> (المطلوب كان {_entered_txt}).{_bal_line}")),
+        ((f" Transaction verified!\n\n" + f" Your balance was topped up by <b>{_price3(received)}</b> (requested: {_entered_txt}).{_bal_line}") if get_current_locale() == "en" else (f" تم التحقق من العملية!\n\n" + f" شُحن رصيدك بـ <b>{_price3(received)}</b> (المطلوب كان {_entered_txt}).{_bal_line}")),
         parse_mode="HTML",
     )
     for admin_id in _get_admin_ids_topup():
@@ -992,7 +1001,7 @@ async def pay_manual_txid(message: Message, state: FSMContext):
                 text=(
                     f" شحن تلقائي موثّق\n\n"
                     f" المستخدم: <code>{message.from_user.id}</code>\n"
-                    f" المبلغ: <b>${received}</b>\n"
+                    f" المبلغ: <b>{_price3(received)}</b>\n"
                     f" الطريقة: <b>{pm_name}</b>\n"
                     f" العملية: <code>{txid}</code>"
                 ),

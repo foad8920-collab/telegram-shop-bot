@@ -128,7 +128,7 @@ async def _payment_screen(state, user_id, data, qty, total):
         (f"Product: <b>{product_name}</b>" if en else f"المنتج: <b>{product_name}</b>"),
         (f"Quantity: <b>{qty}</b>" if en else f"الكمية: <b>{qty}</b>"),
         *([f"رابط الهدف: <code>{html.escape(str(data.get('sb_target')))}</code>"] if data.get("sb_target") else []),
-        (await format_price_arabic_async(total)).replace("السعر:", "الاجمالي:") if not en else f"Total: <b>{_fmt_money(total)}</b>",
+        (await format_price_arabic_async(total)).replace("السعر:", "الاجمالي:") if not en else f"Total: <b>{_fmt_cust(total)}</b>",
         (f"Your balance: <b>{_fmt(balance)}</b>" if en else f"رصيدك: <b>{_fmt(balance)}</b>") + warning,
         "====================",
         ("<b>Available methods:</b>" if en else "<b>الطرق المتاحة:</b>"),
@@ -160,7 +160,8 @@ async def _safe_answer(call: CallbackQuery):
 
 def _fmt(value) -> str:
     try:
-        return f"{Decimal(str(value)).quantize(Decimal('0.01'))}$"
+        from bot.database.methods.transactions import format_price_compact as _fpc
+        return _fpc(value)
     except Exception:
         return f"{value}$"
 
@@ -237,6 +238,14 @@ def _fmt_money(value) -> str:
     if d == d.quantize(Decimal("0.01")):
         return f"{d.quantize(Decimal('0.01'))}$"
     return f"{d.quantize(Decimal('0.0001')).normalize()}$"
+
+def _fmt_cust(value) -> str:
+    """Customer-facing compact 3-currency total."""
+    try:
+        from bot.database.methods.transactions import format_price_compact as _fpc
+        return _fpc(value)
+    except Exception:
+        return f"{value}$"
 
 
 def _get_admin_ids() -> list[int]:
@@ -714,7 +723,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
         f"المعرّف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
         *([f"رابط الهدف: <code>{html.escape(str(data.get('sb_target')))}</code>"] if data.get("sb_target") else []),
-        f"الاجمالي: <b>{_fmt_money(total)}</b>",
+        f"الاجمالي: <b>{_fmt_cust(total)}</b>",
         f"طريقة الدفع: <b>رصيد البوت</b>",
         "====================",
         supplier_note,
@@ -758,7 +767,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
         f"المنتج: <b>{product_name}</b>",
         f"الكمية: <b>{qty}</b>",
         *([f"رابط الهدف: <code>{html.escape(str(data.get('sb_target')))}</code>"] if data.get("sb_target") else []),
-        f"الاجمالي: <b>{_fmt_money(total)}</b>",
+        f"الاجمالي: <b>{_fmt_cust(total)}</b>",
         f"رقم الطلب: <code>#{order_id}</code>",
         f"رصيدك الجديد: <b>{_fmt(new_balance)}</b>",
         "====================",
@@ -830,7 +839,7 @@ async def supplier_buy_wallet(call: CallbackQuery, state: FSMContext) -> None:
     text = NL.join([
         f"<b>{_pm_display_name(pm)}</b>",
         "====================",
-        (f"Amount due: <b>{_fmt_money(total)}</b>" if get_current_locale() == "en" else f"المبلغ المطلوب: <b>{_fmt_money(total)}</b>"),
+        (f"Amount due: <b>{_fmt_cust(total)}</b>" if get_current_locale() == "en" else f"المبلغ المطلوب: <b>{_fmt_cust(total)}</b>"),
         "",
         *_notice_lines,
         ("<b>Account details:</b>" if get_current_locale() == "en" else "<b>بيانات الحساب:</b>"),
@@ -937,7 +946,7 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
         f"المعرف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
         *([f"رابط الهدف: <code>{html.escape(str(data.get('sb_target')))}</code>"] if data.get("sb_target") else []),
-        f"الاجمالي: <b>{_fmt_money(total)}</b>",
+        f"الاجمالي: <b>{_fmt_cust(total)}</b>",
         f"طريقة الدفع: <b>{payment_method_name}</b> (تحويل يدوي - بانتظار مراجعة السند)",
         "====================",
         supplier_note,
@@ -987,7 +996,7 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
             "",
             (f" Product: <b>{product_name}</b>" if get_current_locale() == "en" else f" المنتج: <b>{product_name}</b>"),
             (f" Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f" الكمية: <b>{qty}</b>"),
-            (f" Total: <b>{_fmt_money(total)}</b>" if get_current_locale() == "en" else f" الاجمالي: <b>{_fmt_money(total)}</b>"),
+            (f" Total: <b>{_fmt_cust(total)}</b>" if get_current_locale() == "en" else f" الاجمالي: <b>{_fmt_cust(total)}</b>"),
             (f" Order number: <code>#{order_id}</code>" if get_current_locale() == "en" else f" رقم الطلب: <code>#{order_id}</code>"),
             "",
             (" <i>The transfer will be reviewed, then the product details will be sent to you soon.</i>" if get_current_locale() == "en" else " <i>سيتم مراجعة الحوالة ثم ارسال تفاصيل المنتج اليك قريبا.</i>"),
@@ -1146,7 +1155,7 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
         f"اسم المورد الداخلي: <b>{supplier_internal_name}</b> (ID: {supplier_id})",
         f"المعرف الخارجي: <code>{product_external_id or '-'}</code>",
         f"الكمية: <b>{qty}</b>",
-        f"الاجمالي: <b>{_fmt_money(total)}</b>",
+        f"الاجمالي: <b>{_fmt_cust(total)}</b>",
         f"طريقة الدفع: <b>{payment_method_name}</b> (تحقق تلقائي - TxID: <code>{txid}</code>)",
         "====================",
         supplier_note,
@@ -1191,7 +1200,7 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
             "",
             (f" Product: <b>{product_name}</b>" if get_current_locale() == "en" else f" المنتج: <b>{product_name}</b>"),
             (f" Quantity: <b>{qty}</b>" if get_current_locale() == "en" else f" الكمية: <b>{qty}</b>"),
-            (f" Total: <b>{_fmt_money(total)}</b>" if get_current_locale() == "en" else f" الاجمالي: <b>{_fmt_money(total)}</b>"),
+            (f" Total: <b>{_fmt_cust(total)}</b>" if get_current_locale() == "en" else f" الاجمالي: <b>{_fmt_cust(total)}</b>"),
             (f" Order number: <code>#{order_id}</code>" if get_current_locale() == "en" else f" رقم الطلب: <code>#{order_id}</code>"),
             "",
             " <i>تم تأكيد الدفع تلقائيا. سيتم ارسال تفاصيل المنتج اليك قريبا.</i>",

@@ -26,6 +26,15 @@ class SubscriptionSearch(StatesGroup):
     waiting_query = State()
 
 
+
+def _price3(value) -> str:
+    try:
+        from bot.database.methods.transactions import format_price_compact as _fpc
+        return _fpc(value)
+    except Exception:
+        return f"{value}$"
+
+
 def is_available(product: dict) -> bool:
     return product.get("in_stock") is True and _has_stock(product)
 
@@ -147,7 +156,7 @@ async def subscription_product_handler(call: CallbackQuery, state: FSMContext) -
     name = escape(str(product.get("name") or localize("subscription_store.product_unnamed")))
     stock = escape(str(product.get("stock") if product.get("stock") is not None else "0"))
     selling_price = product.get("selling_price")
-    price = f"${escape(str(selling_price))} — الكمية: {stock}" if selling_price is not None else f"{localize('subscription_store.price_unset')} — الكمية: {stock}"
+    price = f"{_price3(selling_price)} — الكمية: {stock}" if selling_price is not None else f"{localize('subscription_store.price_unset')} — الكمية: {stock}"
     status = localize("subscription_store.available" if is_available(product) else "subscription_store.out_of_stock")
     await call.message.edit_text(localize("subscription_store.product.title", name=name, price=price, stock=stock, status=status), reply_markup=subscription_product_keyboard(), parse_mode="HTML")
 

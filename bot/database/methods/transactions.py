@@ -1147,6 +1147,9 @@ async def claim_referral_reward(user_id: int, reward_id: int) -> tuple[bool, str
 # ============================================================
 #  Currency Rates (أسعار الصرف)
 # ============================================================
+_RATES_CACHE: dict = {}
+
+
 async def get_currency_rates() -> dict:
     """
     قراءة أسعار الصرف من قاعدة البيانات.
@@ -1161,12 +1164,14 @@ async def get_currency_rates() -> dict:
         async with Database().session() as session:
             rates = await session.get(CurrencyRates, 1)
             if rates:
-                return {
+                result = {
                     "usd_to_yer": rates.usd_to_yer,
                     "usd_to_sar": rates.usd_to_sar,
                     "sar_to_yer": rates.sar_to_yer,
                     "is_active": rates.is_active,
                 }
+                _RATES_CACHE.update(result)
+                return result
     except Exception as e:
         logger.exception("get_currency_rates failed: %s", e)
 
@@ -1243,6 +1248,29 @@ def format_price_arabic(usd_price, rates: dict = None) -> str:
         f" السعر: <b>{prices['sar']} ريال سعودي</b>\n"
         f" السعر: <b>{prices['yer']} ريال يمني</b>"
     )
+
+
+def format_price_compact(usd_price, rates: dict = None) -> str:
+    """Compact 3-currency price for descriptions/messages: $2.50 · 9.25 ر.س · 1333 ر.ي.
+    Sub-cent USD precision preserved (SMM per-1000). Display only."""
+    from decimal import Decimal as _D, ROUND_CEILING as _CE, ROUND_HALF_UP as _HU
+    if rates is None:
+        rates = _RATES_CACHE or {"usd_to_yer": _D("533.00"), "usd_to_sar": _D("3.70")}
+    try:
+        usd = _D(str(usd_price))
+    except Exception:
+        return f"{usd_price}$"
+    if usd == usd.quantize(_D("0.01")):
+        usd_s = str(usd.quantize(_D("0.01"), rounding=_HU))
+    else:
+        usd_s = f"{usd.quantize(_D('0.000001')):.6f}".rstrip("0").rstrip(".")
+    sar = (usd * _D(str(rates.get("usd_to_sar") or "3.70"))).quantize(_D("0.01"), rounding=_HU)
+    yer = int((usd * _D(str(rates.get("usd_to_yer") or "533"))).quantize(_D("1"), rounding=_CE))
+    return f"${usd_s} · {sar} ر.س · {yer} ر.ي"
+
+
+async def format_price_compact_async(usd_price) -> str:
+    return format_price_compact(usd_price, await get_currency_rates())
 
 
 async def format_price_arabic_async(usd_price) -> str:
