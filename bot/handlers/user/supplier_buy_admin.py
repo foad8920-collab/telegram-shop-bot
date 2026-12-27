@@ -1183,9 +1183,39 @@ def _autobuy_plan(order, product):
 
     if section == "digital":
         pid = _autobuy_digital_id(ext)
-        if pid is None:
-            return None, "معرّف المنتج الرقمي غير رقمي."
-        return plan(_autobuy_payload(pid, qty, unit_cost), unit_cost * qty)
+        if pid is not None:
+            # Numeric supplier id (700001 style): digital_product_order.
+            return plan(_autobuy_payload(pid, qty, unit_cost),
+                        unit_cost * qty)
+        # Non-numeric supplier id (ai-2 / subscription-<hash> style,
+        # live 2026-12-27: 28 of 55 digital products): docs say
+        # store_order with the catalog product_id as-is, total
+        # expected price, policy_revision and an idempotency key.
+        raw_pid = str(raw.get("product_id") or ext[len("digital-"):]).strip()
+        if not raw_pid:
+            return None, "معرّف المنتج الرقمي غير موجود."
+        quantities = raw.get("quantities")
+        if isinstance(quantities, list) and quantities and qty not in quantities:
+            return None, ("كمية هذا المنتج عند المورد "
+                          f"{quantities} فقط؛ اشترِه يدوياً.")
+        if raw.get("requires_email") and "@" not in target:
+            return None, ("هذا المنتج يحتاج بريد تفعيل من العميل "
+                          "ولم يُجمع قبل الدفع؛ اشترِه يدوياً بعد أخذ بريده.")
+        total = (unit_cost * qty).quantize(Decimal("0.000001"))
+        payload = {"action": "store_order", "product_id": raw_pid,
+                   "quantity": qty,
+                   "expected_price_usd": float(total),
+                   "idempotency_key": f"digital-order-{order.id}"}
+        revision = str(raw.get("policy_revision") or "").strip()
+        if revision:
+            payload["policy_revision"] = revision
+        if "@" in target:
+            payload["email"] = target
+        detail = []
+        terms = str(raw.get("purchase_terms") or "").strip()
+        if terms:
+            detail.append(f"شروط العرض: {html.escape(terms[:500])}")
+        return plan(payload, total, detail=detail)
 
     if qty != 1 and section in ("sms", "tg", "game", "store", "wa-ready"):
         return None, ("الشراء التلقائي لهذا القسم لكمية 1 فقط حالياً؛ "

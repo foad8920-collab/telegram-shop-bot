@@ -444,11 +444,16 @@ class BotRiseClient:
             app = self._digital_app(name)
             folder_path = ["منتجات رقمية"] + ([app] if app else [])
             stock = item.get("stock")
+            # Docs: digital_products lists only purchasable items.
+            # Live 2026-12-27: 24 of 55 carry stock=None with
+            # quantities=[1] and a price (on-demand supply); treating
+            # None as 0 hid them as out of stock. Only an explicit
+            # integer stock (incl. 0) is a real stock limit.
             out.append(self._make_product(
                 f"digital-{pid}",
                 name,
                 item.get("price_usd") or 0,
-                stock if isinstance(stock, int) else 0,
+                stock if isinstance(stock, int) else 999999,
                 folder_path,
                 description=str(item.get("description") or ""),
                 raw=dict(item),
