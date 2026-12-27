@@ -3367,6 +3367,7 @@ async def shop_wallet(request: Request):
         return RedirectResponse("/shop")
     _monitor_site(ctx["auth"], "فتح المحفظة")
     ctx.update(ui)
+    ctx["balance_only_notice"] = request.query_params.get("err") == "balance_only"
     return templates.TemplateResponse(request, "shop/wallet.html", ctx)
 
 
@@ -4342,6 +4343,7 @@ def _supplier_buy_info(prod, rates):
         "unit_sar": str(Decimal(str(prices["sar"])) / _div),
         "unit_yer": str(Decimal(int(prices["yer"])) / _div),
         "delivery_type": None,
+        "balance_only": int(prod.supplier_id or 0) == 8,
     }
 
 
@@ -4968,6 +4970,8 @@ async def shop_buy_supplier_txid(request: Request):
     tid = auth["telegram_id"]
     try:
         supplier_id = int(request.path_params["supplier_id"])
+        if supplier_id == 8:
+            return _buy_redirect("/shop/wallet?err=balance_only")
         product_id = int(request.path_params["product_id"])
     except (KeyError, TypeError, ValueError):
         return _buy_redirect("/shop")
@@ -5341,6 +5345,8 @@ async def shop_buy_supplier_photo(request: Request):
     tid = auth["telegram_id"]
     try:
         supplier_id = int(request.path_params["supplier_id"])
+        if supplier_id == 8:
+            return _buy_redirect("/shop/wallet?err=balance_only")
         product_id = int(request.path_params["product_id"])
     except (KeyError, TypeError, ValueError):
         return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)

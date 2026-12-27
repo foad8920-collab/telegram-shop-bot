@@ -1183,39 +1183,9 @@ def _autobuy_plan(order, product):
 
     if section == "digital":
         pid = _autobuy_digital_id(ext)
-        if pid is not None:
-            # Numeric supplier id (700001 style): digital_product_order.
-            return plan(_autobuy_payload(pid, qty, unit_cost),
-                        unit_cost * qty)
-        # Non-numeric supplier id (ai-2 / subscription-<hash> style,
-        # live 2026-12-27: 28 of 55 digital products): docs say
-        # store_order with the catalog product_id as-is, total
-        # expected price, policy_revision and an idempotency key.
-        raw_pid = str(raw.get("product_id") or ext[len("digital-"):]).strip()
-        if not raw_pid:
-            return None, "معرّف المنتج الرقمي غير موجود."
-        quantities = raw.get("quantities")
-        if isinstance(quantities, list) and quantities and qty not in quantities:
-            return None, ("كمية هذا المنتج عند المورد "
-                          f"{quantities} فقط؛ اشترِه يدوياً.")
-        if raw.get("requires_email") and "@" not in target:
-            return None, ("هذا المنتج يحتاج بريد تفعيل من العميل "
-                          "ولم يُجمع قبل الدفع؛ اشترِه يدوياً بعد أخذ بريده.")
-        total = (unit_cost * qty).quantize(Decimal("0.000001"))
-        payload = {"action": "store_order", "product_id": raw_pid,
-                   "quantity": qty,
-                   "expected_price_usd": float(total),
-                   "idempotency_key": f"digital-order-{order.id}"}
-        revision = str(raw.get("policy_revision") or "").strip()
-        if revision:
-            payload["policy_revision"] = revision
-        if "@" in target:
-            payload["email"] = target
-        detail = []
-        terms = str(raw.get("purchase_terms") or "").strip()
-        if terms:
-            detail.append(f"شروط العرض: {html.escape(terms[:500])}")
-        return plan(payload, total, detail=detail)
+        if pid is None:
+            return None, "معرّف المنتج الرقمي غير رقمي."
+        return plan(_autobuy_payload(pid, qty, unit_cost), unit_cost * qty)
 
     if qty != 1 and section in ("sms", "tg", "game", "store", "wa-ready"):
         return None, ("الشراء التلقائي لهذا القسم لكمية 1 فقط حالياً؛ "
@@ -1264,13 +1234,19 @@ def _autobuy_plan(order, product):
             f"الخدمة: <b>{html.escape(str(raw.get('service_name') or service))}</b>",
             f"الدولة: <b>{html.escape(country)}</b>"]
         offers = raw.get("offers")
-        if isinstance(offers, list) and offers and isinstance(offers[0], dict):
-            server = str(offers[0].get("server") or "").strip()
-            if server:
-                # Merged price-tier card: ask for its first server.
-                payload["server"] = server
-                detail.append("سيُطلب الرقم من سيرفر بطاقة السعر المختارة إن قبله المورد.")
-        return plan(payload, unit_cost, endpoint="sms", detail=detail)
+        servers = []
+        if isinstance(offers, list):
+            for _o in offers:
+                if isinstance(_o, dict):
+                    _sv = str(_o.get("server") or "").strip()
+                    if _sv and _sv not in servers:
+                        servers.append(_sv)
+        if servers:
+            payload["server"] = servers[0]
+            detail.append("سيُطلب الرقم من سيرفرات بطاقة السعر المختارة نفسها فقط.")
+        _plan, _err = plan(payload, unit_cost, endpoint="sms", detail=detail)
+        _plan["sms_servers"] = servers
+        return _plan, _err
 
     if section == "tg":
         country = str(raw.get("country_code") or
@@ -1678,8 +1654,17 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
                    "Content-Type": "application/json",
                    "Accept": "application/json"}
         async with aiohttp.ClientSession(timeout=timeout) as http:
-            async with http.post(api_url, json=payload, headers=headers) as resp:
-                data = await resp.json(content_type=None)
+            _attempts = [payload]
+            if section == "sms":
+                for _sv in (plan.get("sms_servers") or [])[1:]:
+                    _attempts.append({**payload, "server": _sv})
+            for _payload in _attempts:
+                async with http.post(api_url, json=_payload, headers=headers) as resp:
+                    data = await resp.json(content_type=None)
+                _ok_try, _, _, _ = _autobuy_parse_response(data)
+                if _ok_try or (isinstance(data, dict) and str(data.get("status")) == "review"):
+                    payload = _payload
+                    break
     except Exception as e:
         logger.exception("Bot Rise autobuy failed order=%s", order_id)
         network_error = str(e)
@@ -1716,10 +1701,49 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
             await session.commit()
 
     if not ok and not review:
+        # v199: clean supplier failure -> instant exact refund to balance.
+        _refunded = Decimal("0")
+        try:
+            async with Database().session() as session:
+                fresh = (await session.execute(
+                    select(SupplierOrder).where(SupplierOrder.id == order_id)
+                    .with_for_update())).scalar_one_or_none()
+                if fresh is not None:
+                    _saved = dict(fresh.response_data) if isinstance(fresh.response_data, dict) else {}
+                    if _saved.get("payment_method") == "balance" and not _saved.get("refunded"):
+                        _refunded = Decimal(str(_saved.get("total_usd") or "0"))
+                        if _refunded > 0:
+                            _user = (await session.execute(
+                                select(User).where(User.telegram_id == fresh.user_id)
+                                .with_for_update())).scalar_one_or_none()
+                            if _user is not None:
+                                from bot.database.models.main import Operations
+                                _user.balance = Decimal(str(_user.balance or 0)) + _refunded
+                                session.add(Operations(user_id=fresh.user_id, operation_value=_refunded))
+                                _saved["refunded"] = str(_refunded)
+                                fresh.response_data = _saved
+                                fresh.status = "rejected"
+                    await session.commit()
+        except Exception:
+            logger.exception("autobuy refund failed order=%s", order_id)
+            _refunded = Decimal("0")
+        if _refunded > 0 and int(order.user_id or 0) > 0:
+            try:
+                await call.bot.send_message(order.user_id, NL.join([
+                    "💙 <b>عذراً يا غالي، تعذّر تنفيذ طلبك مؤقتاً عند المورد.</b>",
+                    "تمت إعادة مبلغك كاملاً إلى رصيدك في المتجر فوراً.",
+                    "يمكنك اختيار بديل آخر، أو التواصل مع الدعم الفني:",
+                    "https://yemen-subscriptions-bot.onrender.com/shop/support",
+                ]), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="💬 الدعم الفني", url="https://yemen-subscriptions-bot.onrender.com/shop/support"),
+                ]]))
+            except Exception:
+                pass
         await call.message.answer(NL.join([
             f"<b>رفض المورد شراء الطلب #{order_id}</b>",
             f"السبب: {html.escape(error_text)}",
-            "لم يُخصم شيء على الأرجح، والطلب باقٍ للشراء اليدوي أو إعادة المحاولة.",
+            (f"أُعيد {_fmt(_refunded)} فوراً لرصيد العميل وأُغلق الطلب." if _refunded > 0
+             else "لم يُخصم شيء على الأرجح، والطلب باقٍ للشراء اليدوي أو إعادة المحاولة."),
         ]), parse_mode="HTML")
         return
 

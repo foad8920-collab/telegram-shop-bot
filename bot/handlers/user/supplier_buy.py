@@ -121,7 +121,21 @@ async def _payment_screen(state, user_id, data, qty, total):
     product_name = data.get("sb_product_name", "-")
     product_id = data.get("sb_product_id")
     supplier_id = int(data.get("sb_supplier_id", 0))
-    warning = (NL + ("Your balance is insufficient - choose another payment method." if en else "رصيدك غير كاف - اختر طريقة دفع اخرى.")) if balance < total else ""
+    _botrise = int(supplier_id or 0) == 8
+    warning = (NL + ("Your balance is insufficient - choose another payment method." if en else "رصيدك غير كاف - اختر طريقة دفع اخرى.")) if balance < total and not _botrise else ""
+    _br_note = ""
+    if _botrise:
+        # v199: Bot Rise via balance only, min top-up 100 YER (friendly, no scare)
+        try:
+            from bot.database.methods.transactions import get_currency_rates as _gr, convert_from_usd as _cf
+            _rates = await _gr()
+            _need_yer = _cf(max(Decimal("0"), total - balance), "YER", _rates, ceiling=True)
+            _min_top = max(Decimal("100"), _need_yer)
+        except Exception:
+            _min_top = Decimal("100")
+        if balance < total:
+            _br_note = NL + ("💙 Hello dear\nPurchases in this section are made from your store balance, and the minimum top-up is 100 YER.\nTop up your balance and buy right away - any leftover stays in your account for your next orders 🌹"
+                             if en else "💙 أهلاً بك يا غالي\nالشراء في هذا القسم يكون عبر رصيدك في المتجر، وأقل مبلغ للشحن 100 ريال يمني.\nاشحن رصيدك واشترِ مباشرة، وأي مبلغ باقٍ يظل في حسابك لطلباتك القادمة 🌹")
     text = NL.join([
         ("<b>Choose payment method</b>" if en else "<b>اختر طريقة الدفع</b>"),
         "====================",
@@ -129,7 +143,7 @@ async def _payment_screen(state, user_id, data, qty, total):
         (f"Quantity: <b>{qty}</b>" if en else f"الكمية: <b>{qty}</b>"),
         *([f"رابط الهدف: <code>{html.escape(str(data.get('sb_target')))}</code>"] if data.get("sb_target") else []),
         (await format_price_arabic_async(total)).replace("السعر:", "الاجمالي:") if not en else f"Total: <b>{_fmt_cust(total)}</b>",
-        (f"Your balance: <b>{_fmt(balance)}</b>" if en else f"رصيدك: <b>{_fmt(balance)}</b>") + warning,
+        (f"Your balance: <b>{_fmt(balance)}</b>" if en else f"رصيدك: <b>{_fmt(balance)}</b>") + warning + _br_note,
         "====================",
         ("<b>Available methods:</b>" if en else "<b>الطرق المتاحة:</b>"),
     ])
@@ -355,7 +369,12 @@ def _payment_keyboard(product_id: int, qty: int, total: Decimal,
             style="danger",
         )])
 
-    for pm in methods:
+    if int(supplier_id or 0) == 8:
+        if balance < total:
+            rows.append([InlineKeyboardButton(
+                text=("💙 Top up balance (from 100 YER)" if get_current_locale() == "en" else "💙 شحن الرصيد (من 100 ريال)"),
+                callback_data="replenish_balance", style="primary")])
+    for pm in ([] if int(supplier_id or 0) == 8 else methods):
         style = (pm.style or "primary").lower()
         if style not in {"success", "primary", "danger"}:
             style = "primary"

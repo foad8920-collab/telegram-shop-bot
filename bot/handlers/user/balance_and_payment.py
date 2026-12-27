@@ -163,7 +163,8 @@ async def replenish_balance_amount(message: Message, state: FSMContext):
         if _is_bare:
             _parsed_cur = cur
         _usd = _to_usd(_entered, _parsed_cur, _rates)
-        if _entered <= 0 or _usd > Decimal(EnvKeys.MAX_AMOUNT):
+        _min_usd = _to_usd(Decimal("100"), "YER", _rates)
+        if _entered <= 0 or _usd < _min_usd or _usd > Decimal(EnvKeys.MAX_AMOUNT):
             raise ValueError("out of range")
     except Exception:
         try:
