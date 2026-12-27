@@ -5,6 +5,45 @@
 <p class="error">{{ error }}</p>
 {% elif item %}
 <style>.desc-card{border:1px solid rgba(245,197,66,.45);border-radius:18px;padding:16px 18px;margin:14px 0;background:linear-gradient(145deg,rgba(10,25,47,.92),rgba(15,23,42,.95))}.desc-card h2{color:#fde68a;margin-top:0}.desc-card li{line-height:1.9}.cur-tag{display:inline-block;min-width:34px;text-align:center;padding:1px 7px;border-radius:999px;background:rgba(245,197,66,.16);border:1px solid rgba(245,197,66,.45);color:#fde68a;font-weight:800;font-size:.82em;margin-inline-end:6px}.qty-row{display:block;margin:14px 0}.qty-row input{display:block;width:140px;max-width:100%;margin-top:6px;min-height:48px;font-size:1.05rem}</style>
+<style>
+/* v206 detail/description design layer - visual only */
+.detail{max-width:860px;margin-inline:auto}
+.detail h1{font-size:clamp(1.55rem,5vw,2.3rem);line-height:1.35;font-weight:800;background:linear-gradient(90deg,#fff7d6,#f5c542 55%,#7dd3fc);-webkit-background-clip:text;background-clip:text;color:transparent}
+.detail .supplier,.detail .category{display:inline-block;padding:5px 14px;border-radius:999px;border:1px solid rgba(125,211,252,.45);background:rgba(14,116,233,.14);color:#bae6fd;font-weight:700;margin:4px 2px}
+.detail .category{border-color:rgba(163,230,53,.4);background:rgba(101,163,13,.14);color:#d9f99d}
+.detail-img{border-radius:22px;border:1px solid rgba(245,197,66,.4);box-shadow:0 18px 45px rgba(0,0,0,.45);max-width:100%}
+.price-box{display:grid;gap:9px;padding:18px;border-radius:22px;background:linear-gradient(145deg,rgba(245,197,66,.14),rgba(14,116,233,.12) 55%,rgba(101,163,13,.12));border:1px solid rgba(245,197,66,.45);backdrop-filter:blur(14px);box-shadow:0 16px 40px rgba(0,0,0,.35);font-size:1.12rem;font-weight:800}
+.price-box .usd{font-size:1.45rem;color:#fde68a}
+.cur-tag{min-width:44px;padding:3px 10px;border-radius:999px;font-weight:900}
+.price-box div:nth-child(2) .cur-tag,.buy-total .cur-tag:nth-of-type(2),.buy-balance .cur-tag:nth-of-type(2),.br-bal .cur-tag:nth-of-type(2){background:rgba(56,189,248,.18);border-color:rgba(56,189,248,.55);color:#bae6fd}
+.price-box div:nth-child(3) .cur-tag,.buy-total .cur-tag:nth-of-type(3),.buy-balance .cur-tag:nth-of-type(3),.br-bal .cur-tag:nth-of-type(3){background:rgba(163,230,53,.16);border-color:rgba(163,230,53,.5);color:#d9f99d}
+.desc-card,.desc-section,.buy-card{border-radius:24px;padding:20px;margin:16px 0;background:linear-gradient(150deg,rgba(15,35,66,.88),rgba(8,18,36,.94));border:1px solid rgba(245,197,66,.38);backdrop-filter:blur(16px);box-shadow:0 18px 45px rgba(0,0,0,.38)}
+.desc-section{border-color:rgba(125,211,252,.38)}
+.desc-card h2,.desc-section h2,.buy-card h2{font-size:1.3rem;font-weight:800;color:#fde68a;margin-top:0}
+.desc-section h2{color:#bae6fd}
+.desc-card ul{padding-inline-start:22px;margin:8px 0}
+.desc-card li{line-height:2;font-size:1.03rem}
+.desc-card li::marker{color:#f5c542}
+.desc-body{line-height:2.05;font-size:1.06rem;white-space:pre-line;word-break:break-word;color:#eef4ff}
+.desc-body a{color:#7dd3fc}
+.desc-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.desc-actions{display:flex;flex-wrap:wrap;gap:8px}
+.desc-actions .btn,.actions .btn{min-height:48px;border-radius:14px}
+.summary-warning{padding:12px 14px;border-radius:14px;background:rgba(245,197,66,.12);border:1px solid rgba(245,197,66,.45);line-height:1.9}
+.safety-details{border:1px solid rgba(125,211,252,.35);border-radius:16px;padding:12px 14px;background:rgba(14,116,233,.08)}
+.safety-details summary{cursor:pointer;min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:800}
+.safety-details li{line-height:1.95}
+.stock-line{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.badge,.tag{border-radius:999px;padding:5px 13px;font-weight:800}
+.buy-total,.buy-balance,.br-bal{padding:14px 16px;border-radius:16px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.12);line-height:2}
+.buy-total b,.buy-balance b{font-size:1.08rem}
+#buy-submit{min-height:58px;border-radius:16px;font-size:1.12rem;font-weight:900;background:linear-gradient(135deg,#ffe27a,#f5b921 55%,#d97706);color:#231600;box-shadow:0 12px 30px rgba(245,185,33,.35);border:0;width:100%}
+.qty-row input,.target-url-input{min-height:54px;border-radius:14px;font-size:16px;width:100%;box-sizing:border-box}
+.sticky-buy{backdrop-filter:blur(16px);border-radius:18px}
+@media (max-width:600px){.desc-card,.desc-section,.buy-card{padding:16px;border-radius:20px}.price-box{padding:15px}.desc-body{font-size:1rem;line-height:1.95}}
+@media (prefers-reduced-motion:reduce){.detail *{transition:none!important;animation:none!important}}
+</style>
+
 <article class="detail{% if item.stock.state == 'out' %} out{% endif %}">
   {% if item.stock.state != 'out' %}
   <div class="sticky-buy">
