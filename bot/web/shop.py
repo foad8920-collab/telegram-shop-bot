@@ -2047,6 +2047,8 @@ async def shop_auth_telegram(request: Request):
             if user is None:
                 session.add(User(telegram_id=tid, language_code="ar"))
                 await session.commit()
+            if await _site_blocked(session, tid):
+                return _not_found(request, _SITE_BLOCK_MESSAGE)
     except Exception:
         logger.exception("shop telegram login failed")
         return _not_found(request, "تعذّر تسجيل الدخول. حاول لاحقاً.")
@@ -2325,6 +2327,54 @@ async def _ensure_site_tables(session):
         await session.execute(text(
             "ALTER TABLE site_support_messages "
             "ADD COLUMN IF NOT EXISTS reaction TEXT NOT NULL DEFAULT ''"))
+        # v207: WhatsApp-style support (labels, two-level block, pins).
+        # Additive only; created automatically like the rest of the
+        # site tables, nothing existing is altered or deleted.
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_support_labels "
+            "(id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE, "
+            "icon TEXT NOT NULL DEFAULT '📌', "
+            "color TEXT NOT NULL DEFAULT '#0f766e', "
+            "sort_order INTEGER NOT NULL DEFAULT 0, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_support_user_labels "
+            "(user_id BIGINT NOT NULL, label_id INTEGER NOT NULL, "
+            "PRIMARY KEY (user_id, label_id))"))
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_support_blocks "
+            "(user_id BIGINT PRIMARY KEY, kind TEXT NOT NULL, "
+            "reason TEXT NOT NULL DEFAULT '', until TIMESTAMPTZ, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+            "updated_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_support_pins "
+            "(user_id BIGINT PRIMARY KEY, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+        await session.execute(text(
+            "CREATE INDEX IF NOT EXISTS idx_support_msg_user "
+            "ON site_support_messages (user_id, id DESC)"))
+        _seeded = (await session.execute(text(
+            "SELECT value FROM site_settings "
+            "WHERE name = 'support_labels_seeded'"))).first()
+        if not _seeded:
+            for _i, (_n, _ic, _c) in enumerate([
+                    ("عميل مميز", "⭐", "#b8860b"),
+                    ("عميل دائم", "🔁", "#5b8c5a"),
+                    ("مشكوك فيه", "⚠️", "#d92d20"),
+                    ("لا يدفع", "💸", "#b54708"),
+                    ("عميل جديد", "🌱", "#1d7fb8"),
+                    ("جملة", "📦", "#1d3557")]):
+                await session.execute(text(
+                    "INSERT INTO site_support_labels "
+                    "(name, icon, color, sort_order) "
+                    "VALUES (:n, :i, :c, :so) "
+                    "ON CONFLICT (name) DO NOTHING"),
+                    {"n": _n, "i": _ic, "c": _c, "so": _i})
+            await session.execute(text(
+                "INSERT INTO site_settings (name, value) "
+                "VALUES ('support_labels_seeded', '1') "
+                "ON CONFLICT (name) DO NOTHING"))
         # Catalog/search indexes; savepoint so a schema surprise can
         # never break site-table setup or the shop.
         for _idx_sql in (
@@ -2618,6 +2668,18 @@ def _maintenance_text(settings):
 
 
 async def _maintenance_response(request, session):
+    # v207: a site-blocked customer cannot enter the site pages.
+    # Balance and paid orders stay untouched in the database.
+    if not _is_shop_admin(request):
+        _auth = _shop_auth(request)
+        if _auth is not None:
+            try:
+                if await _site_blocked(session, _auth["telegram_id"]):
+                    return templates.TemplateResponse(
+                        request, "shop/maintenance.html",
+                        {"message": _SITE_BLOCK_MESSAGE}, status_code=403)
+            except Exception:
+                logger.exception("site block page guard failed; allowing")
     try:
         settings = await _site_settings_dict(session)
     except Exception:
@@ -3030,6 +3092,8 @@ async def shop_auth_email_callback(request: Request):
     try:
         async with Database().session() as session:
             user = await _find_or_create_email_user(session, email)
+            if await _site_blocked(session, user.telegram_id):
+                return _login_page(request, error=_SITE_BLOCK_MESSAGE)
     except Exception:
         logger.exception("shop magic-link login failed")
         return _login_page(request, error="تعذّر تسجيل الدخول. حاول لاحقاً.")
@@ -3084,6 +3148,8 @@ async def shop_auth_google_callback(request: Request):
     try:
         async with Database().session() as session:
             user = await _find_or_create_email_user(session, email)
+            if await _site_blocked(session, user.telegram_id):
+                return _login_page(request, error=_SITE_BLOCK_MESSAGE)
     except Exception:
         logger.exception("shop google login failed")
         return _login_page(request, error="تعذّر تسجيل الدخول. حاول لاحقاً.")
@@ -3378,6 +3444,9 @@ async def shop_wallet_topup_txid(request: Request):
     _maint = await _maintenance_block(request)
     if _maint is not None:
         return _maint
+    _blocked = await _guard_site_block(request)
+    if _blocked is not None:
+        return _blocked
     """Verify a pasted TxID (Binance Pay / USDT TRC20) and auto-credit.
 
     Mirrors bot pay_manual_txid exactly: format check, replay protection,
@@ -3850,6 +3919,9 @@ async def shop_wallet_topup_photo(request: Request):
     _maint = await _maintenance_block(request)
     if _maint is not None:
         return _maint
+    _blocked = await _guard_site_block(request)
+    if _blocked is not None:
+        return _blocked
     """POST /shop/wallet/topup-photo — JSON {method_id, amount, currency, image, filename}.
 
     image: base64 of a JPG/PNG receipt (no multipart dependency).
@@ -4474,6 +4546,9 @@ async def shop_buy_local(request: Request):
     _maint = await _maintenance_block(request)
     if _maint is not None:
         return _maint
+    _blocked = await _guard_site_block(request)
+    if _blocked is not None:
+        return _blocked
     """Buy a local subscription from balance. Mirrors bot payment_balance_handler."""
     auth = _shop_auth(request)
     if auth is None:
@@ -4603,6 +4678,9 @@ async def shop_buy_supplier(request: Request):
     _maint = await _maintenance_block(request)
     if _maint is not None:
         return _maint
+    _blocked = await _guard_site_block(request)
+    if _blocked is not None:
+        return _blocked
     """Buy a supplier product from balance. Mirrors bot supplier_buy_balance:
 
     same tables, same locks, same manual fulfillment (no supplier order API).
@@ -4790,6 +4868,9 @@ async def shop_buy_local_txid(request: Request):
     _maint = await _maintenance_block(request)
     if _maint is not None:
         return _maint
+    _blocked = await _guard_site_block(request)
+    if _blocked is not None:
+        return _blocked
     """Buy a local subscription with Binance Pay / USDT TRC20 (TxID).
 
     Mirrors bot local_buy.binance_code_receive: same verification, same
@@ -4989,6 +5070,9 @@ async def shop_buy_supplier_txid(request: Request):
     _maint = await _maintenance_block(request)
     if _maint is not None:
         return _maint
+    _blocked = await _guard_site_block(request)
+    if _blocked is not None:
+        return _blocked
     """Buy a supplier product with Binance Pay / USDT TRC20 (TxID).
 
     Mirrors bot supplier_buy.supplier_txid_handler: same verification,
@@ -5197,6 +5281,9 @@ async def shop_buy_local_photo(request: Request):
     _maint = await _maintenance_block(request)
     if _maint is not None:
         return _maint
+    _blocked = await _guard_site_block(request)
+    if _blocked is not None:
+        return _blocked
     """Buy a local subscription with a Yemeni-wallet receipt photo.
 
     JSON {method_id, qty, image, filename} — same base64 pattern as
@@ -5363,6 +5450,9 @@ async def shop_buy_supplier_photo(request: Request):
     _maint = await _maintenance_block(request)
     if _maint is not None:
         return _maint
+    _blocked = await _guard_site_block(request)
+    if _blocked is not None:
+        return _blocked
     """Buy a supplier product with a Yemeni-wallet receipt photo.
 
     JSON {method_id, qty, image, filename} — same base64 pattern as
@@ -6302,18 +6392,207 @@ async def shop_pwa_icon(request: Request):
 
 
 
-# --- v101: in-site support chat -----------------------------------------
-async def _support_rows(session, user_id, limit=100):
+# --- v101/v207: in-site support chat (WhatsApp style) -------------------
+_SUPPORT_LABEL_COLORS = frozenset([
+    "#b8860b", "#5b8c5a", "#1d7fb8", "#1d3557", "#0f766e",
+    "#d92d20", "#b54708", "#7a4a21", "#667781", "#6d28d9",
+])
+_SUPPORT_LABEL_ICONS = frozenset([
+    "📌", "⭐", "🔁", "⚠️", "💸", "🌱", "📦", "❤️", "🔥",
+    "👑", "💎", "🧲", "✅", "⏰", "🎯",
+])
+_SUPPORT_BLOCK_DURATIONS = {"day": 1, "week": 7, "month": 30, "forever": None}
+_SUPPORT_BLOCK_REASONS = frozenset(
+    ["إزعاج", "سب وإساءة", "احتيال", "تهديد", "أخرى"])
+_SITE_BLOCK_MESSAGE = (
+    "حسابك محظور من موقع منصة اليمن الإلكترونية. "
+    "رصيدك وطلباتك المدفوعة محفوظة ولم تُحذف.")
+_CHAT_BLOCK_MESSAGE = "لا يمكنك مراسلة الدعم حالياً."
+
+
+def _support_block_active(kind, until, now=None):
+    """Pure block check: site blocks never expire; chat blocks expire
+    at `until` (None = permanent). Naive datetimes are read as UTC."""
+    if kind not in ("chat", "site"):
+        return False
+    if kind == "site" or until is None:
+        return True
+    now = now or datetime.now(timezone.utc)
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return until > now
+
+
+def _support_block_until(duration, now=None):
+    """Chat-block expiry for a duration key; None = permanent/unknown."""
+    days = _SUPPORT_BLOCK_DURATIONS.get(str(duration or ""))
+    if not days:
+        return None
+    return (now or datetime.now(timezone.utc)) + timedelta(days=days)
+
+
+def _support_label_clean(name, icon, color):
+    """Validate an admin label; returns (name, icon, color) or None.
+    Colours are an allowlist with no pink, per the owner's rule."""
+    name = str(name or "").strip()[:28]
+    icon = str(icon or "📌").strip()
+    color = str(color or "").strip().lower()
+    if not name or icon not in _SUPPORT_LABEL_ICONS:
+        return None
+    if color not in _SUPPORT_LABEL_COLORS:
+        return None
+    return name, icon, color
+
+
+async def _support_block_row(session, user_id):
+    """Active block dict for a user, or None (expired chat = None)."""
+    await _ensure_site_tables(session)
+    row = (await session.execute(text(
+        "SELECT kind, reason, until, created_at "
+        "FROM site_support_blocks WHERE user_id = :u"),
+        {"u": int(user_id)})).first()
+    if row is None or not _support_block_active(row[0], row[2]):
+        return None
+    return {"kind": row[0], "reason": row[1] or "",
+            "until": _fmt_dt(row[2]) if row[2] else "",
+            "since": _fmt_dt(row[3]) or ""}
+
+
+async def _site_blocked(session, user_id):
+    block = await _support_block_row(session, user_id)
+    return bool(block and block["kind"] == "site")
+
+
+async def _guard_site_block(request):
+    """v207: hard block for buy/topup POSTs for site-blocked users.
+    Balance and paid orders are never touched. Fail-open on a DB
+    surprise, exactly like the maintenance guard, so the shop and
+    the purchase path can never break because of this check."""
+    if _is_shop_admin(request):
+        return None
+    auth = _shop_auth(request)
+    if auth is None:
+        return None
+    try:
+        async with Database().session() as session:
+            blocked = await _site_blocked(session, auth["telegram_id"])
+    except Exception:
+        logger.exception("site block guard failed; allowing request")
+        return None
+    if not blocked:
+        return None
+    return JSONResponse({"ok": False, "error": _SITE_BLOCK_MESSAGE},
+                        status_code=403)
+
+
+def _support_day_clock(dt):
+    """(day label, clock) in Riyadh time for WhatsApp-style bubbles."""
+    if not dt:
+        return "", ""
+    try:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        local = dt.astimezone(timezone(timedelta(hours=3)))
+        today = datetime.now(timezone(timedelta(hours=3))).date()
+        if local.date() == today:
+            day = "اليوم"
+        elif local.date() == today - timedelta(days=1):
+            day = "أمس"
+        else:
+            day = local.strftime("%Y-%m-%d")
+        suffix = "صباحاً" if local.hour < 12 else "مساءً"
+        return day, local.strftime("%I:%M") + " " + suffix
+    except Exception:
+        return "", ""
+
+
+async def _support_rows(session, user_id, limit=200):
     await _ensure_site_tables(session)
     rows = (await session.execute(text(
         "SELECT id, sender, body, created_at, "
-        "(image IS NOT NULL), reaction FROM site_support_messages "
+        "(image IS NOT NULL), reaction, is_read "
+        "FROM site_support_messages "
         "WHERE user_id = :u ORDER BY id DESC LIMIT :n"),
         {"u": int(user_id), "n": limit})).all()
-    return [{"id": r[0], "sender": r[1], "body": r[2],
-             "time": _fmt_dt(r[3]), "has_image": bool(r[4]),
-             "reaction": r[5] or ""}
-            for r in reversed(rows)]
+    out = []
+    for r in reversed(rows):
+        day, clock = _support_day_clock(r[3])
+        out.append({"id": r[0], "sender": r[1], "body": r[2],
+                    "time": _fmt_dt(r[3]), "day": day, "clock": clock,
+                    "has_image": bool(r[4]), "reaction": r[5] or "",
+                    "is_read": bool(r[6])})
+    return out
+
+
+async def _support_labels(session):
+    """All admin labels with customer counts (admin-only data)."""
+    await _ensure_site_tables(session)
+    rows = (await session.execute(text(
+        "SELECT l.id, l.name, l.icon, l.color, COUNT(u.user_id) "
+        "FROM site_support_labels l "
+        "LEFT JOIN site_support_user_labels u ON u.label_id = l.id "
+        "GROUP BY l.id, l.name, l.icon, l.color, l.sort_order "
+        "ORDER BY l.sort_order, l.id"))).all()
+    return [{"id": r[0], "name": r[1], "icon": r[2] or "📌",
+             "color": r[3] or "#0f766e", "count": int(r[4] or 0)}
+            for r in rows]
+
+
+async def _support_user_label_ids(session, user_id):
+    await _ensure_site_tables(session)
+    rows = (await session.execute(text(
+        "SELECT label_id FROM site_support_user_labels "
+        "WHERE user_id = :u"), {"u": int(user_id)})).all()
+    return [r[0] for r in rows]
+
+
+async def _support_conversations(session, limit=200):
+    """Admin inbox rows: last message, unread, labels, block, pin."""
+    await _ensure_site_tables(session)
+    rows = (await session.execute(text(
+        "SELECT m.user_id, m.user_name, m.sender, m.body, "
+        "(m.image IS NOT NULL), m.created_at, agg.unread, agg.name "
+        "FROM (SELECT DISTINCT ON (user_id) * "
+        "      FROM site_support_messages "
+        "      ORDER BY user_id, id DESC) m "
+        "JOIN (SELECT user_id, MAX(user_name) AS name, "
+        "      SUM(CASE WHEN sender = 'customer' AND is_read = 0 "
+        "          THEN 1 ELSE 0 END) AS unread "
+        "      FROM site_support_messages GROUP BY user_id) agg "
+        "  ON agg.user_id = m.user_id "
+        "ORDER BY m.created_at DESC LIMIT :n"), {"n": limit})).all()
+    label_rows = (await session.execute(text(
+        "SELECT user_id, label_id FROM site_support_user_labels"))).all()
+    labels_by_user = {}
+    for uid, lid in label_rows:
+        labels_by_user.setdefault(int(uid), []).append(lid)
+    block_rows = (await session.execute(text(
+        "SELECT user_id, kind, reason, until FROM site_support_blocks"
+    ))).all()
+    blocks = {}
+    for uid, kind, reason, until in block_rows:
+        if _support_block_active(kind, until):
+            blocks[int(uid)] = {"kind": kind, "reason": reason or "",
+                                "until": _fmt_dt(until) if until else ""}
+    pin_rows = (await session.execute(text(
+        "SELECT user_id FROM site_support_pins"))).all()
+    pins = {int(r[0]) for r in pin_rows}
+    convs = []
+    for r in rows:
+        uid = int(r[0])
+        day, clock = _support_day_clock(r[5])
+        convs.append({
+            "user_id": uid, "name": r[7] or r[1] or str(uid),
+            "last_sender": r[2], "last_body": (r[3] or "")[:160],
+            "last_image": bool(r[4]), "time": _fmt_dt(r[5]),
+            "day": day, "clock": clock, "unread": int(r[6] or 0),
+            "label_ids": labels_by_user.get(uid, []),
+            "block": blocks.get(uid), "pinned": uid in pins,
+        })
+    convs.sort(key=lambda c: (not c["pinned"],))
+    return convs
 
 
 async def shop_support(request: Request):
@@ -6326,15 +6605,28 @@ async def shop_support(request: Request):
         if resp is not None:
             return resp
         ui = await _site_ui_ctx(session)
+        block = await _support_block_row(session, auth["telegram_id"])
         messages = await _support_rows(session, auth["telegram_id"])
         await session.execute(text(
             "UPDATE site_support_messages SET is_read = 1 "
             "WHERE user_id = :u AND sender = 'admin'"),
             {"u": int(auth["telegram_id"])})
         await session.commit()
+    chat_blocked = bool(block and block["kind"] == "chat")
     return templates.TemplateResponse(request, "shop/support.html", {
         "title": "الدعم الفني", "auth": auth, "messages": messages,
-        "admin_mode": False, **ui})
+        "admin_mode": False, "open_uid": None, "customer_name": "",
+        "chat_blocked": chat_blocked, "block": None,
+        "labels": [], "user_label_ids": [], "pinned": False, **ui})
+
+
+async def _customer_blocked_response(session, auth):
+    """Generic refusal for a blocked customer (no reason/duration)."""
+    block = await _support_block_row(session, auth["telegram_id"])
+    if block is None:
+        return None
+    return JSONResponse({"ok": False, "error": _CHAT_BLOCK_MESSAGE},
+                        status_code=403)
 
 
 async def shop_support_send(request: Request):
@@ -6356,7 +6648,9 @@ async def shop_support_send(request: Request):
     if not _support_rate_ok(int(auth["telegram_id"])):
         return _support_rate_response()
     async with Database().session() as session:
-        await _ensure_site_tables(session)
+        blocked = await _customer_blocked_response(session, auth)
+        if blocked is not None:
+            return blocked
         await session.execute(text(
             "INSERT INTO site_support_messages "
             "(user_id, user_name, sender, body) VALUES (:u, :n, 'customer', :b)"),
@@ -6373,40 +6667,66 @@ async def shop_support_messages(request: Request):
         return JSONResponse({"ok": False}, status_code=401)
     async with Database().session() as session:
         messages = await _support_rows(session, auth["telegram_id"])
-    return JSONResponse({"ok": True, "messages": messages})
+        block = await _support_block_row(session, auth["telegram_id"])
+    return JSONResponse({"ok": True, "messages": messages,
+                         "chat_blocked": bool(block)})
 
 
 async def shop_settings_support(request: Request):
-    """Admin inbox for in-site support (shop_admin cookie)."""
+    """Admin inbox: standalone conversation list page (v207).
+
+    Legacy ?u=<id> links (old support alerts) redirect to the
+    standalone chat page for that customer.
+    """
     if not _is_shop_admin(request):
         return RedirectResponse("/shop/settings/login", status_code=302)
+    try:
+        legacy_uid = int(request.query_params.get("u") or 0) or None
+    except ValueError:
+        legacy_uid = None
+    if legacy_uid:
+        return RedirectResponse(
+            f"/shop/settings/support/chat/{legacy_uid}", status_code=302)
     async with Database().session() as session:
         ui = await _site_ui_ctx(session)
-        await _ensure_site_tables(session)
-        convs = (await session.execute(text(
-            "SELECT user_id, MAX(user_name), MAX(created_at), "
-            "SUM(CASE WHEN sender = 'customer' AND is_read = 0 "
-            "THEN 1 ELSE 0 END) FROM site_support_messages "
-            "GROUP BY user_id ORDER BY MAX(created_at) DESC LIMIT 50"))).all()
-        conversations = [{"user_id": r[0], "name": r[1] or str(r[0]),
-                          "time": _fmt_dt(r[2]), "unread": int(r[3] or 0)}
-                         for r in convs]
-        try:
-            open_uid = int(request.query_params.get("u") or 0) or None
-        except ValueError:
-            open_uid = None
-        messages = []
-        if open_uid:
-            messages = await _support_rows(session, open_uid)
-            await session.execute(text(
-                "UPDATE site_support_messages SET is_read = 1 "
-                "WHERE user_id = :u AND sender = 'customer'"),
-                {"u": open_uid})
-            await session.commit()
-    return templates.TemplateResponse(request, "shop/support.html", {
+        conversations = await _support_conversations(session)
+        labels = await _support_labels(session)
+    return templates.TemplateResponse(request, "shop/support_list.html", {
         "title": "محادثات الدعم", "auth": _shop_auth(request),
-        "messages": messages, "admin_mode": True,
-        "conversations": conversations, "open_uid": open_uid, **ui})
+        "conversations": conversations, "labels": labels, **ui})
+
+
+async def shop_settings_support_chat(request: Request):
+    """Admin standalone full-page chat with one customer (v207)."""
+    if not _is_shop_admin(request):
+        return RedirectResponse("/shop/settings/login", status_code=302)
+    try:
+        open_uid = int(request.path_params["user_id"])
+    except (KeyError, TypeError, ValueError):
+        return RedirectResponse("/shop/settings/support", status_code=302)
+    async with Database().session() as session:
+        ui = await _site_ui_ctx(session)
+        messages = await _support_rows(session, open_uid)
+        await session.execute(text(
+            "UPDATE site_support_messages SET is_read = 1 "
+            "WHERE user_id = :u AND sender = 'customer'"),
+            {"u": open_uid})
+        await session.commit()
+        name_row = (await session.execute(text(
+            "SELECT MAX(user_name) FROM site_support_messages "
+            "WHERE user_id = :u"), {"u": open_uid})).first()
+        labels = await _support_labels(session)
+        user_label_ids = await _support_user_label_ids(session, open_uid)
+        block = await _support_block_row(session, open_uid)
+        pin_row = (await session.execute(text(
+            "SELECT 1 FROM site_support_pins WHERE user_id = :u"),
+            {"u": open_uid})).first()
+    return templates.TemplateResponse(request, "shop/support.html", {
+        "title": "محادثة الدعم", "auth": _shop_auth(request),
+        "messages": messages, "admin_mode": True, "open_uid": open_uid,
+        "customer_name": (name_row[0] if name_row else "") or str(open_uid),
+        "chat_blocked": False, "block": block, "labels": labels,
+        "user_label_ids": user_label_ids, "pinned": bool(pin_row), **ui})
 
 
 async def shop_settings_support_reply(request: Request):
@@ -6425,14 +6745,17 @@ async def shop_settings_support_reply(request: Request):
         return JSONResponse({"ok": False, "error": "بيانات ناقصة."},
                             status_code=400)
     async with Database().session() as session:
-        await _ensure_site_tables(session)
+        if await _support_block_row(session, uid) is not None:
+            return JSONResponse(
+                {"ok": False,
+                 "error": "هذا العميل محظور، ألغِ الحظر أولاً."},
+                status_code=409)
         await session.execute(text(
             "INSERT INTO site_support_messages "
             "(user_id, user_name, sender, body, is_read) "
             "VALUES (:u, '', 'admin', :b, 0)"), {"u": uid, "b": body})
         await session.commit()
     return JSONResponse({"ok": True})
-
 
 
 async def shop_settings_support_messages(request: Request):
@@ -6452,6 +6775,190 @@ async def shop_settings_support_messages(request: Request):
         await session.commit()
     return JSONResponse({"ok": True, "messages": messages})
 
+
+async def _admin_json_body(request):
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    return data or {}
+
+
+def _admin_uid(data):
+    try:
+        return int((data or {}).get("user_id") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+async def shop_settings_support_block(request: Request):
+    """Block a customer: chat-only (reason + duration) or site-wide."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    uid = _admin_uid(data)
+    kind = str(data.get("kind") or "")
+    reason = str(data.get("reason") or "أخرى").strip()[:60]
+    duration = str(data.get("duration") or "forever")
+    if not uid or kind not in ("chat", "site"):
+        return JSONResponse({"ok": False, "error": "بيانات ناقصة."},
+                            status_code=400)
+    if reason not in _SUPPORT_BLOCK_REASONS:
+        reason = "أخرى"
+    if kind == "chat" and duration not in _SUPPORT_BLOCK_DURATIONS:
+        duration = "forever"
+    until = _support_block_until(duration) if kind == "chat" else None
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        name_row = (await session.execute(text(
+            "SELECT MAX(user_name) FROM site_support_messages "
+            "WHERE user_id = :u"), {"u": uid})).first()
+        await session.execute(text(
+            "INSERT INTO site_support_blocks "
+            "(user_id, kind, reason, until) VALUES (:u, :k, :r, :until) "
+            "ON CONFLICT (user_id) DO UPDATE SET kind = EXCLUDED.kind, "
+            "reason = EXCLUDED.reason, until = EXCLUDED.until, "
+            "updated_at = now()"),
+            {"u": uid, "k": kind, "r": reason, "until": until})
+        await session.commit()
+    name = (name_row[0] if name_row else "") or str(uid)
+    kind_ar = "من الموقع كاملاً" if kind == "site" else "من محادثة الدعم"
+    dur_ar = {"day": "يوم", "week": "أسبوع", "month": "شهر",
+              "forever": "دائم"}.get(duration, "دائم")
+    _monitor_send(uid, name, f"🚫 حظر العميل {kind_ar}",
+                  target=f"السبب: {reason}"
+                         + (f" · المدة: {dur_ar}" if kind == "chat" else ""))
+    return JSONResponse({"ok": True, "kind": kind, "reason": reason,
+                         "until": _fmt_dt(until) if until else ""})
+
+
+async def shop_settings_support_unblock(request: Request):
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    uid = _admin_uid(data)
+    if not uid:
+        return JSONResponse({"ok": False}, status_code=400)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        name_row = (await session.execute(text(
+            "SELECT MAX(user_name) FROM site_support_messages "
+            "WHERE user_id = :u"), {"u": uid})).first()
+        await session.execute(text(
+            "DELETE FROM site_support_blocks WHERE user_id = :u"),
+            {"u": uid})
+        await session.commit()
+    name = (name_row[0] if name_row else "") or str(uid)
+    _monitor_send(uid, name, "✅ إلغاء حظر العميل")
+    return JSONResponse({"ok": True})
+
+
+async def shop_settings_support_pin(request: Request):
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    uid = _admin_uid(data)
+    if not uid:
+        return JSONResponse({"ok": False}, status_code=400)
+    pinned = bool(data.get("pinned"))
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        if pinned:
+            await session.execute(text(
+                "INSERT INTO site_support_pins (user_id) VALUES (:u) "
+                "ON CONFLICT (user_id) DO NOTHING"), {"u": uid})
+        else:
+            await session.execute(text(
+                "DELETE FROM site_support_pins WHERE user_id = :u"),
+                {"u": uid})
+        await session.commit()
+    return JSONResponse({"ok": True, "pinned": pinned})
+
+
+async def shop_settings_support_label_create(request: Request):
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    clean = _support_label_clean(data.get("name"), data.get("icon"),
+                                 data.get("color"))
+    if clean is None:
+        return JSONResponse(
+            {"ok": False, "error": "اسم التصنيف أو أيقونته أو لونه غير صالح."},
+            status_code=400)
+    name, icon, color = clean
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        try:
+            row = (await session.execute(text(
+                "INSERT INTO site_support_labels (name, icon, color) "
+                "VALUES (:n, :i, :c) RETURNING id"),
+                {"n": name, "i": icon, "c": color})).first()
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return JSONResponse(
+                {"ok": False, "error": "هذا التصنيف موجود أصلاً."},
+                status_code=409)
+        labels = await _support_labels(session)
+    return JSONResponse({"ok": True, "label_id": row[0] if row else None,
+                         "labels": labels})
+
+
+async def shop_settings_support_label_delete(request: Request):
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    try:
+        label_id = int(data.get("label_id") or 0)
+    except (TypeError, ValueError):
+        label_id = 0
+    if not label_id:
+        return JSONResponse({"ok": False}, status_code=400)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        await session.execute(text(
+            "DELETE FROM site_support_user_labels WHERE label_id = :l"),
+            {"l": label_id})
+        await session.execute(text(
+            "DELETE FROM site_support_labels WHERE id = :l"),
+            {"l": label_id})
+        await session.commit()
+        labels = await _support_labels(session)
+    return JSONResponse({"ok": True, "labels": labels})
+
+
+async def shop_settings_support_label_toggle(request: Request):
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    uid = _admin_uid(data)
+    try:
+        label_id = int(data.get("label_id") or 0)
+    except (TypeError, ValueError):
+        label_id = 0
+    if not uid or not label_id:
+        return JSONResponse({"ok": False}, status_code=400)
+    on = bool(data.get("on"))
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        exists = (await session.execute(text(
+            "SELECT 1 FROM site_support_labels WHERE id = :l"),
+            {"l": label_id})).first()
+        if exists is None:
+            return JSONResponse({"ok": False}, status_code=404)
+        if on:
+            await session.execute(text(
+                "INSERT INTO site_support_user_labels (user_id, label_id) "
+                "VALUES (:u, :l) ON CONFLICT DO NOTHING"),
+                {"u": uid, "l": label_id})
+        else:
+            await session.execute(text(
+                "DELETE FROM site_support_user_labels "
+                "WHERE user_id = :u AND label_id = :l"),
+                {"u": uid, "l": label_id})
+        await session.commit()
+        user_label_ids = await _support_user_label_ids(session, uid)
+    return JSONResponse({"ok": True, "user_label_ids": user_label_ids})
 
 
 _SUPPORT_IMG_MAX = 5 * 1024 * 1024
@@ -6495,22 +7002,19 @@ async def shop_support_send_image(request: Request):
     if auth is None:
         return JSONResponse({"ok": False, "error": "سجّل الدخول أولاً."},
                             status_code=401)
-    if _body_too_big(request, _SUPPORT_IMG_MAX + 65536):
-        return JSONResponse({"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
-                            status_code=413)
-    if not _support_rate_ok(int(auth["telegram_id"])):
-        return _support_rate_response()
     form = await request.form()
     upload = form.get("image")
     body = str(form.get("body") or "").strip()
     if upload is None or not hasattr(upload, "read"):
         return JSONResponse({"ok": False, "error": "اختر صورة أولاً."},
                             status_code=400)
-    data = await _read_upload_capped(upload, _SUPPORT_IMG_MAX)
-    if data is None:
-        return JSONResponse({"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
-                            status_code=413)
+    if not _support_rate_ok(int(auth["telegram_id"])):
+        return _support_rate_response()
+    data = await upload.read()
     async with Database().session() as session:
+        blocked = await _customer_blocked_response(session, auth)
+        if blocked is not None:
+            return blocked
         err = await _support_store_image(
             session, auth["telegram_id"], auth.get("name"),
             "customer", body, data)
@@ -6523,9 +7027,6 @@ async def shop_support_send_image(request: Request):
 async def shop_settings_support_reply_image(request: Request):
     if not _is_shop_admin(request):
         return JSONResponse({"ok": False}, status_code=401)
-    if _body_too_big(request, _SUPPORT_IMG_MAX + 65536):
-        return JSONResponse({"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
-                            status_code=413)
     form = await request.form()
     upload = form.get("image")
     body = str(form.get("body") or "").strip()
@@ -6536,11 +7037,13 @@ async def shop_settings_support_reply_image(request: Request):
     if not uid or upload is None or not hasattr(upload, "read"):
         return JSONResponse({"ok": False, "error": "بيانات ناقصة."},
                             status_code=400)
-    data = await _read_upload_capped(upload, _SUPPORT_IMG_MAX)
-    if data is None:
-        return JSONResponse({"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
-                            status_code=413)
+    data = await upload.read()
     async with Database().session() as session:
+        if await _support_block_row(session, uid) is not None:
+            return JSONResponse(
+                {"ok": False,
+                 "error": "هذا العميل محظور، ألغِ الحظر أولاً."},
+                status_code=409)
         err = await _support_store_image(session, uid, "", "admin",
                                          body, data)
     if err:
@@ -6568,7 +7071,6 @@ async def shop_support_image(request: Request):
                     headers={"Cache-Control": "private, max-age=86400"})
 
 
-
 def _support_alert(auth, text_body):
     """Alert a dedicated support channel (SUPPORT_ALERT_CHAT_ID env);
     falls back to the monitoring channel until it is configured."""
@@ -6582,7 +7084,7 @@ def _support_alert(auth, text_body):
     text = (f"💬 رسالة دعم جديدة في الموقع\n"
             f"👤 {name} ({auth['telegram_id']})\n\n{text_body}\n\n"
             f"الرد: https://yemen-subscriptions-bot.onrender.com"
-            f"/shop/settings/support?u={auth['telegram_id']}")
+            f"/shop/settings/support/chat/{auth['telegram_id']}")
 
     async def _send():
         try:
@@ -6616,7 +7118,7 @@ _SUPPORT_REACTIONS = frozenset(
 async def shop_support_react(request: Request):
     """React to a chat bubble (customer own chat, or admin any chat)."""
     _maint = await _maintenance_block(request)
-    if _maint is not None:
+    if _maint is not None and not _is_shop_admin(request):
         return _maint
     try:
         data = await request.json()
@@ -6642,6 +7144,10 @@ async def shop_support_react(request: Request):
         owner = auth is not None and int(auth["telegram_id"]) == int(row[0])
         if not owner and not _is_shop_admin(request):
             return JSONResponse({"ok": False}, status_code=403)
+        if owner and not _is_shop_admin(request):
+            blocked = await _customer_blocked_response(session, auth)
+            if blocked is not None:
+                return blocked
         await session.execute(text(
             "UPDATE site_support_messages SET reaction = :e WHERE id = :i"),
             {"e": emoji, "i": msg_id})
@@ -7305,8 +7811,15 @@ shop_routes = [
     Route("/shop/support/messages", shop_support_messages, methods=["GET"]),
     Route("/shop/support/react", shop_support_react, methods=["POST"]),
     Route("/shop/settings/support", shop_settings_support, methods=["GET"]),
+    Route("/shop/settings/support/chat/{user_id:int}", shop_settings_support_chat, methods=["GET"]),
     Route("/shop/settings/support/reply", shop_settings_support_reply, methods=["POST"]),
     Route("/shop/settings/support/messages", shop_settings_support_messages, methods=["GET"]),
+    Route("/shop/settings/support/block", shop_settings_support_block, methods=["POST"]),
+    Route("/shop/settings/support/unblock", shop_settings_support_unblock, methods=["POST"]),
+    Route("/shop/settings/support/pin", shop_settings_support_pin, methods=["POST"]),
+    Route("/shop/settings/support/labels/create", shop_settings_support_label_create, methods=["POST"]),
+    Route("/shop/settings/support/labels/delete", shop_settings_support_label_delete, methods=["POST"]),
+    Route("/shop/settings/support/labels/toggle", shop_settings_support_label_toggle, methods=["POST"]),
     Route("/shop/track/{token}", shop_track, methods=["GET", "HEAD"]),
     Route("/shop/buy/local/{sub_id:int}", shop_buy_local, methods=["POST"]),
     Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}", shop_buy_supplier, methods=["POST"]),

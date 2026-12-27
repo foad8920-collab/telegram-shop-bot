@@ -1,159 +1,553 @@
 {% extends "shop/base.html" %}
 {% block content %}
 <style>
-.chat-box{display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto;padding:14px}
-.msg{max-width:82%;padding:10px 14px;border-radius:16px;line-height:1.7;white-space:pre-line;word-break:break-word}
-.msg.customer{align-self:flex-start;background:var(--accent-dark);color:#fff;border-bottom-right-radius:4px}
-.msg.admin{align-self:flex-end;background:var(--card);border:1px solid var(--card-border);border-bottom-left-radius:4px}
-.msg img{max-width:100%;border-radius:10px;display:block;margin-bottom:6px}
-.msg .t{display:block;font-size:11px;opacity:.75;margin-top:4px}
-.msg{position:relative}
-.react-btn{position:absolute;bottom:-10px;inset-inline-start:-8px;background:var(--card);border:1px solid var(--card-border);border-radius:50%;width:26px;height:26px;cursor:pointer;font-size:13px;line-height:1;padding:0}
-.reaction-badge{position:absolute;bottom:-12px;inset-inline-end:8px;background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:0 6px;font-size:14px}
-.react-menu{display:none;gap:4px;background:var(--card);border:1px solid var(--card-border);border-radius:24px;padding:6px 10px;position:absolute;bottom:calc(100% + 6px);inset-inline-start:0;z-index:5;box-shadow:0 4px 16px rgba(0,0,0,.35)}
-.react-menu.open{display:flex}
-.react-menu button{background:none;border:none;font-size:22px;cursor:pointer;padding:2px;min-width:36px;min-height:36px}
-.emoji-panel{display:none;flex-wrap:wrap;gap:2px;background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:10px;margin-top:8px}
-.emoji-panel.open{display:flex}
-.emoji-panel button{background:none;border:none;font-size:24px;cursor:pointer;padding:4px;min-width:44px;min-height:44px}
-.chat-form{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
-.chat-form textarea{flex:1 1 140px;min-width:0;padding:12px;border-radius:12px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:16px;resize:none;min-height:48px}
-.chat-form button{min-height:48px;padding:0 16px;flex:none}
-.chat-form .btn{flex:none}
-@media (max-width:600px){.chat-box{max-height:48vh;padding:10px}.msg{max-width:88%}}
-.conv{display:flex;justify-content:space-between;gap:8px;padding:12px 14px;border:1px solid var(--card-border);border-radius:12px;margin-bottom:8px;color:var(--text);background:var(--card);min-height:48px;align-items:center}
-.unread{background:var(--red);color:#fff;border-radius:12px;padding:1px 9px;font-size:12px;font-weight:700}
-</style>
-<style>
-/* v206 support design layer - visual only */
-.chat-box{border-radius:24px;padding:18px;gap:12px;background:linear-gradient(160deg,rgba(15,35,66,.9),rgba(8,18,36,.95));border:1px solid rgba(125,211,252,.35);backdrop-filter:blur(16px);box-shadow:0 18px 45px rgba(0,0,0,.38);max-height:58vh}
-.msg{padding:12px 16px;border-radius:20px;line-height:1.85;font-size:1.02rem;box-shadow:0 8px 22px rgba(0,0,0,.28)}
-.msg.customer{background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border-bottom-right-radius:6px}
-.msg.admin{background:linear-gradient(145deg,rgba(245,197,66,.18),rgba(101,163,13,.14));border:1px solid rgba(245,197,66,.42);color:#fff7d6;border-bottom-left-radius:6px}
-.msg .t{opacity:.8;font-size:11.5px}
-.msg img{border-radius:14px}
-.chat-form{gap:9px;align-items:stretch}
-.chat-form textarea{border-radius:18px;padding:14px;background:rgba(10,25,47,.92);border:1px solid rgba(125,211,252,.4);min-height:56px;line-height:1.7}
-.chat-form textarea:focus{outline:2px solid rgba(245,197,66,.75);outline-offset:2px}
-.chat-form button,.chat-form .btn{min-height:56px;border-radius:16px;font-weight:900;padding-inline:18px}
-.chat-form button[type="submit"]{background:linear-gradient(135deg,#d9f99d,#84cc16 55%,#4d7c0f);color:#172b00;border:0;box-shadow:0 10px 26px rgba(132,204,22,.3)}
-.conv{border-radius:18px;padding:14px 16px;background:linear-gradient(145deg,rgba(15,35,66,.88),rgba(8,18,36,.94));border:1px solid rgba(245,197,66,.32);box-shadow:0 10px 28px rgba(0,0,0,.3)}
-.unread{background:linear-gradient(135deg,#ffe27a,#f59e0b);color:#231600;border-radius:999px;padding:2px 10px;font-weight:900}
-.emoji-panel{border-radius:18px;background:rgba(10,25,47,.96);border:1px solid rgba(245,197,66,.35);backdrop-filter:blur(14px)}
-.react-menu{border-radius:999px;background:rgba(10,25,47,.97);border-color:rgba(245,197,66,.4)}
-@media (max-width:600px){.chat-box{max-height:52vh;padding:12px;border-radius:20px}.msg{max-width:90%}.chat-form textarea{flex-basis:100%}}
-@media (prefers-reduced-motion:reduce){.chat-box *,.chat-form *{transition:none!important;animation:none!important}}
+/* v207 WhatsApp-style support chat. Mobile first, no pink. */
+.wa-wrap{max-width:780px;margin:0 auto;width:100%}
+.wa{--wa-bg:#0b141a;--wa-head:#16263f;--wa-tx:#e9edef;--wa-mut:#9db2c8;--wa-in:#1d2f4d;--wa-out:#005c4b;--wa-bar:#0a1424;--wa-pill:#1d2f4d;--wa-accent:#00a884;--wa-tick:#53bdeb;--wa-line:rgba(245,197,66,.28);--wa-doodle:rgba(245,197,66,.05);--wa-red:#e5484d;--wa-amber:#f5c542;display:flex;flex-direction:column;border-radius:22px;overflow:hidden;border:1px solid var(--wa-line);background:var(--wa-bg);color:var(--wa-tx);box-shadow:0 18px 45px rgba(0,0,0,.38);font-family:Cairo,system-ui,"Segoe UI",Tahoma,Arial,sans-serif}
+[data-theme="light"] .wa{--wa-bg:#efeae2;--wa-head:#ffffff;--wa-tx:#111b21;--wa-mut:#667781;--wa-in:#ffffff;--wa-out:#d9fdd3;--wa-bar:#f0f2f5;--wa-pill:#ffffff;--wa-line:rgba(184,134,11,.35);--wa-doodle:rgba(0,0,0,.05)}
+.wa *{box-sizing:border-box}
+.wa-head{background:linear-gradient(145deg,var(--wa-head),rgba(245,197,66,.10));display:flex;align-items:center;gap:8px;padding:9px 10px;flex:0 0 auto;position:relative;z-index:6}
+.wa-iconbtn{width:42px;height:44px;flex:0 0 42px;border:0;background:transparent;color:var(--wa-tx);display:grid;place-items:center;cursor:pointer;border-radius:50%;text-decoration:none}
+.wa-ava{width:44px;height:44px;border-radius:50%;flex:0 0 44px;display:grid;place-items:center;background:linear-gradient(135deg,#f6c453,#b8860b);color:#231a00;font-weight:900;font-size:20px}
+.wa-hname{font-weight:800;font-size:16.5px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
+.wa-hstatus{font-size:12.5px;color:var(--wa-accent);line-height:1.35}
+.wa-hicons{margin-inline-start:auto;display:flex;align-items:center}
+.wa-menu{display:none;position:absolute;top:60px;inset-inline-end:8px;background:var(--wa-in);border:1px solid var(--wa-line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.4);padding:6px 0;min-width:225px;z-index:12}
+.wa-menu.open{display:block}
+.wa-menu button{display:flex;width:100%;align-items:center;gap:10px;border:0;background:transparent;color:var(--wa-tx);font:inherit;font-size:14.5px;padding:12px 16px;cursor:pointer;text-align:right;min-height:44px}
+.wa-menu button:hover{background:rgba(0,168,132,.12)}
+.wa-menu button.danger{color:var(--wa-red);font-weight:800}
+.wa-tagstrip{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--wa-head);border-top:1px solid var(--wa-line);flex:0 0 auto}
+.wa-tag{font-size:12px;font-weight:800;border-radius:999px;padding:3px 10px;border:1px solid}
+.wa-tagstrip .add{min-height:42px;border:1px dashed var(--wa-mut);background:transparent;color:var(--wa-mut);border-radius:999px;font:inherit;font-size:12.5px;font-weight:800;padding:5px 14px;cursor:pointer}
+.wa-chat{height:min(58dvh,560px);min-height:320px;overflow-y:auto;padding:14px 10px 18px;background-color:var(--wa-bg);background-image:radial-gradient(circle at 18px 18px,var(--wa-doodle) 2px,transparent 2.6px),radial-gradient(circle at 54px 48px,var(--wa-doodle) 1.6px,transparent 2.2px),radial-gradient(circle at 88px 14px,var(--wa-doodle) 1.3px,transparent 1.9px);background-size:104px 72px}
+.wa-date,.wa-notice{width:fit-content;max-width:94%;margin:0 auto 12px;text-align:center;border-radius:9px;padding:5px 13px;font-size:12px;box-shadow:0 1px 2px rgba(0,0,0,.22)}
+.wa-date{background:var(--wa-in);color:var(--wa-mut);font-weight:700}
+.wa-notice{background:rgba(245,197,66,.14);color:var(--wa-amber);line-height:1.65;border:1px solid rgba(245,197,66,.3)}
+[data-theme="light"] .wa-notice{background:#fdf3c6;color:#7a5b00}
+.wa-row{display:flex;margin:3px 0 11px;position:relative}
+.wa-row.me{justify-content:flex-start}
+.wa-row.them{justify-content:flex-end}
+.wa-bub{max-width:80%;padding:8px 10px 6px;border-radius:10px;font-size:15px;line-height:1.65;box-shadow:0 1px 2px rgba(0,0,0,.28);position:relative;word-break:break-word;white-space:pre-line}
+.wa-row.me .wa-bub{background:var(--wa-out);border-start-start-radius:0}
+.wa-row.them .wa-bub{background:var(--wa-in);border-start-end-radius:0}
+.wa-row.me .wa-bub::before,.wa-row.them .wa-bub::before{content:"";position:absolute;top:0;border:6px solid transparent}
+.wa-row.me .wa-bub::before{inset-inline-start:-7px;border-top-color:var(--wa-out);border-inline-end-color:var(--wa-out)}
+.wa-row.them .wa-bub::before{inset-inline-end:-7px;border-top-color:var(--wa-in);border-inline-start-color:var(--wa-in)}
+.wa-bub img{max-width:100%;border-radius:8px;display:block;margin-bottom:6px}
+.wa-meta{display:inline-flex;gap:3px;align-items:center;float:left;margin:9px 0 0 9px;font-size:11px;color:var(--wa-mut);direction:ltr;white-space:nowrap}
+.wa-ticks{color:var(--wa-tick);font-weight:900;letter-spacing:-4px}
+.wa-ticks.grey{color:var(--wa-mut)}
+.wa-react-btn{position:absolute;bottom:-13px;inset-inline-start:-9px;width:40px;height:40px;border-radius:50%;border:1px solid var(--wa-line);background:var(--wa-in);cursor:pointer;font-size:15px;line-height:1;padding:0;opacity:.92}
+.wa-reaction{position:absolute;bottom:-13px;inset-inline-end:9px;background:var(--wa-in);border:1px solid var(--wa-line);border-radius:999px;padding:1px 7px;font-size:14px;box-shadow:0 2px 6px rgba(0,0,0,.3)}
+.wa-react-menu{display:none;gap:2px;background:var(--wa-in);border:1px solid var(--wa-line);border-radius:999px;padding:5px 7px;position:absolute;bottom:calc(100% + 8px);inset-inline-start:0;z-index:8;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.wa-react-menu.open{display:flex}
+.wa-react-menu button{background:none;border:0;font-size:23px;cursor:pointer;padding:2px;min-width:42px;min-height:42px;border-radius:50%}
+.wa-empty{text-align:center;color:var(--wa-mut);padding:34px 14px;font-size:14.5px;line-height:1.9}
+.wa-banner{display:none;margin:0 10px 12px;border-radius:14px;padding:13px 15px;font-size:13.5px;line-height:1.7;text-align:center}
+.wa-banner.show{display:block}
+.wa-banner.chat{background:rgba(245,197,66,.13);color:var(--wa-amber);border:1px solid rgba(245,197,66,.4)}
+.wa-banner.site{background:rgba(229,72,77,.13);color:#ff9a9e;border:1px solid rgba(229,72,77,.45)}
+[data-theme="light"] .wa-banner.site{color:#b42318}
+.wa-banner b{display:block;font-size:15px}
+.wa-banner button{margin-top:9px;min-height:44px;border:0;border-radius:999px;background:var(--wa-accent);color:#fff;font:inherit;font-weight:900;padding:10px 24px;cursor:pointer}
+.wa-picker{display:none;background:var(--wa-bar);border-top:1px solid var(--wa-line);flex:0 0 auto}
+.wa-picker.open{display:block}
+.wa-search{padding:10px 10px 4px}
+.wa-search input{width:100%;height:44px;border:0;outline:0;border-radius:24px;background:var(--wa-pill);color:var(--wa-tx);font:inherit;font-size:14.5px;padding:0 17px}
+.wa-search input::placeholder{color:var(--wa-mut)}
+.wa-cats{display:flex;overflow-x:auto;scrollbar-width:none;padding:4px 6px 0}
+.wa-cats::-webkit-scrollbar{display:none}
+.wa-cats button{flex:1 0 44px;height:46px;border:0;border-bottom:3px solid transparent;background:transparent;font-size:22px;cursor:pointer;opacity:.55;padding:0}
+.wa-cats button.on{border-bottom-color:var(--wa-accent);opacity:1}
+.wa-catname{padding:8px 15px 2px;font-size:13px;font-weight:800;color:var(--wa-mut);display:flex;justify-content:space-between;align-items:center;gap:8px}
+.wa-tones{display:flex;gap:3px}
+.wa-tones button{width:40px;height:40px;border:2px solid transparent;border-radius:50%;background:transparent;font-size:18px;cursor:pointer;padding:0}
+.wa-tones button.on{border-color:var(--wa-accent)}
+.wa-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:1px;padding:5px 8px 13px;max-height:248px;overflow-y:auto}
+.wa-grid button{height:46px;border:0;background:transparent;font-size:27px;cursor:pointer;border-radius:11px;padding:0}
+.wa-grid button:hover{background:rgba(0,168,132,.14)}
+.wa-grid .wa-none{grid-column:1/-1;text-align:center;color:var(--wa-mut);padding:26px 10px;font-size:14px}
+.wa-attach-chip{display:none;align-items:center;gap:8px;margin:8px 10px 0;background:var(--wa-pill);border:1px solid var(--wa-line);border-radius:13px;padding:8px 12px;font-size:13px}
+.wa-attach-chip.show{display:flex}
+.wa-attach-chip button{margin-inline-start:auto;width:40px;height:40px;border:0;background:transparent;color:var(--wa-red);font-size:18px;cursor:pointer}
+.wa-composer{display:flex;align-items:flex-end;gap:7px;padding:8px 8px 11px;background:var(--wa-bar);flex:0 0 auto}
+.wa-pill{flex:1;min-width:0;display:flex;align-items:flex-end;gap:1px;background:var(--wa-pill);border-radius:27px;padding:3px 5px;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.wa-pill button,.wa-pill label{width:42px;height:46px;flex:0 0 42px;border:0;background:transparent;color:var(--wa-mut);display:grid;place-items:center;cursor:pointer;border-radius:50%}
+.wa-pill textarea{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--wa-tx);font:inherit;font-size:15.5px;padding:12px 3px;resize:none;max-height:120px;line-height:1.55}
+.wa-pill textarea::placeholder{color:var(--wa-mut)}
+.wa-send{width:52px;height:52px;flex:0 0 52px;border:0;border-radius:50%;background:var(--wa-accent);color:#fff;display:grid;place-items:center;cursor:pointer;box-shadow:0 3px 9px rgba(0,0,0,.3)}
+.wa-blockedbar{display:none;background:var(--wa-bar);color:var(--wa-mut);text-align:center;font-size:13.5px;padding:17px 14px 21px;line-height:1.7}
+.wa-blockedbar.show{display:block}
+.wa-err{display:none;color:#ff9a9e;font-size:13.5px;font-weight:700;text-align:center;padding:0 12px 10px;background:var(--wa-bar)}
+[data-theme="light"] .wa-err{color:#b42318}
+.wa-err.show{display:block}
+.wa-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.58);z-index:90;align-items:flex-end;justify-content:center}
+.wa-overlay.open{display:flex}
+.wa-sheet{background:var(--card);color:var(--text);width:100%;max-width:560px;max-height:94dvh;overflow-y:auto;border-radius:24px 24px 0 0;padding:21px 19px 19px;font-family:Cairo,system-ui,Tahoma,Arial,sans-serif}
+.wa-sheet h3{margin:0 0 5px;font-size:19px}
+.wa-sheet p{margin:0 0 14px;color:var(--muted);font-size:13.5px;line-height:1.7}
+.wa-opt{display:flex;gap:11px;width:100%;text-align:right;border:2px solid var(--card-border);background:transparent;color:var(--text);border-radius:15px;padding:14px;margin-bottom:10px;cursor:pointer;font:inherit;min-height:56px}
+.wa-opt.on{border-color:#00a884;background:rgba(0,168,132,.13)}
+.wa-opt.site.on{border-color:#e5484d;background:rgba(229,72,77,.11)}
+.wa-opt .radio{width:22px;height:22px;flex:0 0 22px;border-radius:50%;border:2px solid var(--muted);margin-top:2px;display:grid;place-items:center}
+.wa-opt.on .radio{border-color:#00a884}
+.wa-opt.site.on .radio{border-color:#e5484d}
+.wa-opt.on .radio::after{content:"";width:11px;height:11px;border-radius:50%;background:#00a884}
+.wa-opt.site.on .radio::after{background:#e5484d}
+.wa-opt b{display:block;font-size:15.5px;margin-bottom:2px}
+.wa-opt span{font-size:13px;color:var(--muted);line-height:1.65}
+.wa-label{font-size:13px;font-weight:900;color:var(--muted);margin:16px 0 9px}
+.wa-tags{display:flex;flex-wrap:wrap;gap:8px}
+.wa-tags button{min-height:42px;border:1px solid var(--card-border);background:transparent;color:var(--text);border-radius:999px;font:inherit;font-size:13.5px;font-weight:800;padding:8px 16px;cursor:pointer}
+.wa-tags button.on{background:#00a884;border-color:#00a884;color:#fff}
+.wa-actions{display:flex;gap:10px;margin-top:21px}
+.wa-actions button{flex:1;min-height:52px;border-radius:999px;font:inherit;font-size:15px;font-weight:900;cursor:pointer}
+.wa-cancel{border:1px solid var(--card-border);background:transparent;color:var(--text)}
+.wa-confirm{border:0;background:#d92d20;color:#fff}
+.wa-create{border:0;background:#00a884;color:#fff}
+.wa-labrow{display:flex;align-items:center;gap:11px;padding:9px 2px;border-bottom:1px solid var(--card-border)}
+.wa-check{width:42px;height:42px;flex:0 0 42px;border-radius:12px;border:2px solid var(--muted);background:transparent;color:#fff;font-size:17px;font-weight:900;cursor:pointer;display:grid;place-items:center}
+.wa-labrow.on .wa-check{background:#00a884;border-color:#00a884}
+.wa-labname{flex:1;font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px;min-width:0}
+.wa-dot{width:11px;height:11px;border-radius:50%;flex:0 0 11px}
+.wa-labcount{font-size:12.5px;color:var(--muted)}
+.wa-del{width:42px;height:42px;border:0;background:transparent;font-size:17px;cursor:pointer;border-radius:50%}
+.wa-newname{width:100%;height:50px;border:1.5px solid var(--card-border);outline:0;border-radius:14px;background:var(--bg);color:var(--text);font:inherit;font-size:15px;padding:0 16px}
+.wa-newname:focus{border-color:#00a884}
+.wa-pickrow{display:flex;flex-wrap:wrap;gap:7px}
+.wa-pickrow button{width:46px;height:46px;border:2px solid transparent;border-radius:14px;background:rgba(127,150,180,.16);font-size:22px;cursor:pointer}
+.wa-pickrow button.on{border-color:#00a884}
+.wa-pickrow .colordot{border-radius:50%;width:42px;height:42px}
+.wa-pickrow .colordot.on{border-color:var(--text);transform:scale(1.12)}
+.wa-sheet-err{display:none;color:#e5484d;font-size:13px;font-weight:800;margin-top:10px}
+@media (max-width:600px){
+  .wa{border-radius:18px}
+  .wa-chat{height:54dvh;min-height:300px;padding:12px 8px 16px}
+  .wa-bub{max-width:86%}
+  .wa-grid{grid-template-columns:repeat(7,1fr)}
+  .wa-hname{max-width:38vw}
+  .wa-composer{padding-bottom:calc(11px + env(safe-area-inset-bottom,0px))}
+}
+@media (prefers-reduced-motion:reduce){.wa *{transition:none!important;animation:none!important}}
 </style>
 
-<p><button type="button" class="btn ghost" onclick="history.back()">← رجوع للصفحة السابقة</button></p>
-<h1>{% if admin_mode %}💬 محادثات الدعم{% else %}💬 الدعم الفني{% endif %}</h1>
-{% if admin_mode %}
-{% if conversations %}
-{% for c in conversations %}
-<a class="conv" href="/shop/settings/support?u={{ c.user_id }}">
-  <span>{{ c.name }} <span class="sub">({{ c.user_id }})</span></span>
-  <span>{% if c.unread %}<span class="unread">{{ c.unread }}</span>{% endif %} <span class="sub">{{ c.time or "" }}</span></span>
-</a>
-{% endfor %}
-{% else %}
-<p class="card">لا توجد محادثات دعم بعد.</p>
-{% endif %}
-{% endif %}
-{% if not admin_mode or open_uid %}
-<p class="sub">{% if admin_mode %}محادثة العميل {{ open_uid }}{% else %}محادثتك خاصة، لا يراها أي عميل آخر. اكتب رقم الطلب واسم المنتج إن وجدا.{% endif %}</p>
-<div class="card chat-box" id="chatBox">
-{% for m in messages %}
-<div class="msg {{ m.sender }}" data-id="{{ m.id }}">{% if m.has_image %}<a href="/shop/support/img/{{ m.id }}" target="_blank" rel="noopener"><img src="/shop/support/img/{{ m.id }}" alt="صورة مرفقة" loading="lazy"></a>{% endif %}{{ m.body }}<span class="t">{{ m.time or "" }}</span>{% if m.reaction %}<span class="reaction-badge">{{ m.reaction }}</span>{% endif %}<button type="button" class="react-btn" title="تفاعل">😊</button></div>
-{% else %}
-<p class="sub" id="chatEmpty">ابدأ المحادثة برسالتك الأولى 👋</p>
-{% endfor %}
+<div class="wa-wrap">
+<div class="wa" id="waRoot">
+  <div class="wa-head">
+    {% if admin_mode %}
+    <a class="wa-iconbtn" href="/shop/settings/support" aria-label="رجوع لقائمة المحادثات">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg>
+    </a>
+    <div class="wa-ava">{{ (customer_name or "?")[0] }}</div>
+    <div style="min-width:0">
+      <div class="wa-hname">{{ customer_name }}</div>
+      <div class="wa-hstatus" id="waStatus">{% if block %}محظور {% if block.kind == "site" %}من الموقع{% else %}من المحادثة{% endif %}{% else %}عميل {{ open_uid }}{% endif %}</div>
+    </div>
+    <div class="wa-hicons">
+      <button type="button" class="wa-iconbtn" id="waMenuBtn" aria-label="خيارات المحادثة">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+      </button>
+    </div>
+    <div class="wa-menu" id="waMenu"></div>
+    {% else %}
+    <button type="button" class="wa-iconbtn" onclick="history.back()" aria-label="رجوع">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg>
+    </button>
+    <div class="wa-ava">ي</div>
+    <div style="min-width:0">
+      <div class="wa-hname">الدعم الفني</div>
+      <div class="wa-hstatus">منصة اليمن الإلكترونية · نرد عليك هنا</div>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if admin_mode %}
+  <div class="wa-tagstrip" id="waTagStrip"></div>
+  {% endif %}
+
+  <div class="wa-chat" id="waChat">
+    <div class="wa-notice">🔒 محادثتك مع الدعم خاصة وآمنة داخل منصة اليمن الإلكترونية، لا يراها أي عميل آخر</div>
+    <div id="waMsgs"></div>
+    <div class="wa-banner" id="waBanner"></div>
+  </div>
+
+  <div class="wa-picker" id="waPicker">
+    <div class="wa-search"><input id="waEmojiQ" type="search" placeholder="ابحث عن إيموجي… جرّب: ضحك، قلب، نار، فلوس"></div>
+    <div class="wa-cats" id="waCats"></div>
+    <div class="wa-catname"><span id="waCatName"></span><span class="wa-tones" id="waTones"></span></div>
+    <div class="wa-grid" id="waGrid"></div>
+  </div>
+
+  <div class="wa-attach-chip" id="waAttachChip">
+    <span>🖼️ <span id="waAttachName"></span></span>
+    <button type="button" id="waAttachRemove" aria-label="إزالة الصورة">✕</button>
+  </div>
+
+  <form class="wa-composer" id="waForm">
+    <div class="wa-pill">
+      <button type="button" id="waEmojiBtn" aria-label="الإيموجي">
+        <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.4 2.2 2 3.5 2s2.5-.6 3.5-2"/><circle cx="9" cy="9.5" r=".6" fill="currentColor"/><circle cx="15" cy="9.5" r=".6" fill="currentColor"/></svg>
+      </button>
+      <textarea id="waInput" rows="1" maxlength="2000" placeholder="اكتب رسالة"></textarea>
+      <label for="waImage" title="إرفاق صورة" aria-label="إرفاق صورة">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14.5 8.7"/></svg>
+      </label>
+      <input type="file" id="waImage" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+      <label for="waCamera" title="الكاميرا" aria-label="الكاميرا">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.4"/></svg>
+      </label>
+      <input type="file" id="waCamera" accept="image/*" capture="environment" hidden>
+    </div>
+    <button type="submit" class="wa-send" id="waSend" aria-label="إرسال"><span id="waSendIcon"></span></button>
+  </form>
+  <div class="wa-blockedbar" id="waBlockedBar"></div>
+  <p class="wa-err" id="waErr"></p>
 </div>
-<form class="chat-form" id="chatForm">
-  <textarea id="chatInput" rows="2" maxlength="2000" placeholder="اكتب رسالتك هنا..."></textarea>
-  <button type="button" class="btn ghost" id="emojiBtn" title="إيموجي" style="min-height:48px">😀</button>
-  <label class="btn ghost" for="chatImage" title="إرفاق صورة" style="min-height:48px;display:inline-flex;align-items:center;cursor:pointer">🖼️</label>
-  <input type="file" id="chatImage" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
-  <button type="submit" class="btn">إرسال</button>
-</form>
-<div class="emoji-panel" id="emojiPanel"></div>
-<p class="sub" id="chatErr" hidden></p>
+</div>
+
+{% if admin_mode %}
+<div class="wa-overlay" id="waBlockOverlay">
+  <div class="wa-sheet">
+    <h3 id="waBlockTitle"></h3>
+    <p>اختر نوع الحظر. الحظر لا يحذف المحادثة ولا الرصيد ولا الطلبات المدفوعة، وتقدر تلغيه أي وقت.</p>
+    <button type="button" class="wa-opt" id="waOptChat"><span class="radio"></span><span><b>💬 حظر المحادثة فقط</b><span>لا يراسل الدعم، لكن حسابه ورصيده وشراؤه من الموقع يبقى شغالاً. مناسب للإزعاج والسب في الدعم.</span></span></button>
+    <button type="button" class="wa-opt site" id="waOptSite"><span class="radio"></span><span><b>🚫 حظر كلي من الموقع</b><span>لا دخول ولا شراء ولا شحن ولا دعم. للاحتيال والتهديد والإساءة المتكررة فقط. رصيده وطلباته المدفوعة لا تضيع.</span></span></button>
+    <div class="wa-label">السبب</div>
+    <div class="wa-tags" id="waBlockReasons"></div>
+    <div id="waDurWrap">
+      <div class="wa-label">مدة حظر المحادثة</div>
+      <div class="wa-tags" id="waBlockDurs"></div>
+    </div>
+    <p class="wa-sheet-err" id="waBlockErr"></p>
+    <div class="wa-actions">
+      <button type="button" class="wa-cancel" id="waBlockCancel">إلغاء</button>
+      <button type="button" class="wa-confirm" id="waBlockConfirm">حظر الآن</button>
+    </div>
+  </div>
+</div>
+
+<div class="wa-overlay" id="waLabelOverlay">
+  <div class="wa-sheet">
+    <h3 id="waLabelTitle"></h3>
+    <p>التصنيفات خاصة بك وحدك، العميل لا يراها أبداً. العميل الواحد يقدر يحمل أكثر من تصنيف.</p>
+    <div id="waLabRows"></div>
+    <div class="wa-label">إنشاء تصنيف جديد براحتك</div>
+    <input class="wa-newname" id="waNewLabel" type="text" placeholder="اسم التصنيف… مثال: يدفع بسرعة" maxlength="28">
+    <div class="wa-label">الأيقونة</div>
+    <div class="wa-pickrow" id="waLabelIcons"></div>
+    <div class="wa-label">اللون</div>
+    <div class="wa-pickrow" id="waLabelColors"></div>
+    <p class="wa-sheet-err" id="waLabelErr"></p>
+    <div class="wa-actions">
+      <button type="button" class="wa-cancel" id="waLabelClose">تم</button>
+      <button type="button" class="wa-create" id="waLabelCreate">إنشاء وإضافة</button>
+    </div>
+  </div>
+</div>
+{% endif %}
 <script>
 (function () {
-  var box = document.getElementById("chatBox");
-  var form = document.getElementById("chatForm");
-  var input = document.getElementById("chatInput");
-  var err = document.getElementById("chatErr");
-  var adminMode = {{ "true" if admin_mode else "false" }};
-  var openUid = {{ open_uid or "null" }};
-  var seen = box.querySelectorAll(".msg").length;
-  function scrollDown() { box.scrollTop = box.scrollHeight; }
-  scrollDown();
-  function addMsg(sender, body, time, imgUrl) {
-    var empty = document.getElementById("chatEmpty");
-    if (empty) empty.remove();
-    var d = document.createElement("div");
-    d.className = "msg " + sender;
-    if (imgUrl) {
-      var a = document.createElement("a");
-      a.href = imgUrl; a.target = "_blank"; a.rel = "noopener";
-      var im = document.createElement("img");
-      im.src = imgUrl; im.alt = "صورة مرفقة";
-      a.appendChild(im); d.appendChild(a);
-    }
-    d.appendChild(document.createTextNode(body || ""));
-    var t = document.createElement("span");
-    t.className = "t"; t.textContent = time || "";
-    d.appendChild(t);
-    box.appendChild(d);
-    scrollDown();
+  "use strict";
+  var ADMIN = {{ "true" if admin_mode else "false" }};
+  var OPEN_UID = {{ open_uid or "null" }};
+  var CUSTOMER_NAME = {{ (customer_name or "") | tojson }};
+  var messages = {{ messages | tojson }};
+  var labels = {{ labels | tojson }};
+  var userLabelIds = {{ user_label_ids | tojson }};
+  var block = {{ block | tojson }};
+  var pinned = {{ "true" if pinned else "false" }};
+  var chatBlocked = {{ "true" if chat_blocked else "false" }};
+
+  var chat = document.getElementById("waChat");
+  var msgsEl = document.getElementById("waMsgs");
+  var form = document.getElementById("waForm");
+  var input = document.getElementById("waInput");
+  var err = document.getElementById("waErr");
+  var picker = document.getElementById("waPicker");
+  var sendIcon = document.getElementById("waSendIcon");
+  var attachChip = document.getElementById("waAttachChip");
+  var attachName = document.getElementById("waAttachName");
+  var fileInputs = [document.getElementById("waImage"),
+                    document.getElementById("waCamera")];
+  var MIC = '<svg width="25" height="25" viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 1 0-7 0v6A3.5 3.5 0 0 0 12 15Zm6.5-3.5a6.5 6.5 0 0 1-13 0H4a8 8 0 0 0 7 7.9V22h2v-2.6a8 8 0 0 0 7-7.9h-1.5Z"/></svg>';
+  var PLANE = '<svg width="25" height="25" viewBox="0 0 24 24" fill="currentColor" style="transform:scaleX(-1)"><path d="M3.4 20.4 21.8 12 3.4 3.6 3.3 10l13 2-13 2Z"/></svg>';
+  var REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🙏", "🔥", "✅"];
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return {"&": "&amp;", "<": "&lt;", ">": "&gt;",
+              '"': "&quot;", "'": "&#39;"}[c];
+    });
+  }
+  function mySender() { return ADMIN ? "admin" : "customer"; }
+  function isBlocked() { return ADMIN ? !!block : chatBlocked; }
+  function showErr(text) {
+    err.textContent = text || "";
+    err.className = "wa-err" + (text ? " show" : "");
+  }
+  function scrollDown() { chat.scrollTop = chat.scrollHeight; }
+  function nearBottom() {
+    return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 140;
   }
 
-  // WhatsApp-style emoji picker
-  var EMOJIS = ["😀","😁","😂","🤣","😊","😍","😘","😎","🤔","😅","😴","😢","😭","😡","🥺","🙏","👍","👎","👏","🙌","💪","❤️","🔥","⭐","✅","❌","⚠️","💰","📦","🚀","🎉","🌹","☕","📱","💻","🛒","👀","🤝","💯","🆗"];
-  var panel = document.getElementById("emojiPanel");
-  EMOJIS.forEach(function (e) {
-    var b = document.createElement("button");
-    b.type = "button"; b.textContent = e;
-    b.addEventListener("click", function () {
-      input.value += e; input.focus();
+  function renderMessages(keepScroll) {
+    var wasNear = nearBottom();
+    if (!messages.length) {
+      msgsEl.innerHTML = '<div class="wa-empty">ابدأ المحادثة برسالتك الأولى 👋<br>' +
+        "اكتب رقم الطلب واسم المنتج إن وجدا، ونرد عليك هنا.</div>";
+    } else {
+      var html = "", lastDay = null;
+      messages.forEach(function (m) {
+        if (m.day && m.day !== lastDay) {
+          html += '<div class="wa-date">' + esc(m.day) + "</div>";
+          lastDay = m.day;
+        }
+        var mine = m.sender === mySender();
+        var ticks = "";
+        if (mine) {
+          ticks = m.is_read
+            ? ' <span class="wa-ticks">✓✓</span>'
+            : ' <span class="wa-ticks grey">✓✓</span>';
+        }
+        html += '<div class="wa-row ' + (mine ? "me" : "them") + '">' +
+          '<div class="wa-bub" data-id="' + m.id + '">';
+        if (m.has_image) {
+          html += '<a href="/shop/support/img/' + m.id +
+            '" target="_blank" rel="noopener"><img src="/shop/support/img/' +
+            m.id + '" alt="صورة مرفقة" loading="lazy"></a>';
+        }
+        html += esc(m.body) +
+          '<span class="wa-meta">' + esc(m.clock || m.time || "") +
+          ticks + "</span>";
+        if (m.reaction) {
+          html += '<span class="wa-reaction">' + esc(m.reaction) + "</span>";
+        }
+        html += '<button type="button" class="wa-react-btn" title="تفاعل">😊</button>' +
+          "</div></div>";
+      });
+      msgsEl.innerHTML = html;
+    }
+    if (!keepScroll || wasNear) scrollDown();
+  }
+
+  function renderBlockState() {
+    var banner = document.getElementById("waBanner");
+    var bar = document.getElementById("waBlockedBar");
+    if (ADMIN && block) {
+      banner.className = "wa-banner show " + block.kind;
+      banner.innerHTML = "<b>🚫 حظرت " + esc(CUSTOMER_NAME) +
+        (block.kind === "site" ? " من الموقع كاملاً" : " من المحادثة فقط") +
+        "</b>السبب: " + esc(block.reason || "أخرى") +
+        (block.kind === "chat"
+          ? (block.until ? " · حتى " + esc(block.until) : " · دائم")
+          : " · حتى تلغي الحظر بنفسك") +
+        '<br><button type="button" id="waUnblockBtn">إلغاء الحظر</button>';
+      var ub = document.getElementById("waUnblockBtn");
+      if (ub) ub.addEventListener("click", unblockCustomer);
+      form.style.display = "none";
+      bar.textContent = "هذا العميل محظور، لا تصل رسائله ولا يمكنك مراسلته حتى تلغي الحظر";
+      bar.className = "wa-blockedbar show";
+      var st = document.getElementById("waStatus");
+      if (st) st.textContent = block.kind === "site"
+        ? "محظور من الموقع" : "محظور من المحادثة";
+    } else if (!ADMIN && chatBlocked) {
+      banner.className = "wa-banner show chat";
+      banner.innerHTML = "<b>لا يمكنك مراسلة الدعم حالياً</b>";
+      form.style.display = "none";
+      bar.textContent = "لا يمكنك مراسلة الدعم حالياً.";
+      bar.className = "wa-blockedbar show";
+    } else {
+      banner.className = "wa-banner";
+      banner.innerHTML = "";
+      form.style.display = "flex";
+      bar.className = "wa-blockedbar";
+      bar.textContent = "";
+    }
+    if (ADMIN) renderMenu();
+  }
+
+{% if admin_mode %}
+  function labelById(id) {
+    for (var i = 0; i < labels.length; i++) {
+      if (labels[i].id === id) return labels[i];
+    }
+    return null;
+  }
+  function tagHtml(id) {
+    var l = labelById(id);
+    if (!l) return "";
+    return '<span class="wa-tag" style="color:' + l.color +
+      ";background:" + l.color + "22;border-color:" + l.color + '66">' +
+      l.icon + " " + esc(l.name) + "</span>";
+  }
+  function renderTags() {
+    if (!ADMIN) return;
+    var strip = document.getElementById("waTagStrip");
+    strip.innerHTML = userLabelIds.map(tagHtml).join("") +
+      '<button type="button" class="add" id="waAddTag">＋ تصنيف</button>';
+    document.getElementById("waAddTag").addEventListener("click", function () {
+      if (window.openLabelSheet) window.openLabelSheet();
     });
-    panel.appendChild(b);
+  }
+
+  function renderMenu() {
+    if (!ADMIN) return;
+    var menu = document.getElementById("waMenu");
+    menu.innerHTML =
+      '<button type="button" data-act="labels">🏷️ تصنيفات العميل</button>' +
+      '<button type="button" data-act="pin">' +
+        (pinned ? "📌 إلغاء التثبيت" : "📌 تثبيت المحادثة") + "</button>" +
+      '<button type="button" data-act="info">👤 معلومات العميل</button>' +
+      (block
+        ? '<button type="button" data-act="unblock">✅ إلغاء الحظر</button>'
+        : '<button type="button" class="danger" data-act="block">🚫 حظر العميل</button>');
+  }
+
+{% endif %}
+  function postJson(url, payload) {
+    return fetch(url, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload)
+    }).then(function (r) { return r.json(); });
+  }
+
+  function refreshMessages() {
+    var url = ADMIN
+      ? "/shop/settings/support/messages?u=" + OPEN_UID
+      : "/shop/support/messages";
+    return fetch(url).then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok || !d.messages) return;
+        messages = d.messages;
+        if (!ADMIN && typeof d.chat_blocked === "boolean") {
+          chatBlocked = d.chat_blocked;
+          renderBlockState();
+        }
+        renderMessages(true);
+      }).catch(function () {});
+  }
+
+  function selectedFile() {
+    for (var i = 0; i < fileInputs.length; i++) {
+      if (fileInputs[i].files && fileInputs[i].files[0]) {
+        return fileInputs[i].files[0];
+      }
+    }
+    return null;
+  }
+  function clearFiles() {
+    fileInputs.forEach(function (f) { f.value = ""; });
+    attachChip.className = "wa-attach-chip";
+    syncSendIcon();
+  }
+  function syncSendIcon() {
+    sendIcon.innerHTML = (input.value.trim() || selectedFile())
+      ? PLANE : MIC;
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 120) + "px";
+  }
+  fileInputs.forEach(function (f) {
+    f.addEventListener("change", function () {
+      var file = selectedFile();
+      if (file) {
+        attachName.textContent = file.name || "صورة";
+        attachChip.className = "wa-attach-chip show";
+      }
+      syncSendIcon();
+      input.focus();
+    });
   });
-  document.getElementById("emojiBtn").addEventListener("click", function () {
-    panel.classList.toggle("open");
+  document.getElementById("waAttachRemove").addEventListener("click", clearFiles);
+  input.addEventListener("input", syncSendIcon);
+  input.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter" && !ev.shiftKey) {
+      ev.preventDefault();
+      form.requestSubmit();
+    }
   });
-  // WhatsApp-style reactions on bubbles
-  var REACTIONS = ["❤️","👍","😂","😮","😢","🙏","🔥","✅"];
-  box.addEventListener("click", function (ev) {
-    var btn = ev.target.closest(".react-btn");
-    document.querySelectorAll(".react-menu.open").forEach(function (m) {
+
+  function sendImage(file, body) {
+    // Compress in the browser first (max 1280px, JPEG), as before v207.
+    function sendBlob(blob) {
+      var fd = new FormData();
+      fd.append("image", blob, "receipt.jpg");
+      fd.append("body", body);
+      if (ADMIN) fd.append("user_id", OPEN_UID);
+      var url = ADMIN ? "/shop/settings/support/reply-image"
+                      : "/shop/support/send-image";
+      fetch(url, {method: "POST", body: fd})
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d.ok) {
+            input.value = ""; clearFiles(); showErr("");
+            refreshMessages().then(scrollDown);
+          } else {
+            showErr(d.error || "تعذّر إرسال الصورة.");
+          }
+        })
+        .catch(function () { showErr("تعذّر الاتصال، أعد المحاولة."); });
+    }
+    var img = new Image();
+    img.onload = function () {
+      var scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+      var canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(function (blob) { sendBlob(blob || file); },
+                    "image/jpeg", 0.82);
+    };
+    img.onerror = function () { sendBlob(file); };
+    img.src = URL.createObjectURL(file);
+  }
+
+  form.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    if (isBlocked()) { showErr("لا يمكنك مراسلة الدعم حالياً."); return; }
+    var body = input.value.trim();
+    var file = selectedFile();
+    if (file) { sendImage(file, body); return; }
+    if (!body) {
+      showErr("الرسائل الصوتية غير متاحة بعد، اكتب رسالتك أو أرفق صورة.");
+      input.focus();
+      return;
+    }
+    var url = ADMIN ? "/shop/settings/support/reply" : "/shop/support/send";
+    var payload = ADMIN ? {body: body, user_id: OPEN_UID} : {body: body};
+    postJson(url, payload)
+      .then(function (d) {
+        if (d.ok) {
+          input.value = ""; syncSendIcon(); showErr("");
+          picker.className = "wa-picker";
+          refreshMessages().then(scrollDown);
+        } else {
+          showErr(d.error || "تعذّر الإرسال، أعد المحاولة.");
+        }
+      })
+      .catch(function () { showErr("تعذّر الاتصال، أعد المحاولة."); });
+  });
+
+  msgsEl.addEventListener("click", function (ev) {
+    var btn = ev.target.closest(".wa-react-btn");
+    document.querySelectorAll(".wa-react-menu.open").forEach(function (m) {
       m.classList.remove("open");
     });
-    if (!btn) return;
-    var bubble = btn.closest(".msg");
-    var menu = bubble.querySelector(".react-menu");
+    if (!btn || isBlocked()) return;
+    var bubble = btn.closest(".wa-bub");
+    var menu = bubble.querySelector(".wa-react-menu");
     if (!menu) {
       menu = document.createElement("div");
-      menu.className = "react-menu";
+      menu.className = "wa-react-menu";
       REACTIONS.forEach(function (e) {
         var rb = document.createElement("button");
         rb.type = "button"; rb.textContent = e;
         rb.addEventListener("click", function () {
-          fetch("/shop/support/react", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({msg_id: bubble.dataset.id, emoji: e})
-          }).then(function (r) { return r.json(); })
+          postJson("/shop/support/react",
+                   {msg_id: bubble.dataset.id, emoji: e})
             .then(function (d) {
-              if (!d.ok) return;
-              var badge = bubble.querySelector(".reaction-badge");
-              if (!badge) {
-                badge = document.createElement("span");
-                badge.className = "reaction-badge";
-                bubble.appendChild(badge);
-              }
-              badge.textContent = e;
-              menu.classList.remove("open");
+              if (d.ok) refreshMessages();
             }).catch(function () {});
         });
         menu.appendChild(rb);
@@ -162,91 +556,374 @@
     }
     menu.classList.add("open");
   });
-  form.addEventListener("submit", function (e) {
-    e.preventDefault();
-    var body = input.value.trim();
-    var fileInput = document.getElementById("chatImage");
-    var file = fileInput.files && fileInput.files[0];
-    if (file) {
-      // Compress in the browser first (max 1280px, JPEG) so a 5MB
-      // receipt becomes ~200-400KB before it ever reaches the server.
-      var sendFile = function (blob) {
-      var fd = new FormData();
-      fd.append("image", blob, "receipt.jpg");
-      fd.append("body", body);
-      if (adminMode) fd.append("user_id", openUid);
-      var imgUrl = adminMode ? "/shop/settings/support/reply-image"
-                             : "/shop/support/send-image";
-      fetch(imgUrl, {method: "POST", body: fd})
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          if (d.ok) {
-            addMsg(adminMode ? "admin" : "customer", body, "",
-                   URL.createObjectURL(blob));
-            seen++; input.value = ""; fileInput.value = "";
-            err.hidden = true;
-          } else {
-            err.textContent = d.error || "تعذّر إرسال الصورة.";
-            err.hidden = false;
-          }
-        })
-        .catch(function () {
-          err.textContent = "تعذّر الاتصال، أعد المحاولة.";
-          err.hidden = false;
-        });
-      };
-      var img = new Image();
-      img.onload = function () {
-        var scale = Math.min(1, 1280 / Math.max(img.width, img.height));
-        var canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob(function (blob) { sendFile(blob || file); },
-                      "image/jpeg", 0.82);
-      };
-      img.onerror = function () { sendFile(file); };
-      img.src = URL.createObjectURL(file);
-      return;
-    }
-    if (!body) return;
-    var url = adminMode ? "/shop/settings/support/reply" : "/shop/support/send";
-    var payload = adminMode ? {body: body, user_id: openUid} : {body: body};
-    fetch(url, {method: "POST", headers: {"Content-Type": "application/json"},
-                body: JSON.stringify(payload)})
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        if (d.ok) {
-          addMsg(adminMode ? "admin" : "customer", body, ""); seen++;
-          input.value = ""; err.hidden = true;
-        } else {
-          err.textContent = d.error || "تعذّر الإرسال، أعد المحاولة.";
-          err.hidden = false;
-        }
-      })
-      .catch(function () {
-        err.textContent = "تعذّر الاتصال، أعد المحاولة.";
-        err.hidden = false;
-      });
-  });
-  if (true) {
-    setInterval(function () {
-      fetch(adminMode ? ("/shop/settings/support/messages?u=" + openUid)
-                      : "/shop/support/messages")
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          if (!d.ok || !d.messages) return;
-          if (d.messages.length > seen) {
-            d.messages.slice(seen).forEach(function (m) {
-              addMsg(m.sender, m.body, m.time, m.has_image ? ('/shop/support/img/' + m.id) : null);
-            });
-            seen = d.messages.length;
-          }
-        })
-        .catch(function () {});
-    }, 10000);
+
+  setInterval(refreshMessages, 10000);
+  renderMessages(false);
+  if (ADMIN) renderTags();
+  renderBlockState();
+  syncSendIcon();
+
+  // --- WhatsApp-style emoji picker: 10 categories, Arabic search,
+  //     recent (localStorage), skin tones. Same set as the approved
+  //     preview (more than 1100 emoji). ---
+  var CATS = [
+    ["recent", "🕘", "الأخيرة", ""],
+    ["smileys", "😀", "الوجوه", "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 🫠 😉 😊 😇 🥰 😍 🤩 😘 😗 ☺️ 😚 😙 🥲 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🫢 🫣 🤫 🤔 🫡 🤐 🤨 😐 😑 😶 🫥 😏 😒 🙄 😬 🤥 🫨 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 🥴 😵 😵‍💫 🤯 🤠 🥳 🥸 😎 🤓 🧐 😕 🫤 😟 🙁 ☹️ 😮 😯 😲 😳 🥺 🥹 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 ☠️ 💩 🤡 👹 👺 👻 👽 👾 🤖 😺 😸 😹 😻 😼 😽 🙀 😿 😾"],
+    ["people", "👋", "الناس والإشارات", "👋 🤚 🖐️ ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🤝 🙏 ✍️ 💅 🤳 💪 🦾 🦵 🦶 👂 👃 🧠 🫀 🦷 🦴 👀 👁️ 👅 👄 👶 🧒 👦 👧 🧑 👱 👨 🧔 👩 🧓 👴 👵 🙍 🙎 🙅 🙆 💁 🙋 🧏 🙇 🤦 🤷 👮 🕵️ 💂 🥷 👷 🤴 👸 👳 👲 🧕 🤵 👰 🤰 🤱 👼 🎅 🤶 🦸 🦹 🧙 🧚 🧛 🧜 🧝 🧞 🧟"],
+    ["animals", "🐶", "الحيوانات والطبيعة", "🐶 🐱 🐭 🐹 🐰 🦊 🦝 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐽 🐸 🐵 🙈 🙉 🙊 🐒 🐔 🐧 🐦 🐤 🐣 🐥 🦆 🦅 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🪱 🐛 🦋 🐌 🐞 🐜 🪰 🪲 🪳 🦟 🦗 🕷️ 🕸️ 🦂 🐢 🐍 🦎 🦖 🦕 🐙 🦑 🦐 🦞 🦀 🐡 🐠 🐟 🐬 🐳 🐋 🦈 🐊 🐅 🐆 🦓 🦍 🦧 🐘 🦛 🦏 🐪 🐫 🦒 🦘 🐃 🐂 🐄 🐎 🐖 🐏 🐑 🦙 🐐 🦌 🐕 🐩 🐈 🐓 🦃 🦚 🦜 🦢 🦩 🕊️ 🐇 🦨 🦡 🦫 🦦 🦥 🐁 🐀 🐿️ 🦔 🌵 🎄 🌲 🌳 🌴 🌱 🌿 ☘️ 🍀 🪴 🍃 🍂 🍁 🍄 🌾 💐 🌷 🌹 🥀 🌺 🌸 🌼 🌻"],
+    ["food", "🍔", "الطعام والشراب", "🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍈 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🍆 🥑 🥦 🥬 🥒 🌶️ 🫑 🌽 🥕 🫒 🧄 🧅 🥔 🍠 🫘 🥐 🥯 🍞 🥖 🥨 🧀 🥚 🍳 🧈 🥞 🧇 🥓 🥩 🍗 🍖 🦴 🌭 🍔 🍟 🍕 🫓 🥪 🥙 🧆 🌮 🌯 🫔 🥗 🥘 🫕 🥫 🍝 🍜 🍲 🍛 🍣 🍱 🥟 🦪 🍤 🍙 🍚 🍘 🍥 🥠 🥮 🍢 🍡 🍧 🍨 🍦 🥧 🧁 🍰 🎂 🍮 🍭 🍬 🍫 🍿 🍩 🍪 🌰 🥜 🍯 🥛 🍼 ☕ 🫖 🍵 🧃 🥤 🧋 🍶 🍺 🍻 🥂 🍷 🥃 🍸 🍹 🧉 🍾 🧊"],
+    ["activities", "⚽", "الأنشطة", "⚽ 🏀 🏈 ⚾ 🥎 🎾 🏐 🏉 🥏 🎱 🪀 🏓 🏸 🏒 🏑 🥍 🏏 🪃 🥅 ⛳ 🪁 🏹 🎣 🤿 🥊 🥋 🎽 🛹 🛼 🛷 ⛸️ 🥌 🎿 ⛷️ 🏂 🪂 🏋️ 🤼 🤸 ⛹️ 🤺 🤾 🏌️ 🏇 🧘 🏄 🏊 🤽 🚣 🧗 🚵 🚴 🏆 🥇 🥈 🥉 🏅 🎖️ 🏵️ 🎗️ 🎫 🎟️ 🎪 🤹 🎭 🩰 🎨 🎬 🎤 🎧 🎼 🎹 🥁 🪘 🎷 🎺 🪗 🎸 🪕 🎻 🎲 ♟️ 🎯 🎳 🎮 🎰 🧩"],
+    ["travel", "🚗", "السفر والأماكن", "🚗 🚕 🚙 🚌 🚎 🏎️ 🚓 🚑 🚒 🚐 🛻 🚚 🚛 🚜 🏍️ 🛵 🚲 🛴 🛹 🛼 🚏 🛣️ 🛤️ ⛽ 🚨 🚥 🚦 🛑 🚧 ⚓ ⛵ 🚤 🛥️ 🛳️ ⛴️ 🚢 ✈️ 🛩️ 🛫 🛬 🪂 💺 🚁 🚟 🚠 🚡 🛰️ 🚀 🛸 🛎️ 🧳 ⌛ ⏳ ⌚ ⏰ ⏱️ ⏲️ 🕰️ 🌑 🌒 🌓 🌔 🌕 🌖 🌗 🌘 🌙 🌚 🌛 🌜 🌡️ ☀️ 🌝 🌞 🪐 ⭐ 🌟 🌠 🌌 ☁️ ⛅ ⛈️ 🌤️ 🌥️ 🌦️ 🌧️ 🌨️ 🌩️ 🌪️ 🌫️ 🌬️ 🌀 🌈 🌂 ☂️ ☔ ⛱️ ⚡ ❄️ ☃️ ⛄ ☄️ 🔥 💧 🌊 🏠 🏡 🏢 🏥 🏦 🏨 🏫 🏪 🏭 🏰 🗼 🗽 ⛲ ⛺ 🌁 🌃 🌄 🌅 🌆 🌇 🌉 ♨️ 🎠 🎡 🎢 💈 🎪"],
+    ["objects", "💡", "الأشياء", "⌚ 📱 📲 💻 ⌨️ 🖥️ 🖨️ 🖱️ 🕹️ 💽 💾 💿 📀 📼 📷 📸 📹 🎥 📽️ 🎞️ 📞 ☎️ 📟 📠 📺 📻 🎙️ 🎚️ 🎛️ 🧭 📡 🔋 🪫 🔌 💡 🔦 🕯️ 🪔 🧯 🛢️ 💸 💵 💴 💶 💷 🪙 💰 💳 💎 ⚖️ 🪜 🧰 🪛 🔧 🔨 ⚒️ 🛠️ ⛏️ 🪚 🔩 ⚙️ 🪤 🧱 ⛓️ 🧲 💣 🧨 🪓 🔪 🗡️ ⚔️ 🛡️ 🚬 ⚰️ 🪦 ⚱️ 🏺 🔮 📿 🧿 💈 ⚗️ 🔭 🔬 🩹 🩺 💊 💉 🩸 🧬 🦠 🧫 🧪 🌡️ 🧹 🪠 🧺 🧻 🚽 🚰 🚿 🛁 🛀 🧼 🪥 🪒 🧽 🪣 🧴 🛎️ 🔑 🗝️ 🚪 🪑 🛋️ 🛏️ 🛌 🧸 🪆 🖼️ 🪞 🪟 🛍️ 🛒 🎁 🎈 🎏 🎀 🪄 🪅 🎊 🎉 🎎 🏮 🎐 🧧 ✉️ 📩 📨 📧 💌 📥 📤 📦 🏷️ 📪 📫 📬 📭 📮 📯 📜 📃 📄 📑 🧾 📊 📈 📉 🗒️ 🗓️ 📆 📅 🗑️ 📇 🗃️ 🗳️ 🗄️ 📋 📁 📂 🗂️ 🗞️ 📰 📓 📔 📒 📕 📗 📘 📙 📚 📖 🔖 🧷 🔗 📎 🖇️ 📐 📏 🧮 📌 📍 ✂️ 🖊️ 🖋️ ✒️ 🖌️ 🖍️ 📝 ✏️ 🔍 🔎 🔏 🔐 🔒 🔓"],
+    ["symbols", "🔣", "الرموز", "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❤️‍🔥 ❤️‍🩹 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 ☮️ ✝️ ☪️ 🕉️ ☸️ ✡️ 🔯 🕎 ☯️ ☦️ 🛐 ⛎ ♈ ♉ ♊ ♋ ♌ ♍ ♎ ♏ ♐ ♑ ♒ ♓ 🆔 ⚛️ 🉑 ☢️ ☣️ 📴 📳 🈶 🈚 🈸 🈺 🈷️ ✴️ 🆚 💮 🉐 ㊙️ ㊗️ 🈴 🈵 🈹 🈲 🅰️ 🅱️ 🆎 🆑 🅾️ 🆘 ❌ ⭕ 🛑 ⛔ 📛 🚫 💯 💢 ♨️ 🚷 🚯 🚳 🚱 🔞 📵 🚭 ❗ ❕ ❓ ❔ ‼️ ⁉️ 🔅 🔆 〽️ ⚠️ 🚸 🔱 ⚜️ 🔰 ♻️ ✅ 🈯 💹 ❇️ ✳️ ❎ 🌐 💠 Ⓜ️ 🌀 💤 🏧 🚾 ♿ 🅿️ 🈳 🈂️ 🛂 🛃 🛄 🛅 🚹 🚺 🚼 🚻 🚮 🎦 📶 🈁 🔣 ℹ️ 🔤 🔡 🔠 🆖 🆗 🆙 🆒 🆕 🆓 0️⃣ 1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣ 8️⃣ 9️⃣ 🔟 🔢 #️⃣ *️⃣ ⏏️ ▶️ ⏸️ ⏯️ ⏹️ ⏺️ ⏭️ ⏮️ ⏩ ⏪ ⏫ ⏬ ◀️ 🔼 🔽 ➡️ ⬅️ ⬆️ ⬇️ ↗️ ↘️ ↙️ ↖️ ↕️ ↔️ ↩️ ↪️ ⤴️ ⤵️ 🔀 🔁 🔂 🔄 🔃 🎵 🎶 ➕ ➖ ➗ ✖️ ♾️ 💲 💱 ™️ ©️ ®️ 🔚 🔙 🔛 🔝 🔜 〰️ ➰ ➿ ✔️ ☑️ 🔘 🔴 🟠 🟡 🟢 🔵 🟣 ⚫ ⚪ 🟤 🔺 🔻 🔸 🔹 🔶 🔷 🔳 🔲 ▪️ ▫️ ◾ ◽ ◼️ ◻️ 🟥 🟧 🟨 🟩 🟦 🟪 ⬛ ⬜ 🟫 🔈 🔇 🔉 🔊 🔔 🔕 📣 📢 💬 💭 🗯️ ♠️ ♣️ ♥️ ♦️ 🃏 🎴 🀄"],
+    ["flags", "🚩", "الأعلام", "🏳️ 🏴 🏁 🚩 🏳️‍🌈 🏳️‍⚧️ 🏴‍☠️ 🇾🇪 🇸🇦 🇦🇪 🇶🇦 🇰🇼 🇴🇲 🇧🇭 🇪🇬 🇯🇴 🇱🇧 🇸🇾 🇮🇶 🇵🇸 🇸🇩 🇱🇾 🇹🇳 🇩🇿 🇲🇦 🇲🇷 🇸🇴 🇩🇯 🇰🇲 🇹🇷 🇮🇷 🇵🇰 🇮🇳 🇧🇩 🇮🇩 🇲🇾 🇸🇬 🇹🇭 🇻🇳 🇵🇭 🇨🇳 🇯🇵 🇰🇷 🇷🇺 🇺🇦 🇬🇧 🇫🇷 🇩🇪 🇮🇹 🇪🇸 🇵🇹 🇳🇱 🇧🇪 🇨🇭 🇦🇹 🇸🇪 🇳🇴 🇩🇰 🇫🇮 🇮🇪 🇵🇱 🇬🇷 🇨🇿 🇭🇺 🇷🇴 🇧🇬 🇭🇷 🇷🇸 🇺🇸 🇨🇦 🇲🇽 🇧🇷 🇦🇷 🇨🇱 🇨🇴 🇵🇪 🇻🇪 🇦🇺 🇳🇿 🇿🇦 🇳🇬 🇰🇪 🇪🇹 🇬🇭"]
+  ];
+  var KW = {"ضحك":"😂 🤣 😆 😹","قلب":"❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💕 💖 💘","حب":"❤️ 🥰 😍 😘 💕","نار":"🔥 ❤️‍🔥","نجم":"⭐ 🌟 🌠 ✨","فلوس":"💰 💵 💸 🪙 💳","مال":"💰 💵 💸 🪙","هاتف":"📱 📲 ☎️ 📞","جوال":"📱 📲","قهوة":"☕ 🫖 🍵","ورد":"🌹 🌸 🌺 🌷 💐 🌻","علم":"🇾🇪 🇸🇦 🚩 🏳️","يمن":"🇾🇪","صح":"✅ ✔️ ☑️ 👍","خطأ":"❌ ⛔ 🚫","حزن":"😢 😭 😞 💔","غضب":"😡 😠 🤬 💢","نوم":"😴 🥱 💤","اكل":"🍔 🍕 🍟 🍗 🍰","طعام":"🍔 🍕 🍟 🍗 🍰","سيارة":"🚗 🚕 🚙 🏎️","طائرة":"✈️ 🛫 🛬","كرة":"⚽ 🏀 🎾 🏆","هدية":"🎁 🎉 🎊 🎈","دعاء":"🙏 🤲 📿","شكر":"🙏 ❤️ 🌹","سلام":"👋 ✌️ ☮️","قمر":"🌙 🌕 🌛","شمس":"☀️ 🌞 🌤️","مطر":"🌧️ ☔ 🌦️","قط":"🐱 😺 🐈","كلب":"🐶 🐕 🐩","سمك":"🐟 🐠 🐬 🦈","وقت":"⏰ ⌚ ⏳ 🕐","قفل":"🔒 🔐 🔑","صورة":"📷 📸 🖼️","رسالة":"✉️ 💌 📩 💬","نجاح":"🎉 🏆 ✅ 🚀 💯","مبروك":"🎉 🎊 🥳 🏆"};
+  var emojiCat = "smileys", emojiTone = "";
+  var recent = [];
+  try {
+    recent = JSON.parse(localStorage.getItem("supportEmojiRecent") || "[]");
+  } catch (e) { recent = []; }
+  if (!recent.length) {
+    recent = ["😂", "❤️", "🙏", "👍", "🔥", "😍", "👋", "✅",
+              "🤩", "💯", "🎉", "😅"];
   }
+  var catsEl = document.getElementById("waCats");
+  var gridEl = document.getElementById("waGrid");
+  var catNameEl = document.getElementById("waCatName");
+  var tonesEl = document.getElementById("waTones");
+  var emojiQ = document.getElementById("waEmojiQ");
+  function catList(id) {
+    if (id === "recent") return recent;
+    for (var i = 0; i < CATS.length; i++) {
+      if (CATS[i][0] === id) return CATS[i][3].split(" ");
+    }
+    return [];
+  }
+  function renderPicker() {
+    var query = emojiQ.value.trim();
+    catsEl.innerHTML = CATS.map(function (c) {
+      return '<button type="button" data-cat="' + c[0] + '" title="' +
+        c[2] + '" class="' +
+        (emojiCat === c[0] && !query ? "on" : "") + '">' + c[1] + "</button>";
+    }).join("");
+    var list = [], title = "";
+    if (query) {
+      title = "نتائج البحث";
+      Object.keys(KW).forEach(function (k) {
+        if (k.indexOf(query) > -1 || query.indexOf(k) > -1) {
+          list = list.concat(KW[k].split(" "));
+        }
+      });
+      CATS.forEach(function (c) {
+        if (c[2].indexOf(query) > -1) {
+          list = list.concat(c[3] ? c[3].split(" ") : recent);
+        }
+      });
+      if (!list.length) {
+        CATS.forEach(function (c) {
+          if (c[3]) c[3].split(" ").forEach(function (e) {
+            if (e.indexOf(query) > -1) list.push(e);
+          });
+        });
+      }
+      list = list.filter(function (e, i) { return list.indexOf(e) === i; });
+    } else {
+      list = catList(emojiCat);
+      CATS.forEach(function (c) {
+        if (c[0] === emojiCat) title = c[2];
+      });
+    }
+    catNameEl.textContent = title + " · " + list.length;
+    var tones = ["", "🏻", "🏼", "🏽", "🏾", "🏿"];
+    tonesEl.innerHTML = tones.map(function (t) {
+      return '<button type="button" data-tone="' + t + '" class="' +
+        (emojiTone === t ? "on" : "") + '">' +
+        (t ? "✋" + t : "✋") + "</button>";
+    }).join("");
+    var hands = ["✋", "👋", "👍", "👎", "👏", "🙏", "💪", "👌", "✌️", "🤟"];
+    gridEl.innerHTML = list.length ? list.map(function (e) {
+      var shown = (emojiTone && hands.indexOf(e) > -1) ? e + emojiTone : e;
+      return '<button type="button" data-emoji="' + shown + '">' +
+        shown + "</button>";
+    }).join("") : '<div class="wa-none">لا نتائج، جرّب كلمة ثانية</div>';
+    gridEl.scrollTop = 0;
+  }
+  document.getElementById("waEmojiBtn").addEventListener("click", function () {
+    picker.className = "wa-picker" +
+      (picker.classList.contains("open") ? "" : " open");
+    if (picker.classList.contains("open")) renderPicker();
+  });
+  catsEl.addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-cat]");
+    if (!b) return;
+    emojiCat = b.dataset.cat; emojiQ.value = ""; renderPicker();
+  });
+  tonesEl.addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-tone]");
+    if (!b) return;
+    emojiTone = b.dataset.tone; renderPicker();
+  });
+  emojiQ.addEventListener("input", renderPicker);
+  gridEl.addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-emoji]");
+    if (!b) return;
+    var e = b.dataset.emoji;
+    input.value += e;
+    recent = [e].concat(recent.filter(function (x) {
+      return x !== e;
+    })).slice(0, 32);
+    try {
+      localStorage.setItem("supportEmojiRecent", JSON.stringify(recent));
+    } catch (err) {}
+    syncSendIcon();
+    input.focus();
+  });
+
+  // --- Admin only: menu, two-level block, free labels, pin ---
+{% if admin_mode %}
+  function unblockCustomer() {
+    postJson("/shop/settings/support/unblock", {user_id: OPEN_UID})
+      .then(function (d) {
+        if (d.ok) { block = null; renderBlockState(); showErr(""); }
+      }).catch(function () { showErr("تعذّر الاتصال، أعد المحاولة."); });
+  }
+{% endif %}
+{% if admin_mode %}
+  if (ADMIN) {
+    var menu = document.getElementById("waMenu");
+    document.getElementById("waMenuBtn").addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      renderMenu();
+      menu.className = "wa-menu" +
+        (menu.classList.contains("open") ? "" : " open");
+    });
+    document.addEventListener("click", function (ev) {
+      if (!menu.contains(ev.target)) menu.className = "wa-menu";
+    });
+    menu.addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-act]");
+      if (!b) return;
+      menu.className = "wa-menu";
+      if (b.dataset.act === "labels") openLabelSheet();
+      else if (b.dataset.act === "block") openBlockSheet();
+      else if (b.dataset.act === "unblock") unblockCustomer();
+      else if (b.dataset.act === "pin") {
+        postJson("/shop/settings/support/pin",
+                 {user_id: OPEN_UID, pinned: !pinned})
+          .then(function (d) {
+            if (d.ok) { pinned = d.pinned; renderMenu(); }
+          }).catch(function () {});
+      } else {
+        showErr("👤 " + CUSTOMER_NAME + " · معرفه " + OPEN_UID);
+      }
+    });
+
+    var blockDraft = {kind: "chat", reason: "إزعاج", duration: "week"};
+    var blockOverlay = document.getElementById("waBlockOverlay");
+    function renderBlockSheet() {
+      document.getElementById("waBlockTitle").textContent =
+        "حظر " + CUSTOMER_NAME + "؟";
+      document.getElementById("waOptChat").className =
+        "wa-opt" + (blockDraft.kind === "chat" ? " on" : "");
+      document.getElementById("waOptSite").className =
+        "wa-opt site" + (blockDraft.kind === "site" ? " on" : "");
+      document.getElementById("waDurWrap").style.display =
+        blockDraft.kind === "chat" ? "block" : "none";
+      document.getElementById("waBlockReasons").innerHTML =
+        ["إزعاج", "سب وإساءة", "احتيال", "تهديد", "أخرى"].map(function (x) {
+          return '<button type="button" data-reason="' + x + '" class="' +
+            (blockDraft.reason === x ? "on" : "") + '">' + x + "</button>";
+        }).join("");
+      var durs = [["day", "يوم"], ["week", "أسبوع"],
+                  ["month", "شهر"], ["forever", "دائم"]];
+      document.getElementById("waBlockDurs").innerHTML =
+        durs.map(function (x) {
+          return '<button type="button" data-dur="' + x[0] + '" class="' +
+            (blockDraft.duration === x[0] ? "on" : "") + '">' +
+            x[1] + "</button>";
+        }).join("");
+    }
+    function openBlockSheet() {
+      blockDraft = {kind: "chat", reason: "إزعاج", duration: "week"};
+      document.getElementById("waBlockErr").style.display = "none";
+      renderBlockSheet();
+      blockOverlay.className = "wa-overlay open";
+    }
+    document.getElementById("waOptChat").addEventListener("click", function () {
+      blockDraft.kind = "chat"; renderBlockSheet();
+    });
+    document.getElementById("waOptSite").addEventListener("click", function () {
+      blockDraft.kind = "site";
+      if (blockDraft.reason === "إزعاج") blockDraft.reason = "احتيال";
+      renderBlockSheet();
+    });
+    document.getElementById("waBlockReasons").addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-reason]");
+      if (!b) return;
+      blockDraft.reason = b.dataset.reason; renderBlockSheet();
+    });
+    document.getElementById("waBlockDurs").addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-dur]");
+      if (!b) return;
+      blockDraft.duration = b.dataset.dur; renderBlockSheet();
+    });
+    document.getElementById("waBlockCancel").addEventListener("click", function () {
+      blockOverlay.className = "wa-overlay";
+    });
+    blockOverlay.addEventListener("click", function (ev) {
+      if (ev.target === blockOverlay) blockOverlay.className = "wa-overlay";
+    });
+    document.getElementById("waBlockConfirm").addEventListener("click", function () {
+      postJson("/shop/settings/support/block", {
+        user_id: OPEN_UID, kind: blockDraft.kind,
+        reason: blockDraft.reason, duration: blockDraft.duration
+      }).then(function (d) {
+        if (d.ok) {
+          block = {kind: d.kind, reason: d.reason, until: d.until};
+          blockOverlay.className = "wa-overlay";
+          renderBlockState(); scrollDown();
+        } else {
+          var e = document.getElementById("waBlockErr");
+          e.textContent = d.error || "تعذّر الحظر، أعد المحاولة.";
+          e.style.display = "block";
+        }
+      }).catch(function () {
+        var e = document.getElementById("waBlockErr");
+        e.textContent = "تعذّر الاتصال، أعد المحاولة.";
+        e.style.display = "block";
+      });
+    });
+
+    var labelDraft = {icon: "📌", color: "#0f766e"};
+    var labelOverlay = document.getElementById("waLabelOverlay");
+    function renderLabelSheet() {
+      document.getElementById("waLabelTitle").textContent =
+        "تصنيفات " + CUSTOMER_NAME;
+      document.getElementById("waLabRows").innerHTML = labels.map(function (l) {
+        var on = userLabelIds.indexOf(l.id) > -1;
+        return '<div class="wa-labrow' + (on ? " on" : "") + '">' +
+          '<button type="button" class="wa-check" data-toggle="' + l.id +
+          '" aria-label="تبديل التصنيف">' + (on ? "✓" : "") + "</button>" +
+          '<span class="wa-labname"><span class="wa-dot" style="background:' +
+          l.color + '"></span>' + l.icon + " " + esc(l.name) + "</span>" +
+          '<span class="wa-labcount">' + l.count + " عميل</span>" +
+          '<button type="button" class="wa-del" data-del="' + l.id +
+          '" aria-label="حذف التصنيف">🗑️</button></div>';
+      }).join("");
+      var icons = ["📌", "⭐", "🔁", "⚠️", "💸", "🌱", "📦", "❤️",
+                   "🔥", "👑", "💎", "🧲", "✅", "⏰", "🎯"];
+      document.getElementById("waLabelIcons").innerHTML =
+        icons.map(function (ic) {
+          return '<button type="button" data-icon="' + ic + '" class="' +
+            (labelDraft.icon === ic ? "on" : "") + '">' + ic + "</button>";
+        }).join("");
+      var colors = ["#b8860b", "#5b8c5a", "#1d7fb8", "#1d3557", "#0f766e",
+                    "#d92d20", "#b54708", "#7a4a21", "#667781", "#6d28d9"];
+      document.getElementById("waLabelColors").innerHTML =
+        colors.map(function (c) {
+          return '<button type="button" data-color="' + c +
+            '" class="colordot' + (labelDraft.color === c ? " on" : "") +
+            '" style="background:' + c + '" aria-label="لون"></button>';
+        }).join("");
+    }
+    function openLabelSheet() {
+      document.getElementById("waLabelErr").style.display = "none";
+      renderLabelSheet();
+      labelOverlay.className = "wa-overlay open";
+    }
+    window.openLabelSheet = openLabelSheet;
+    document.getElementById("waLabRows").addEventListener("click", function (ev) {
+      var t = ev.target.closest("[data-toggle]");
+      var d = ev.target.closest("[data-del]");
+      if (t) {
+        var id = parseInt(t.dataset.toggle, 10);
+        var on = userLabelIds.indexOf(id) < 0;
+        postJson("/shop/settings/support/labels/toggle",
+                 {user_id: OPEN_UID, label_id: id, on: on})
+          .then(function (res) {
+            if (res.ok) {
+              userLabelIds = res.user_label_ids;
+              labels.forEach(function (l) {
+                if (l.id === id) l.count += on ? 1 : -1;
+              });
+              renderLabelSheet(); renderTags();
+            }
+          }).catch(function () {});
+        return;
+      }
+      if (d) {
+        var did = parseInt(d.dataset.del, 10);
+        postJson("/shop/settings/support/labels/delete", {label_id: did})
+          .then(function (res) {
+            if (res.ok) {
+              labels = res.labels;
+              userLabelIds = userLabelIds.filter(function (x) {
+                return x !== did;
+              });
+              renderLabelSheet(); renderTags();
+            }
+          }).catch(function () {});
+      }
+    });
+    document.getElementById("waLabelIcons").addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-icon]");
+      if (!b) return;
+      labelDraft.icon = b.dataset.icon; renderLabelSheet();
+    });
+    document.getElementById("waLabelColors").addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-color]");
+      if (!b) return;
+      labelDraft.color = b.dataset.color; renderLabelSheet();
+    });
+    document.getElementById("waLabelCreate").addEventListener("click", function () {
+      var nameInput = document.getElementById("waNewLabel");
+      var name = nameInput.value.trim();
+      var e = document.getElementById("waLabelErr");
+      if (!name) {
+        e.textContent = "اكتب اسم التصنيف أولاً";
+        e.style.display = "block";
+        return;
+      }
+      postJson("/shop/settings/support/labels/create", {
+        name: name, icon: labelDraft.icon, color: labelDraft.color
+      }).then(function (res) {
+        if (!res.ok) {
+          e.textContent = res.error || "تعذّر إنشاء التصنيف.";
+          e.style.display = "block";
+          return;
+        }
+        labels = res.labels;
+        nameInput.value = "";
+        e.style.display = "none";
+        if (res.label_id) {
+          postJson("/shop/settings/support/labels/toggle", {
+            user_id: OPEN_UID, label_id: res.label_id, on: true
+          }).then(function (r2) {
+            if (r2.ok) {
+              userLabelIds = r2.user_label_ids;
+              labels.forEach(function (l) {
+                if (l.id === res.label_id) l.count += 1;
+              });
+            }
+            renderLabelSheet(); renderTags();
+          }).catch(function () { renderLabelSheet(); });
+        } else {
+          renderLabelSheet();
+        }
+      }).catch(function () {
+        e.textContent = "تعذّر الاتصال، أعد المحاولة.";
+        e.style.display = "block";
+      });
+    });
+    document.getElementById("waLabelClose").addEventListener("click", function () {
+      labelOverlay.className = "wa-overlay";
+    });
+    labelOverlay.addEventListener("click", function (ev) {
+      if (ev.target === labelOverlay) labelOverlay.className = "wa-overlay";
+    });
+  }
+{% endif %}
 })();
 </script>
-{% endif %}
 {% endblock %}
