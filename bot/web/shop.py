@@ -1230,19 +1230,6 @@ async def shop_catalog(request: Request):
                 )
                 _CATEGORIES_CACHE.update(
                     at=time.monotonic(), value=categories)
-            cat_sup = await session.execute(
-                select(SupplierProduct.category)
-                .where(
-                    SupplierProduct.is_visible == True,  # noqa: E712
-                    SupplierProduct.category.is_not(None),
-                )
-                .distinct()
-            )
-            categories = sorted(
-                {c for (c,) in cat_local.all() if c}
-                | {c for (c,) in cat_sup.all() if c}
-            )
-
             if flat:
                 cards = []
                 if supplier_id is None:
