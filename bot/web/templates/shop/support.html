@@ -157,7 +157,9 @@
 .wa-sheet-err{display:none;color:#e5484d;font-size:13px;font-weight:800;margin-top:10px}
 @media (max-width:600px){
   .wa{border-radius:18px}
-  .wa{height:calc(100vh - 118px);height:calc(100dvh - 118px);min-height:0}
+  /* v211: reserve the fixed store bottom-nav (~60px + safe area)
+     below the frame so it never covers the composer on phones. */
+  .wa{height:calc(100vh - 186px - env(safe-area-inset-bottom,0px));height:calc(100dvh - 186px - env(safe-area-inset-bottom,0px));min-height:0}
   .wa-head{padding:7px 8px}
   .wa-tagstrip{padding:6px 10px}
   .wa-tagstrip .add{min-height:38px}
