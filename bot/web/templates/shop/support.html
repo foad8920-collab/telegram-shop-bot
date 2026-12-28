@@ -240,10 +240,12 @@
       <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m9 5 7 7-7 7"/></svg>
     </button>
     <div class="wa-ava-wrap"><div class="wa-ava">ي</div><span class="wa-online-dot" id="waOnlineDot"></span></div>
-    <div style="min-width:0">
+    <div style="min-width:0;flex:1">
       <div class="wa-hname">الدعم الفني</div>
       <div class="wa-hstatus away" id="waStatus">منصة اليمن الإلكترونية · نرد عليك هنا</div>
     </div>
+    <button type="button" id="waPushBtn" hidden
+      style="min-height:44px;padding:0 12px;border-radius:999px;border:1.5px solid var(--wa-line);background:var(--wa-pill);color:var(--wa-tx);font:inherit;font-size:13px;font-weight:800;cursor:pointer;flex:0 0 auto">🔔 فعّل إشعارات الرد</button>
     {% endif %}
   </div>
 
@@ -1644,6 +1646,60 @@
     });
   }
 {% endif %}
+})();
+/* v215: Web Push opt-in. Hidden entirely where unsupported or
+   already subscribed; one tap asks permission, subscribes with
+   the server VAPID key and stores the subscription. */
+(function () {
+  var btn = document.getElementById("waPushBtn");
+  if (!btn) return;
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)
+      || !("Notification" in window)) return;
+  if (Notification.permission === "denied") return;
+  function urlB64ToBytes(value) {
+    var pad = "=".repeat((4 - value.length % 4) % 4);
+    var raw = atob((value + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  navigator.serviceWorker.ready.then(function (reg) {
+    return reg.pushManager.getSubscription();
+  }).then(function (sub) {
+    if (!sub) btn.hidden = false;
+  }).catch(function () {});
+  btn.addEventListener("click", function () {
+    btn.disabled = true;
+    btn.textContent = "جارٍ التفعيل…";
+    Notification.requestPermission().then(function (perm) {
+      if (perm !== "granted") throw new Error("denied");
+      return fetch("/shop/support/push-key",
+                   {credentials: "same-origin"})
+        .then(function (r) { return r.json(); });
+    }).then(function (d) {
+      if (!d || !d.ok || !d.key) throw new Error("key");
+      return navigator.serviceWorker.ready.then(function (reg) {
+        return reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlB64ToBytes(d.key)
+        });
+      });
+    }).then(function (sub) {
+      return fetch("/shop/support/push-subscribe", {
+        method: "POST", credentials: "same-origin",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(sub.toJSON())
+      });
+    }).then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (!d || !d.ok) throw new Error("save");
+      btn.textContent = "🔔 الإشعارات مفعّلة ✅";
+      setTimeout(function () { btn.hidden = true; }, 2500);
+    }).catch(function () {
+      btn.disabled = false;
+      btn.textContent = "🔔 فعّل إشعارات الرد";
+    });
+  });
 })();
 </script>
 {% endblock %}

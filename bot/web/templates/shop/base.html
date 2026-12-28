@@ -394,7 +394,7 @@ h1{font-weight:800}h2{font-weight:800;border-bottom-color:rgba(245,197,66,.30)}
 <a class="side-link{% if request.url.path == '/shop/account' %} active{% endif %}" href="/shop/account">👤 حسابي</a>
 <a class="side-link{% if request.url.path == '/shop/rules' %} active{% endif %}" href="/shop/rules">📜 القوانين</a>
 <a class="side-link{% if request.url.path == '/shop/help' %} active{% endif %}" href="/shop/help">❓ المساعدة</a>
-<a class="side-link" href="/shop/support">💬 اتصل بالدعم</a>
+<a class="side-link" href="/shop/support">💬 اتصل بالدعم<span class="sup-badge" hidden>0</span></a>
 </div>
 </aside>
 <main class="content">{% if site_banner is defined and site_banner %}<div class="site-banner">{{ site_banner }}</div>{% endif %}{% block content %}{% endblock %}</main>
@@ -411,7 +411,7 @@ h1{font-weight:800}h2{font-weight:800;border-bottom-color:rgba(245,197,66,.30)}
 <a href="/shop/wallet" class="{% if request.url.path == '/shop/wallet' %}active{% endif %}"><span class="ico">👛</span><span>المحفظة</span></a>
 <a href="/shop/account" class="{% if request.url.path == '/shop/account' %}active{% endif %}"><span class="ico">👤</span><span>حسابي</span></a>
 <a href="/shop/help" class="{% if request.url.path == '/shop/help' %}active{% endif %}"><span class="ico">❓</span><span>المساعدة</span></a>
-<a href="/shop/support" class="{% if request.url.path == '/shop/support' %}active{% endif %}"><span class="ico">💬</span><span>الدعم</span></a>
+<a href="/shop/support" class="{% if request.url.path == '/shop/support' %}active{% endif %}"><span class="ico" style="position:relative">💬<span class="sup-badge sup-badge-nav" hidden>0</span></span><span>الدعم</span></a>
 </nav>
 <button type="button" class="to-top" id="toTop" aria-label="الرجوع إلى الأعلى" title="الرجوع إلى الأعلى"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
 <script>
@@ -592,6 +592,15 @@ document.addEventListener("error", function (e) {
 </script>
 
 <style>
+/* v215: unread support badge + reply toast (mobile first). */
+.sup-badge { display:inline-flex; align-items:center; justify-content:center; min-width:20px; height:20px; padding:0 5px; margin-inline-start:6px; border-radius:999px; background:#e5484d; color:#fff; font-size:12px; font-weight:900; line-height:1; vertical-align:middle; }
+.sup-badge[hidden] { display:none!important; }
+.sup-badge-nav { position:absolute; top:-7px; inset-inline-end:-13px; margin:0; min-width:18px; height:18px; font-size:11px; border:2px solid var(--card); }
+#supToast { position:fixed; bottom:84px; bottom:calc(84px + env(safe-area-inset-bottom,0px)); inset-inline:12px; z-index:72; max-width:430px; margin-inline:auto; background:var(--card); border:1.5px solid var(--gold); border-radius:16px; padding:8px; display:flex; gap:6px; align-items:stretch; box-shadow:0 10px 32px rgba(0,0,0,.55); }
+#supToast[hidden] { display:none!important; }
+#supToast a { flex:1; display:flex; align-items:center; gap:8px; min-height:48px; padding:4px 10px; color:var(--text); text-decoration:none; font-weight:800; font-size:15px; }
+#supToast button { min-width:48px; min-height:48px; border:0; border-radius:12px; background:transparent; color:var(--muted); font-size:17px; cursor:pointer; }
+@media (min-width:901px) { #supToast { bottom:22px; inset-inline-start:auto; inset-inline-end:22px; margin:0; } }
 #pwaInstall[hidden] { display:none!important; }
 @media (min-width:901px) { #pwaInstall { display:none!important; } }
 </style>
@@ -654,5 +663,68 @@ document.addEventListener("error", function (e) {
 })();
 </script>
 
+{% if auth %}
+<div id="supToast" hidden role="status">
+  <a href="/shop/support">💬 رد عليك الدعم الفني — اضغط لفتح المحادثة</a>
+  <button type="button" id="supToastClose" aria-label="إغلاق التنبيه">✕</button>
+</div>
+<script>
+/* v215: unread badge + one toast per new admin-reply batch.
+   Light poll (45s, visible tab only); never toasts inside the
+   support chat itself; client-side 10-minute grouping too. */
+(function () {
+  var badges = document.querySelectorAll(".sup-badge");
+  var toast = document.getElementById("supToast");
+  var inSupport = location.pathname === "/shop/support";
+  var hideTimer = null;
+  function stored(key) {
+    try { return parseInt(localStorage.getItem(key) || "0", 10) || 0; }
+    catch (e) { return 0; }
+  }
+  function store(key, value) {
+    try { localStorage.setItem(key, String(value)); } catch (e) {}
+  }
+  function paint(unread) {
+    badges.forEach(function (b) {
+      b.hidden = !unread;
+      b.textContent = unread > 99 ? "99+" : String(unread);
+    });
+  }
+  function showToast(latest) {
+    store("yemen-sup-seen-id", latest);
+    store("yemen-sup-toast-at", Date.now());
+    toast.hidden = false;
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(function () { toast.hidden = true; }, 9000);
+  }
+  document.getElementById("supToastClose").addEventListener(
+    "click", function () { toast.hidden = true; });
+  function poll() {
+    if (document.hidden) return;
+    fetch("/shop/support/unread", {credentials: "same-origin"})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || !d.ok) return;
+        paint(d.unread || 0);
+        if (!d.unread || !d.latest) return;
+        if (inSupport) { store("yemen-sup-seen-id", d.latest); return; }
+        var seen = stored("yemen-sup-seen-id");
+        var lastToast = stored("yemen-sup-toast-at");
+        if (d.latest > seen
+            && Date.now() - lastToast >= 10 * 60 * 1000) {
+          showToast(d.latest);
+        } else if (d.latest > seen) {
+          store("yemen-sup-seen-id", d.latest);
+        }
+      }).catch(function () {});
+  }
+  setTimeout(poll, 2500);
+  setInterval(poll, 45000);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) poll();
+  });
+})();
+</script>
+{% endif %}
 </body>
 </html>
