@@ -159,7 +159,7 @@
   .wa{border-radius:18px}
   /* v211: reserve the fixed store bottom-nav (~60px + safe area)
      below the frame so it never covers the composer on phones. */
-  .wa{height:calc(100vh - 186px);height:calc(100vh - 186px - env(safe-area-inset-bottom,0px));height:calc(100dvh - 186px - env(safe-area-inset-bottom,0px));min-height:0}
+  .wa{height:calc(100vh - 186px) !important;max-height:calc(100vh - 186px);min-height:0 !important}
   .wa-head{padding:7px 8px}
   .wa-tagstrip{padding:6px 10px}
   .wa-tagstrip .add{min-height:38px}
@@ -344,6 +344,23 @@
   function nearBottom() {
     return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 140;
   }
+  // v213: pin the frame height in JS too, so no browser CSS quirk
+  // can stretch the chat down the page and kill the inner scroll.
+  function pinFrame() {
+    var root = document.getElementById("waRoot");
+    if (!root) return;
+    if (window.innerWidth <= 600) {
+      var h = Math.max(320, window.innerHeight - 186);
+      root.style.height = h + "px";
+      root.style.maxHeight = h + "px";
+      root.style.minHeight = "0px";
+    } else {
+      root.style.height = ""; root.style.maxHeight = ""; root.style.minHeight = "";
+    }
+  }
+  pinFrame();
+  window.addEventListener("resize", pinFrame);
+  window.addEventListener("orientationchange", function () { setTimeout(pinFrame, 250); });
   // v210: header/composer fixed in frame, messages scroll alone.
   // Down button appears when reading old messages; new arrivals
   // while away only bump its counter, never jump the scroll.
