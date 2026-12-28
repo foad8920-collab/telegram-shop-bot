@@ -67,6 +67,25 @@
 .wl-actions button{flex:1;min-height:52px;border-radius:999px;font:inherit;font-size:15px;font-weight:900;cursor:pointer}
 .wl-cancel{border:1px solid var(--card-border);background:transparent;color:var(--text)}
 .wl-create{border:0;background:#00a884;color:#fff}
+/* v214: auto-reply settings */
+.wl-top{flex-wrap:wrap}
+.wl-ar-card{border:1.5px solid var(--card-border);border-radius:16px;padding:13px;margin-bottom:12px}
+.wl-ar-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.wl-ar-kind{font-weight:900;font-size:15px}
+.wl-ar-when{font-size:12px;color:var(--muted);font-weight:800}
+.wl-switch{margin-inline-start:auto;min-width:86px;min-height:44px;border-radius:999px;border:1.5px solid var(--card-border);background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:900;cursor:pointer;padding:6px 14px}
+.wl-switch.on{background:#00a884;border-color:#00a884;color:#fff}
+.wl-ar-body{box-sizing:border-box;width:100%;min-height:76px;border:1.5px solid var(--card-border);outline:0;border-radius:13px;background:var(--bg);color:var(--text);font:inherit;font-size:14.5px;line-height:1.7;padding:10px 13px;margin-top:10px;resize:vertical}
+.wl-ar-body:focus{border-color:#00a884}
+.wl-ar-fields{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
+.wl-ar-fields label{flex:1;min-width:104px;font-size:12px;font-weight:900;color:var(--muted)}
+.wl-ar-fields input,.wl-ar-fields select{box-sizing:border-box;width:100%;height:48px;border:1.5px solid var(--card-border);outline:0;border-radius:12px;background:var(--bg);color:var(--text);font:inherit;font-size:14.5px;padding:0 12px;margin-top:5px}
+.wl-ar-actions{display:flex;gap:8px;margin-top:11px}
+.wl-ar-actions button{flex:1;min-height:48px;border-radius:999px;font:inherit;font-size:14px;font-weight:900;cursor:pointer}
+.wl-ar-save{border:0;background:#00a884;color:#fff}
+.wl-ar-del{border:1.5px solid rgba(229,72,77,.55);background:transparent;color:#e5484d}
+.wl-delconv{flex:0 0 44px;width:44px;height:44px;border:0;background:transparent;font-size:19px;cursor:pointer;border-radius:50%;display:grid;place-items:center}
+.wl-delconv:hover{background:rgba(229,72,77,.14)}
 @media (max-width:600px){
   .wl{border-radius:18px}
   .wl-list{max-height:58vh;max-height:58dvh}
@@ -79,6 +98,7 @@
 <div class="wl">
   <div class="wl-top">
     <div class="wl-title">الدعم الفني</div>
+    <button type="button" class="wl-manage" id="wlAuto">🤖 الردود الآلية</button>
     <button type="button" class="wl-manage" id="wlManage">🏷️ التصنيفات</button>
   </div>
   <div class="wl-search">
@@ -109,11 +129,45 @@
   </div>
 </div>
 
+<div class="wl-overlay" id="wlAutoOverlay">
+  <div class="wl-sheet">
+    <h3>🤖 الردود الآلية</h3>
+    <p>تُرسل مرة واحدة في المحادثة باليوم، وتظهر للعميل بعلامة «رد آلي». اكتب {name} في النص ليظهر اسم العميل. انتهى الدوام يغني عن رد التأخر، وردك اليدوي يلغي رد التأخر.</p>
+    <div id="wlAutoRows"></div>
+    <div class="wl-label">إضافة رد آلي جديد</div>
+    <div class="wl-ar-fields">
+      <label>النوع
+        <select id="wlAutoKind">
+          <option value="welcome">ترحيب فوري</option>
+          <option value="delay">تأخر الرد</option>
+          <option value="offhours">انتهى الدوام</option>
+        </select>
+      </label>
+      <label>دقائق التأخر
+        <input id="wlAutoDelay" type="number" min="1" max="1440" value="10">
+      </label>
+      <label>بدء الدوام المنتهي
+        <input id="wlAutoStart" type="time" value="23:30">
+      </label>
+      <label>بدء الدوام
+        <input id="wlAutoEnd" type="time" value="08:30">
+      </label>
+    </div>
+    <textarea class="wl-ar-body" id="wlAutoBody" maxlength="1000" placeholder="نص الرد الآلي…"></textarea>
+    <p class="wl-sheet-err" id="wlAutoErr"></p>
+    <div class="wl-actions">
+      <button type="button" class="wl-cancel" id="wlAutoClose">تم</button>
+      <button type="button" class="wl-create" id="wlAutoCreate">إضافة الرد</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (function () {
   "use strict";
   var conversations = {{ conversations | tojson }};
   var labels = {{ labels | tojson }};
+  var autoreplies = {{ autoreplies | tojson }};
   var filter = "all";
   var draft = {icon: "📌", color: "#0f766e"};
   var editingId = null;
@@ -222,8 +276,8 @@
         : (typing ? "يكتب الآن..."
            : (c.last_image && !c.last_body ? "📷 صورة" : c.last_body));
       var when = c.day === "اليوم" ? c.clock : (c.day || c.clock || "");
-      return '<a class="wl-row" href="/shop/settings/support/chat/' +
-        c.user_id + '">' +
+      return '<div class="wl-row"><a href="/shop/settings/support/chat/' +
+        c.user_id + '" style="display:flex;gap:12px;align-items:center;flex:1;min-width:0;color:inherit;text-decoration:none">' +
         '<span class="wl-ava-wrap"><span class="wl-ava" ' +
         'style="background:' + color + '">' + esc(initial) + "</span>" +
         (!c.block && c.presence && c.presence.online
@@ -252,7 +306,10 @@
           ? '<span class="wl-tags">' + c.label_ids.map(tagHtml).join("") +
             "</span>"
           : "") +
-        "</span></a>";
+        "</span></a>" +
+        '<button type="button" class="wl-delconv" data-delconv="' +
+        c.user_id + '" aria-label="حذف محادثة ' + esc(c.name) +
+        '" title="حذف المحادثة">🗑️</button></div>';
     }).join("") : '<div class="wl-empty">لا محادثات هنا بعد<br>' +
       "جرّب بحثاً أو تصنيفاً ثانياً</div>";
   }
@@ -276,6 +333,42 @@
     render();
   });
   q.addEventListener("input", render);
+  listEl.addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-delconv]");
+    if (!b) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    var uid = parseInt(b.dataset.delconv, 10);
+    var conv = null;
+    conversations.forEach(function (c) {
+      if (c.user_id === uid) conv = c;
+    });
+    if (!conv) return;
+    if (!window.confirm(
+          "حذف محادثة «" + conv.name + "» نهائياً؟\n" +
+          "ستُحذف " + (conv.message_count || 0) +
+          " رسالة بصورها وتفاعلاتها وتصنيفاتها، ولا يمكن التراجع.\n" +
+          "حساب العميل ورصيده وطلباته وحظره لا تُمس.")) {
+      return;
+    }
+    b.disabled = true;
+    postJson("/shop/settings/support/delete-conversation",
+             {user_id: uid})
+      .then(function (res) {
+        if (res.ok) {
+          conversations = conversations.filter(function (c) {
+            return c.user_id !== uid;
+          });
+          render();
+        } else {
+          b.disabled = false;
+          window.alert("تعذّر حذف المحادثة، أعد المحاولة.");
+        }
+      }).catch(function () {
+        b.disabled = false;
+        window.alert("تعذّر الاتصال، أعد المحاولة.");
+      });
+  });
 
   var overlay = document.getElementById("wlOverlay");
   function renderSheet() {
@@ -482,6 +575,144 @@
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") pollPresence(true);
   });
+
+  // --- v214: auto-reply settings sheet ---
+  var autoOverlay = document.getElementById("wlAutoOverlay");
+  function autoWhen(r) {
+    if (r.kind === "welcome") return "بعد أول رسالة من العميل في اليوم";
+    if (r.kind === "delay") {
+      return "بعد " + r.delay_minutes + " دقيقة بلا رد منك";
+    }
+    return "من " + r.start_time + " إلى " + r.end_time +
+      " بتوقيت السعودية";
+  }
+  function renderAuto() {
+    document.getElementById("wlAutoRows").innerHTML =
+      autoreplies.map(function (r) {
+        var fields = "";
+        if (r.kind === "delay") {
+          fields = '<div class="wl-ar-fields"><label>دقائق التأخر' +
+            '<input type="number" min="1" max="1440" data-f="delay" ' +
+            'value="' + r.delay_minutes + '"></label></div>';
+        } else if (r.kind === "offhours") {
+          fields = '<div class="wl-ar-fields">' +
+            '<label>انتهاء الدوام<input type="time" data-f="start" ' +
+            'value="' + esc(r.start_time) + '"></label>' +
+            '<label>بدء الدوام<input type="time" data-f="end" ' +
+            'value="' + esc(r.end_time) + '"></label></div>';
+        }
+        return '<div class="wl-ar-card" data-id="' + r.id + '">' +
+          '<div class="wl-ar-head"><span class="wl-ar-kind">🤖 ' +
+          esc(r.kind_ar) + '</span><span class="wl-ar-when">' +
+          esc(autoWhen(r)) + "</span>" +
+          '<button type="button" class="wl-switch' +
+          (r.is_active ? " on" : "") + '" data-toggle="' + r.id + '">' +
+          (r.is_active ? "مفعّل" : "موقوف") + "</button></div>" +
+          '<textarea class="wl-ar-body" maxlength="1000" data-f="body">' +
+          esc(r.body) + "</textarea>" + fields +
+          '<div class="wl-ar-actions">' +
+          '<button type="button" class="wl-ar-save" data-save="' +
+          r.id + '">حفظ</button>' +
+          '<button type="button" class="wl-ar-del" data-del="' +
+          r.id + '">حذف</button></div></div>';
+      }).join("") ||
+      "<p>لا ردود آلية بعد، أضف أول رد تحت.</p>";
+  }
+  function autoErr(text) {
+    var e = document.getElementById("wlAutoErr");
+    e.textContent = text || "";
+    e.style.display = text ? "block" : "none";
+  }
+  function autoPost(payload) {
+    return postJson("/shop/settings/support/autoreplies", payload)
+      .then(function (res) {
+        if (res.ok) {
+          autoreplies = res.autoreplies;
+          autoErr("");
+          renderAuto();
+        } else {
+          autoErr(res.error || "تعذّر الحفظ، أعد المحاولة.");
+        }
+        return res;
+      }).catch(function () {
+        autoErr("تعذّر الاتصال، أعد المحاولة.");
+      });
+  }
+  document.getElementById("wlAuto").addEventListener("click", function () {
+    autoErr("");
+    renderAuto();
+    autoOverlay.className = "wl-overlay open";
+  });
+  document.getElementById("wlAutoClose").addEventListener("click",
+    function () { autoOverlay.className = "wl-overlay"; });
+  autoOverlay.addEventListener("click", function (ev) {
+    if (ev.target === autoOverlay) autoOverlay.className = "wl-overlay";
+  });
+  document.getElementById("wlAutoRows").addEventListener("click",
+    function (ev) {
+      var t = ev.target.closest("[data-toggle]");
+      var sv = ev.target.closest("[data-save]");
+      var d = ev.target.closest("[data-del]");
+      function ruleOf(id) {
+        for (var i = 0; i < autoreplies.length; i++) {
+          if (autoreplies[i].id === id) return autoreplies[i];
+        }
+        return null;
+      }
+      if (t) {
+        var tr = ruleOf(parseInt(t.dataset.toggle, 10));
+        if (tr) {
+          autoPost({action: "toggle", id: tr.id,
+                    is_active: !tr.is_active});
+        }
+        return;
+      }
+      if (sv) {
+        var sr = ruleOf(parseInt(sv.dataset.save, 10));
+        var card = sv.closest(".wl-ar-card");
+        if (!sr || !card) return;
+        var bodyEl = card.querySelector('[data-f="body"]');
+        var delayEl = card.querySelector('[data-f="delay"]');
+        var startEl = card.querySelector('[data-f="start"]');
+        var endEl = card.querySelector('[data-f="end"]');
+        autoPost({
+          action: "edit", id: sr.id, kind: sr.kind,
+          body: bodyEl ? bodyEl.value.trim() : sr.body,
+          is_active: sr.is_active,
+          delay_minutes: delayEl ? parseInt(delayEl.value, 10)
+                                 : sr.delay_minutes,
+          start_time: startEl ? startEl.value : sr.start_time,
+          end_time: endEl ? endEl.value : sr.end_time
+        });
+        return;
+      }
+      if (d) {
+        var dr = ruleOf(parseInt(d.dataset.del, 10));
+        if (!dr) return;
+        if (!window.confirm("حذف رد «" + dr.kind_ar +
+                            "» الآلي نهائياً؟")) return;
+        autoPost({action: "delete", id: dr.id});
+      }
+    });
+  document.getElementById("wlAutoCreate").addEventListener("click",
+    function () {
+      var body = document.getElementById("wlAutoBody").value.trim();
+      if (!body) { autoErr("اكتب نص الرد أولاً."); return; }
+      autoPost({
+        action: "create",
+        kind: document.getElementById("wlAutoKind").value,
+        body: body, is_active: true,
+        delay_minutes: parseInt(
+          document.getElementById("wlAutoDelay").value, 10) || 10,
+        start_time: document.getElementById("wlAutoStart").value ||
+          "23:30",
+        end_time: document.getElementById("wlAutoEnd").value || "08:30"
+      }).then(function (res) {
+        if (res && res.ok) {
+          document.getElementById("wlAutoBody").value = "";
+        }
+      });
+    });
 
   render();
 })();

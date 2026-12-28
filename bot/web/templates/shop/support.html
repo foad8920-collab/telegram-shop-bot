@@ -155,6 +155,39 @@
 .wa-pickrow .colordot{border-radius:50%;width:42px;height:42px}
 .wa-pickrow .colordot.on{border-color:var(--text);transform:scale(1.12)}
 .wa-sheet-err{display:none;color:#e5484d;font-size:13px;font-weight:800;margin-top:10px}
+/* v214: product card, auto-reply badge, shortcut panel */
+.wa-auto{display:inline-block;font-size:11px;font-weight:900;color:var(--wa-amber);border:1px solid rgba(245,197,66,.45);border-radius:999px;padding:1px 9px;margin-bottom:5px}
+.wa-prod{white-space:normal;min-width:210px}
+.wa-prod-img{width:100%;max-height:150px;object-fit:contain;background:rgba(255,255,255,.06);border-radius:9px;margin-bottom:7px}
+.wa-prod-name{font-weight:900;font-size:15.5px;line-height:1.5}
+.wa-prod-cat{font-size:12px;color:var(--wa-mut);margin-top:1px}
+.wa-prod-desc{font-size:13.5px;line-height:1.7;margin-top:6px;white-space:pre-line;overflow-wrap:anywhere}
+.wa-prod-prices{margin-top:8px;display:flex;flex-direction:column;gap:2px;font-weight:900;font-size:14px}
+.wa-prod-prices .usd{color:var(--wa-amber)}
+.wa-prod-out{margin-top:8px;background:rgba(229,72,77,.15);color:#ff9a9e;border:1px solid rgba(229,72,77,.45);border-radius:9px;padding:6px 10px;font-size:12.5px;font-weight:900;text-align:center}
+[data-theme="light"] .wa-prod-out{color:#b42318}
+.wa-prod-btns{display:flex;gap:6px;margin-top:9px}
+.wa-prod-btns a,.wa-prod-btns button,.wa-prod-btns span{flex:1;min-height:44px;display:grid;place-items:center;border-radius:11px;font:inherit;font-size:13px;font-weight:900;text-decoration:none;cursor:pointer;padding:4px 2px;text-align:center}
+.wa-prod-buy{background:#f5c542;color:#231a00;border:0}
+.wa-prod-buy.off{background:rgba(127,150,180,.25);color:var(--wa-mut);cursor:not-allowed}
+.wa-prod-view,.wa-prod-tr{background:transparent;color:var(--wa-tx);border:1.5px solid var(--wa-line)}
+.wa-prod-link a{color:var(--wa-tick);font-weight:800;overflow-wrap:anywhere}
+.wa-short{display:none;position:absolute;inset-inline-start:8px;bottom:84px;z-index:31;width:min(430px,calc(100% - 16px));background:var(--wa-bar);border:1px solid var(--wa-line);border-radius:18px;box-shadow:0 18px 45px rgba(0,0,0,.5);overflow:hidden;color:var(--wa-tx)}
+.wa-short.open{display:flex;flex-direction:column;height:min(380px,56vh);height:min(380px,56dvh);max-height:calc(100% - 150px);min-height:240px}
+.wa-short-head{flex:0 0 auto;padding:11px 14px 2px;font-weight:900;color:var(--wa-amber)}
+.wa-short-results{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px 8px 10px;display:flex;flex-direction:column;gap:6px}
+.wa-short-item{display:flex;gap:9px;align-items:center;width:100%;text-align:right;background:var(--wa-pill);color:var(--wa-tx);border:1px solid var(--wa-line);border-radius:13px;padding:8px 10px;font:inherit;cursor:pointer;min-height:56px}
+.wa-short-item img{width:42px;height:42px;object-fit:contain;border-radius:9px;background:rgba(255,255,255,.07);flex:0 0 42px}
+.wa-short-item .nm{flex:1;min-width:0;font-weight:800;font-size:13.5px;line-height:1.5}
+.wa-short-item .ct{display:block;font-size:11.5px;color:var(--wa-mut);font-weight:700}
+.wa-short-item .pr{color:var(--wa-amber);font-weight:900;font-size:13px;white-space:nowrap}
+.wa-short-none{text-align:center;color:var(--wa-mut);padding:24px 10px;font-size:13.5px;line-height:1.8}
+.wa-short-actions{display:none;flex:0 0 auto;gap:8px;padding:10px;border-top:1px solid var(--wa-line)}
+.wa-short-actions.show{display:flex}
+.wa-short-actions button{flex:1;min-height:48px;border-radius:13px;font:inherit;font-weight:900;cursor:pointer}
+.wa-short-card{border:0;background:#00a884;color:#fff}
+.wa-short-link{border:1.5px solid var(--wa-line);background:transparent;color:var(--wa-tx)}
+.wa-short-actions button:disabled{opacity:.55;cursor:wait}
 @media (max-width:600px){
   .wa{border-radius:18px}
   /* v211: reserve the fixed store bottom-nav (~60px + safe area)
@@ -236,6 +269,9 @@
       <button type="button" id="waEmojiBtn" aria-label="الإيموجي" aria-expanded="false"><span id="waEmojiIcon">
         <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.4 2.2 2 3.5 2s2.5-.6 3.5-2"/><circle cx="9" cy="9.5" r=".6" fill="currentColor"/><circle cx="15" cy="9.5" r=".6" fill="currentColor"/></svg></span>
       </button>
+      {% if admin_mode %}
+      <button type="button" id="waShortBtn" aria-label="اختصارات المنتجات" aria-expanded="false" title="اختصارات المنتجات" style="font-size:21px">⚡</button>
+      {% endif %}
       <textarea id="waInput" rows="1" maxlength="2000" placeholder="اكتب رسالة"></textarea>
       <label for="waImage" title="إرفاق صورة" aria-label="إرفاق صورة">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14.5 8.7"/></svg>
@@ -254,6 +290,17 @@
     <div class="wa-catname"><span id="waCatName"></span><span class="wa-tones" id="waTones"></span></div>
     <div class="wa-grid" id="waGrid"></div>
   </div>
+  {% if admin_mode %}
+  <div class="wa-short" id="waShort">
+    <div class="wa-short-head">⚡ اختصارات المنتجات</div>
+    <div class="wa-search"><input id="waShortQ" type="search" placeholder="ابحث عن منتج… جيمناي، نجوم، متابعين"></div>
+    <div class="wa-short-results" id="waShortResults"></div>
+    <div class="wa-short-actions" id="waShortActions">
+      <button type="button" class="wa-short-card" id="waShortCard">🛒 بطاقة كاملة</button>
+      <button type="button" class="wa-short-link" id="waShortLink">🔗 رابط فقط</button>
+    </div>
+  </div>
+  {% endif %}
   <div class="wa-blockedbar" id="waBlockedBar"></div>
   <p class="wa-err" id="waErr"></p>
 </div>
@@ -397,6 +444,79 @@
       'stroke-linejoin="round">' + paths + "</svg></span>";
   }
 
+  // v214: product card/link rendering. Prices and availability
+  // arrive resolved live from the server on every poll; the
+  // translation toggle reuses the site /shop/translate endpoint
+  // (DeepL/Google/MyMemory chain) and caches per message here so
+  // poll re-renders never lose the chosen language.
+  var prodTr = {};
+  function safeImg(u) {
+    return (typeof u === "string" &&
+            (u.indexOf("http") === 0 || u.charAt(0) === "/")) ? u : "";
+  }
+  function priceLines(prices) {
+    if (!prices) return "";
+    var rows = "";
+    if (prices.usd) rows += '<span class="usd">💵 ' + esc(prices.usd) + "</span>";
+    if (prices.yer) rows += "<span>🇾🇪 " + esc(prices.yer) + "</span>";
+    if (prices.sar) rows += "<span>🇸🇦 " + esc(prices.sar) + "</span>";
+    return rows ? '<div class="wa-prod-prices">' + rows + "</div>" : "";
+  }
+  function productHtml(m) {
+    if (!m.product_ref) return "";
+    var prod = m.product;
+    if (!prod) {
+      return '<span class="wa-text">' + esc(m.body) + "</span>" +
+        '<div class="wa-prod-out">غير متوفر حالياً</div>';
+    }
+    if (m.product_mode === "link") {
+      return '<span class="wa-prod-link">🛒 <b>' + esc(prod.name) +
+        '</b><br><a href="' + esc(prod.url) + '">افتح المنتج في المتجر</a></span>' +
+        (prod.available ? "" :
+          '<div class="wa-prod-out">غير متوفر حالياً</div>');
+    }
+    var tr = prodTr[m.id];
+    var desc = (tr && tr.shown && tr.text) ? tr.text : (prod.description || "");
+    var img = safeImg(prod.image_url);
+    var cat = [prod.category, prod.supplier_name].filter(Boolean).join(" · ");
+    var html = '<div class="wa-prod">';
+    if (img) html += '<img class="wa-prod-img" src="' + esc(img) +
+      '" alt="" loading="lazy" onerror="this.style.display=\'none\'">';
+    html += '<div class="wa-prod-name">🛒 ' + esc(prod.name) + "</div>";
+    if (cat) html += '<div class="wa-prod-cat">' + esc(cat) + "</div>";
+    if (desc) html += '<div class="wa-prod-desc">' + esc(desc) + "</div>";
+    html += priceLines(prod.prices);
+    if (!prod.available) {
+      html += '<div class="wa-prod-out">غير متوفر حالياً</div>';
+    }
+    html += '<div class="wa-prod-btns">' +
+      (prod.available
+        ? '<a class="wa-prod-buy" href="' + esc(prod.url) + '">🛒 شراء الآن</a>'
+        : '<span class="wa-prod-buy off" aria-disabled="true">🛒 شراء الآن</span>') +
+      '<a class="wa-prod-view" href="' + esc(prod.url) + '">👁️ عرض</a>' +
+      (prod.description
+        ? '<button type="button" class="wa-prod-tr" data-tr="' + m.id +
+          '">🌐 ' + ((tr && tr.shown) ? "الأصل" : "ترجمة") + "</button>"
+        : "") +
+      "</div></div>";
+    return html;
+  }
+  function toggleTranslate(msgId) {
+    var m = null;
+    messages.forEach(function (x) { if (String(x.id) === String(msgId)) m = x; });
+    if (!m || !m.product || !m.product.description) return;
+    var tr = prodTr[m.id] || (prodTr[m.id] = {text: "", shown: false});
+    if (tr.text) { tr.shown = !tr.shown; renderMessages(true); return; }
+    postJson("/shop/translate", {text: m.product.description})
+      .then(function (d) {
+        if (d.ok && d.text) {
+          tr.text = d.text; tr.shown = true; renderMessages(true);
+        } else {
+          showErr(d.error || "تعذّرت الترجمة الآن.");
+        }
+      }).catch(function () { showErr("تعذّرت الترجمة الآن."); });
+  }
+
   function renderMessages(keepScroll) {
     var wasNear = nearBottom();
     var prevTop = chat.scrollTop, prevH = chat.scrollHeight;
@@ -426,7 +546,12 @@
             '" target="_blank" rel="noopener"><img src="/shop/support/img/' +
             m.id + '" alt="صورة مرفقة" loading="lazy"></a>';
         }
-        html += '<span class="wa-text">' + esc(m.body) + "</span>" +
+        if (m.auto_kind) {
+          html += '<span class="wa-auto">رد آلي 🤖</span>';
+        }
+        html += productHtml(m) +
+          (m.product_ref ? "" :
+            '<span class="wa-text">' + esc(m.body) + "</span>") +
           '<span class="wa-meta"><span>' + esc(m.clock || m.time || "") +
           "</span>" + ticks + "</span>";
         if (m.reaction) {
@@ -465,6 +590,7 @@
       if (ub) ub.addEventListener("click", unblockCustomer);
       form.style.display = "none";
       if (typeof setPicker === "function") setPicker(false);
+      if (typeof setShortcuts === "function") setShortcuts(false);
       bar.textContent = "هذا العميل محظور، لا تصل رسائله ولا يمكنك مراسلته حتى تلغي الحظر";
       bar.className = "wa-blockedbar show";
       var st = document.getElementById("waStatus");
@@ -748,6 +874,8 @@
   var suppressClickUntil = 0;
   msgsEl.addEventListener("click", function (ev) {
     if (Date.now() < suppressClickUntil) return;
+    var trBtn = ev.target.closest("[data-tr]");
+    if (trBtn) { toggleTranslate(trBtn.dataset.tr); return; }
     var btn = ev.target.closest(".wa-react-btn");
     if (btn) { openReactMenu(btn.closest(".wa-bub")); return; }
     closeReactMenus();
@@ -1094,6 +1222,134 @@
     notifyTyping();
     positionPicker();
   });
+
+  // --- v214 admin only: ⚡ product shortcuts floating panel ---
+{% if admin_mode %}
+  var shortPanel = document.getElementById("waShort");
+  var shortQ = document.getElementById("waShortQ");
+  var shortResults = document.getElementById("waShortResults");
+  var shortActions = document.getElementById("waShortActions");
+  var shortSelected = null, shortTimer = null, shortSending = false;
+  function positionShortcuts() {
+    if (!shortPanel.classList.contains("open")) return;
+    var root = document.getElementById("waRoot");
+    var anchorTop = form.offsetTop;
+    if (attachChip.classList.contains("show")) {
+      anchorTop = Math.min(anchorTop, attachChip.offsetTop);
+    }
+    shortPanel.style.bottom =
+      Math.max(8, root.clientHeight - anchorTop + 8) + "px";
+  }
+  function setShortcuts(open) {
+    shortPanel.className = "wa-short" + (open ? " open" : "");
+    document.getElementById("waShortBtn")
+      .setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      setPicker(false);
+      positionShortcuts();
+      if (!shortResults.innerHTML) searchShortcuts();
+      setTimeout(function () { shortQ.focus(); }, 60);
+    }
+  }
+  function renderShortResults(products) {
+    shortSelected = null;
+    shortActions.className = "wa-short-actions";
+    if (!products.length) {
+      shortResults.innerHTML = '<div class="wa-short-none">' +
+        "لا منتجات متوفرة بهذا البحث<br>جرّب كلمة ثانية</div>";
+      return;
+    }
+    shortResults.innerHTML = products.map(function (prod) {
+      var img = safeImg(prod.image_url);
+      var cat = [prod.category, prod.supplier_name]
+        .filter(Boolean).join(" · ");
+      return '<button type="button" class="wa-short-item" data-ref="' +
+        esc(prod.ref) + '">' +
+        (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" ' +
+               'onerror="this.style.display=\'none\'">' : "") +
+        '<span class="nm">' + esc(prod.name) +
+        (cat ? '<span class="ct">' + esc(cat) + "</span>" : "") +
+        '</span><span class="pr">' +
+        esc((prod.prices && prod.prices.usd) || "") + "</span></button>";
+    }).join("");
+    shortResults.querySelectorAll("[data-ref]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        shortSelected = b.dataset.ref;
+        shortResults.querySelectorAll("[data-ref]").forEach(
+          function (x) { x.style.borderColor = ""; });
+        b.style.borderColor = "#00a884";
+        shortActions.className = "wa-short-actions show";
+      });
+    });
+  }
+  function searchShortcuts() {
+    shortResults.innerHTML =
+      '<div class="wa-short-none">جارٍ البحث…</div>';
+    fetch("/shop/settings/support/products?q=" +
+          encodeURIComponent(shortQ.value.trim()))
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ok) renderShortResults(d.products || []);
+        else shortResults.innerHTML =
+          '<div class="wa-short-none">تعذّر البحث، أعد المحاولة</div>';
+      }).catch(function () {
+        shortResults.innerHTML =
+          '<div class="wa-short-none">تعذّر الاتصال، أعد المحاولة</div>';
+      });
+  }
+  function sendShortcut(mode) {
+    if (!shortSelected || shortSending || isBlocked()) return;
+    shortSending = true;
+    document.getElementById("waShortCard").disabled = true;
+    document.getElementById("waShortLink").disabled = true;
+    postJson("/shop/settings/support/send-product", {
+      user_id: OPEN_UID, ref: shortSelected, mode: mode,
+      client_key: clientKeyFor("prod:" + shortSelected + ":" + mode)
+    }).then(function (d) {
+      if (d.ok) {
+        pendingKey = null; pendingSig = null;
+        setShortcuts(false); showErr("");
+        refreshMessages().then(scrollDown);
+      } else {
+        showErr(d.error || "تعذّر إرسال المنتج.");
+      }
+    }).catch(function () { showErr("تعذّر الاتصال، أعد المحاولة."); })
+    .then(function () {
+      shortSending = false;
+      document.getElementById("waShortCard").disabled = false;
+      document.getElementById("waShortLink").disabled = false;
+    });
+  }
+  document.getElementById("waShortBtn").addEventListener("click",
+    function () {
+      setShortcuts(!shortPanel.classList.contains("open"));
+    });
+  shortQ.addEventListener("input", function () {
+    if (shortTimer) clearTimeout(shortTimer);
+    shortTimer = setTimeout(searchShortcuts, 350);
+  });
+  document.getElementById("waShortCard").addEventListener("click",
+    function () { sendShortcut("card"); });
+  document.getElementById("waShortLink").addEventListener("click",
+    function () { sendShortcut("link"); });
+  document.addEventListener("click", function (ev) {
+    if (!shortPanel.classList.contains("open")) return;
+    var path = ev.composedPath ? ev.composedPath() : [];
+    if (path.indexOf(shortPanel) > -1) return;
+    if (shortPanel.contains(ev.target)) return;
+    if (ev.target.closest && ev.target.closest("#waShortBtn")) return;
+    setShortcuts(false);
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && shortPanel.classList.contains("open")) {
+      setShortcuts(false);
+    }
+  });
+  input.addEventListener("focus", function () {
+    if (shortPanel.classList.contains("open")) setShortcuts(false);
+  });
+  window.addEventListener("resize", positionShortcuts);
+{% endif %}
 
   // --- Admin only: menu, two-level block, free labels, pin ---
 {% if admin_mode %}

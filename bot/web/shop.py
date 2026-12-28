@@ -2383,6 +2383,62 @@ async def _ensure_site_tables(session):
             "idx_support_msg_client_key "
             "ON site_support_messages (user_id, sender, client_key) "
             "WHERE client_key <> ''"))
+        # v214: product shortcuts + auto replies. Additive only:
+        # product_ref/mode point at the live product (prices are
+        # resolved at render time), auto_kind marks auto replies
+        # ('welcome:3' = kind:rule id). Legacy rows keep ''.
+        for _col_sql in (
+            "ALTER TABLE site_support_messages "
+            "ADD COLUMN IF NOT EXISTS product_ref "
+            "TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE site_support_messages "
+            "ADD COLUMN IF NOT EXISTS product_mode "
+            "TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE site_support_messages "
+            "ADD COLUMN IF NOT EXISTS auto_kind "
+            "TEXT NOT NULL DEFAULT ''",
+        ):
+            await session.execute(text(_col_sql))
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_support_autoreplies "
+            "(id SERIAL PRIMARY KEY, kind TEXT NOT NULL, "
+            "body TEXT NOT NULL, "
+            "is_active INTEGER NOT NULL DEFAULT 1, "
+            "delay_minutes INTEGER NOT NULL DEFAULT 10, "
+            "start_time TEXT NOT NULL DEFAULT '23:30', "
+            "end_time TEXT NOT NULL DEFAULT '08:30', "
+            "sort_order INTEGER NOT NULL DEFAULT 0, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+        _ar_seeded = (await session.execute(text(
+            "SELECT value FROM site_settings "
+            "WHERE name = 'support_autoreplies_seeded'"))).first()
+        if not _ar_seeded:
+            for _i, (_k, _b, _dm, _st, _en) in enumerate([
+                    ("welcome",
+                     "أهلاً بك في منصة اليمن الإلكترونية 🌹 وصلتنا "
+                     "رسالتك، وسيرد عليك المشرف قريباً إن شاء الله. "
+                     "اكتب طلبك كاملاً عشان نخدمك بسرعة.",
+                     10, "23:30", "08:30"),
+                    ("delay",
+                     "نعتذر عن التأخير 🙏 رسالتك عند المشرف وسيرد "
+                     "عليك فور توفره.",
+                     10, "23:30", "08:30"),
+                    ("offhours",
+                     "انتهى دوام اليوم 🌙 رسالتك محفوظة عندنا، "
+                     "وسنرد عليك مع بدء الدوام صباحاً إن شاء الله. "
+                     "شكراً لثقتك.",
+                     10, "23:30", "08:30")]):
+                await session.execute(text(
+                    "INSERT INTO site_support_autoreplies "
+                    "(kind, body, delay_minutes, start_time, "
+                    "end_time, sort_order) "
+                    "VALUES (:k, :b, :dm, :st, :en, :so)"),
+                    {"k": _k, "b": _b, "dm": _dm, "st": _st,
+                     "en": _en, "so": _i})
+            await session.execute(text(
+                "INSERT INTO site_settings (name, value) "
+                "VALUES ('support_autoreplies_seeded', '1') "
+                "ON CONFLICT (name) DO NOTHING"))
         _seeded = (await session.execute(text(
             "SELECT value FROM site_settings "
             "WHERE name = 'support_labels_seeded'"))).first()
@@ -6563,7 +6619,8 @@ async def _support_last_activity(session, user_id, sender):
     await _ensure_site_tables(session)
     row = (await session.execute(text(
         "SELECT MAX(created_at) FROM site_support_messages "
-        "WHERE user_id = :u AND sender = :s"),
+        "WHERE user_id = :u AND sender = :s "
+        "AND COALESCE(auto_kind, '') = ''"),
         {"u": int(user_id), "s": sender})).first()
     return row[0] if row else None
 
@@ -6747,17 +6804,21 @@ async def _support_existing_id(session, user_id, sender, client_key):
 
 
 async def _support_insert_text(session, user_id, user_name, sender,
-                               body, client_key):
+                               body, client_key, product_ref="",
+                               product_mode="", auto_kind=""):
     """Insert one text message; returns (id, duplicate). The partial
     unique index makes concurrent retries collapse to one row."""
     row = (await session.execute(text(
         "INSERT INTO site_support_messages "
         "(user_id, user_name, sender, body, is_read, is_delivered, "
-        "client_key) VALUES (:u, :n, :s, :b, 0, 0, :k) "
+        "client_key, product_ref, product_mode, auto_kind) "
+        "VALUES (:u, :n, :s, :b, 0, 0, :k, :pr, :pm, :ak) "
         "ON CONFLICT (user_id, sender, client_key) "
         "WHERE client_key <> '' DO NOTHING RETURNING id"),
         {"u": int(user_id), "n": str(user_name or "")[:100],
-         "s": sender, "b": body, "k": client_key})).first()
+         "s": sender, "b": body, "k": client_key,
+         "pr": product_ref or "", "pm": product_mode or "",
+         "ak": auto_kind or ""})).first()
     if row:
         return row[0], False
     existing = await _support_existing_id(session, user_id, sender,
@@ -6827,10 +6888,25 @@ async def _support_rows(session, user_id, limit=200):
     await _ensure_site_tables(session)
     rows = (await session.execute(text(
         "SELECT id, sender, body, created_at, "
-        "(image IS NOT NULL), reaction, is_read, is_delivered "
+        "(image IS NOT NULL), reaction, is_read, is_delivered, "
+        "COALESCE(product_ref, ''), COALESCE(product_mode, ''), "
+        "COALESCE(auto_kind, '') "
         "FROM site_support_messages "
         "WHERE user_id = :u ORDER BY id DESC LIMIT :n"),
         {"u": int(user_id), "n": limit})).all()
+    # v214: resolve product cards live (current price/availability
+    # with the site rates), one lookup per distinct ref.
+    cards = {}
+    refs = sorted({r[8] for r in rows if r[8]})
+    if refs:
+        try:
+            rates = await _cached_rates()
+            for ref in refs:
+                cards[ref] = await _support_product_card(
+                    session, ref, rates)
+        except Exception:
+            logger.exception("support product card resolve failed")
+            cards = {}
     out = []
     for r in reversed(rows):
         day, clock = _support_day_clock(r[3])
@@ -6839,7 +6915,10 @@ async def _support_rows(session, user_id, limit=200):
                     "has_image": bool(r[4]), "reaction": r[5] or "",
                     "is_read": bool(r[6]),
                     "is_delivered": bool(r[7]),
-                    "tick_state": _support_tick_state(r[6], r[7])})
+                    "tick_state": _support_tick_state(r[6], r[7]),
+                    "product_ref": r[8], "product_mode": r[9],
+                    "auto_kind": (r[10] or "").split(":")[0],
+                    "product": cards.get(r[8]) if r[8] else None})
     return out
 
 
@@ -6871,7 +6950,7 @@ async def _support_conversations(session, limit=200):
     rows = (await session.execute(text(
         "SELECT m.user_id, m.user_name, m.sender, m.body, "
         "(m.image IS NOT NULL), m.created_at, agg.unread, agg.name, "
-        "m.is_read, m.is_delivered, agg.last_customer_at "
+        "m.is_read, m.is_delivered, agg.last_customer_at, agg.total "
         "FROM (SELECT DISTINCT ON (user_id) * "
         "      FROM site_support_messages "
         "      ORDER BY user_id, id DESC) m "
@@ -6879,7 +6958,8 @@ async def _support_conversations(session, limit=200):
         "      SUM(CASE WHEN sender = 'customer' AND is_read = 0 "
         "          THEN 1 ELSE 0 END) AS unread, "
         "      MAX(CASE WHEN sender = 'customer' "
-        "          THEN created_at END) AS last_customer_at "
+        "          THEN created_at END) AS last_customer_at, "
+        "      COUNT(*) AS total "
         "      FROM site_support_messages GROUP BY user_id) agg "
         "  ON agg.user_id = m.user_id "
         "ORDER BY m.created_at DESC LIMIT :n"), {"n": limit})).all()
@@ -6910,6 +6990,7 @@ async def _support_conversations(session, limit=200):
             "last_image": bool(r[4]), "time": _fmt_dt(r[5]),
             "day": day, "clock": clock, "unread": int(r[6] or 0),
             "last_tick_state": _support_tick_state(r[8], r[9]),
+            "message_count": int(r[11] or 0),
             "label_ids": labels_by_user.get(uid, []),
             "block": blocks.get(uid), "pinned": uid in pins,
             "presence": (_presence_offline() if uid in blocks
@@ -6918,6 +6999,499 @@ async def _support_conversations(session, limit=200):
         })
     convs.sort(key=lambda c: (not c["pinned"],))
     return convs
+
+
+# --- v214: product shortcuts (admin) + auto replies ------------------
+# Shortcuts: the admin searches the live catalog from inside a chat
+# and sends a product card / link as a real support message. Only a
+# reference is stored (product_ref/product_mode); name, image,
+# description and the three-currency price are resolved live at
+# render time with the site's own rates, so a card can never show a
+# stale price. A product that later becomes unavailable/hidden
+# renders with a «غير متوفر حالياً» notice and a disabled buy button.
+# Auto replies: welcome (first customer message of the Riyadh day),
+# delay (no real admin reply within N minutes), off-hours
+# (23:30-08:30 Riyadh by default). Each kind fires at most once per
+# conversation per Riyadh day; off-hours replaces delay; a real
+# admin reply cancels delay; blocked customers generate nothing.
+# No background task: delay is checked on the existing message
+# polls and page opens, so it lands within one poll (~10s) of the
+# deadline while either side has the chat open, or on next open.
+_RIYADH_TZ = timezone(timedelta(hours=3))
+_AUTOREPLY_KINDS = ("welcome", "delay", "offhours")
+_AUTOREPLY_KIND_AR = {"welcome": "ترحيب فوري",
+                      "delay": "تأخر الرد",
+                      "offhours": "انتهى الدوام"}
+
+
+def _parse_product_ref(ref):
+    """'local:5' / 'supplier:8:123' -> (kind, supplier_id, id)."""
+    parts = str(ref or "").strip().split(":")
+    try:
+        if len(parts) == 2 and parts[0] == "local":
+            pid = int(parts[1])
+            return ("local", None, pid) if pid > 0 else None
+        if len(parts) == 3 and parts[0] == "supplier":
+            sid, pid = int(parts[1]), int(parts[2])
+            if sid > 0 and pid > 0:
+                return ("supplier", sid, pid)
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+def _support_card_payload(card, available):
+    return {
+        "ref": (f"local:{card['id']}" if card["kind"] == "local"
+                else f"supplier:{card['supplier_id']}:{card['id']}"),
+        "kind": card["kind"], "id": card["id"],
+        "supplier_id": card.get("supplier_id"),
+        "name": card["name"], "category": card.get("category") or "",
+        "supplier_name": card.get("supplier_name") or "",
+        "description": _shorten(card.get("description_full") or "", 700),
+        "image_url": card.get("image_url"),
+        "prices": card["prices"], "url": card["url"],
+        "available": bool(available),
+    }
+
+
+async def _support_product_card(session, ref, rates):
+    """Live card for one product ref, or None when it no longer
+    exists. available=False for hidden/stopped/out-of-stock, so old
+    cards degrade to a notice instead of breaking."""
+    parsed = _parse_product_ref(ref)
+    if parsed is None:
+        return None
+    kind, supplier_id, pid = parsed
+    if kind == "local":
+        sub = (await session.execute(
+            select(LocalSubscription)
+            .options(selectinload(LocalSubscription.codes))
+            .where(LocalSubscription.id == pid))).scalars().first()
+        if sub is None:
+            return None
+        card = _local_card(sub, rates)
+        available = (bool(sub.is_active)
+                     and card["stock"]["state"] != "out"
+                     and bool(card["prices"].get("usd"))
+                     and not _is_hidden_card(card))
+        return _support_card_payload(card, available)
+    prod = await session.get(SupplierProduct, pid)
+    if prod is None or prod.supplier_id != supplier_id:
+        return None
+    sup = await session.get(Supplier, supplier_id)
+    card = _supplier_card(
+        prod, rates,
+        (sup.display_name or sup.name) if sup else None)
+    available = (bool(prod.is_visible)
+                 and bool(sup and sup.is_active)
+                 and _sellable_price(prod.selling_price)
+                 and card["stock"]["state"] != "out"
+                 and not _is_hidden_card(card))
+    return _support_card_payload(card, available)
+
+
+async def _support_product_search(session, query, limit=20):
+    """Admin shortcut search: visible + available + sellable only,
+    hidden-by-owner (Netflix/free/خدمات أخرى) never included, same
+    Arabic matching and ranking as the catalog search."""
+    rates = await _cached_rates()
+    tokens = _normalize_ar(query).split() if query else []
+    cards = []
+    local_q = (select(LocalSubscription)
+               .options(selectinload(LocalSubscription.codes))
+               .where(LocalSubscription.is_active == True)  # noqa: E712
+               .order_by(LocalSubscription.id).limit(300))
+    if tokens:
+        local_q = _apply_search_prefilter(
+            local_q, LocalSubscription, tokens)
+    for sub in (await session.execute(local_q)).scalars().all():
+        cards.append(_local_card(sub, rates))
+    sup_q = (_supplier_card_query()
+             .join(Supplier,
+                   Supplier.id == SupplierProduct.supplier_id)
+             .where(Supplier.is_active == True,  # noqa: E712
+                    SupplierProduct.is_visible == True,  # noqa: E712
+                    SupplierProduct.selling_price > 0)
+             .order_by(SupplierProduct.supplier_id,
+                       SupplierProduct.selling_price.asc())
+             .limit(600))
+    if tokens:
+        sup_q = _apply_search_prefilter(sup_q, SupplierProduct, tokens)
+    sup_names = {}
+    for srow in (await session.execute(
+            select(Supplier.id, Supplier.display_name, Supplier.name)
+            .where(Supplier.is_active == True))).all():  # noqa: E712
+        sup_names[srow[0]] = srow[1] or srow[2]
+    for prod in _card_rows(await session.execute(sup_q)):
+        cards.append(_supplier_card(
+            prod, rates, sup_names.get(prod.supplier_id)))
+    cards = [c for c in cards
+             if not _is_hidden_card(c)
+             and c["stock"]["state"] != "out"
+             and c["prices"].get("usd")]
+    await _renumber_server_cards(session, cards)
+    if tokens:
+        cards = [c for c in cards
+                 if _matches_query(c["name"],
+                                   c["description_full"], tokens)]
+        cards = _rank_search_cards(cards, tokens)
+    return [_support_card_payload(c, True) for c in cards[:limit]]
+
+
+async def shop_settings_support_products(request: Request):
+    """GET admin-only product search for the ⚡ shortcut panel."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    query = (request.query_params.get("q") or "").strip()[:50]
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        products = await _support_product_search(session, query)
+    return JSONResponse({"ok": True, "products": products})
+
+
+async def shop_settings_support_send_product(request: Request):
+    """POST admin-only: send a product card/link into a chat as a
+    real admin message (time + ticks like any admin message)."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    uid = _admin_uid(data)
+    ref = str(data.get("ref") or "").strip()[:40]
+    mode = str(data.get("mode") or "card")
+    if not uid or _parse_product_ref(ref) is None \
+            or mode not in ("card", "link"):
+        return JSONResponse({"ok": False, "error": "بيانات ناقصة."},
+                            status_code=400)
+    client_key = _support_client_key(data.get("client_key"))
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        if await _support_block_row(session, uid) is not None:
+            return JSONResponse(
+                {"ok": False,
+                 "error": "هذا العميل محظور، ألغِ الحظر أولاً."},
+                status_code=409)
+        card = await _support_product_card(
+            session, ref, await _cached_rates())
+        if card is None or not card["available"]:
+            return JSONResponse(
+                {"ok": False,
+                 "error": "هذا المنتج غير متوفر حالياً، اختر غيره."},
+                status_code=409)
+        body = ("🛒 " + card["name"] if mode == "card"
+                else card["name"] + "\n" + card["url"])
+        msg_id, duplicate = await _support_insert_text(
+            session, uid, "", "admin", body[:2000], client_key,
+            product_ref=ref, product_mode=mode)
+        await _presence_clear_typing(session, "admin", uid)
+        await session.commit()
+    return JSONResponse({"ok": True, "duplicate": duplicate,
+                         "id": msg_id})
+
+
+def _parse_hm(raw):
+    """'23:30' -> minutes since midnight, or None."""
+    m = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)",
+                     str(raw or "").strip())
+    if not m:
+        return None
+    return int(m.group(1)) * 60 + int(m.group(2))
+
+
+def _in_time_window(now_local, start_raw, end_raw):
+    """True when Riyadh local time is inside [start, end), wrapping
+    midnight (23:30-08:30). Equal start/end = never (disabled)."""
+    start, end = _parse_hm(start_raw), _parse_hm(end_raw)
+    if start is None or end is None or start == end:
+        return False
+    cur = now_local.hour * 60 + now_local.minute
+    if start < end:
+        return start <= cur < end
+    return cur >= start or cur < end
+
+
+def _autoreply_decide(rules, now_utc, event, first_today=False,
+                      last_customer_at=None, last_admin_at=None,
+                      sent_kinds_today=(),
+                      offhours_sent_after_customer=False):
+    """Pure decision: which single auto reply (if any) fires now.
+
+    event='message' is a fresh customer message; event='poll' is a
+    chat open / message poll checking the delay deadline. At most
+    one reply per call and one per kind per Riyadh day (the caller
+    passes kinds already sent today). Off-hours beats welcome on a
+    first night message and beats/suppresses delay entirely."""
+    sent = set(sent_kinds_today or ())
+    active = [r for r in (rules or []) if r.get("is_active")]
+    now_local = now_utc.astimezone(_RIYADH_TZ)
+    off = [r for r in active if r["kind"] == "offhours"
+           and _in_time_window(now_local, r.get("start_time"),
+                               r.get("end_time"))]
+    if event == "message":
+        if off:
+            return [off[0]] if "offhours" not in sent else []
+        welcome = [r for r in active if r["kind"] == "welcome"]
+        if first_today and welcome and "welcome" not in sent:
+            return [welcome[0]]
+        return []
+    # poll: only while a customer message is still unanswered by a
+    # real admin reply (auto replies never count as that reply).
+    if last_customer_at is None:
+        return []
+    if last_admin_at is not None and last_admin_at >= last_customer_at:
+        return []
+    if off:
+        return [off[0]] if "offhours" not in sent else []
+    if offhours_sent_after_customer:
+        return []
+    if "delay" in sent:
+        return []
+    age_min = (now_utc - last_customer_at).total_seconds() / 60.0
+    for rule in active:
+        if rule["kind"] != "delay":
+            continue
+        try:
+            wait = int(rule.get("delay_minutes") or 10)
+        except (TypeError, ValueError):
+            wait = 10
+        if age_min >= max(1, wait):
+            return [rule]
+    return []
+
+
+async def _autoreplies(session):
+    await _ensure_site_tables(session)
+    rows = (await session.execute(text(
+        "SELECT id, kind, body, is_active, delay_minutes, "
+        "start_time, end_time FROM site_support_autoreplies "
+        "ORDER BY sort_order, id"))).all()
+    return [{"id": r[0], "kind": r[1],
+             "kind_ar": _AUTOREPLY_KIND_AR.get(r[1], r[1]),
+             "body": r[2], "is_active": bool(r[3]),
+             "delay_minutes": int(r[4] or 10),
+             "start_time": r[5] or "23:30",
+             "end_time": r[6] or "08:30"} for r in rows]
+
+
+async def _support_customer_today_count(session, user_id):
+    """Customer messages today (Riyadh day), for the welcome rule."""
+    await _ensure_site_tables(session)
+    row = (await session.execute(text(
+        "SELECT COUNT(*) FROM site_support_messages "
+        "WHERE user_id = :u AND sender = 'customer' "
+        "AND (created_at AT TIME ZONE 'Asia/Riyadh')::date = "
+        "(now() AT TIME ZONE 'Asia/Riyadh')::date"),
+        {"u": int(user_id)})).first()
+    return int(row[0] or 0) if row else 0
+
+
+async def _autoreply_maybe(session, user_id, customer_name="",
+                           event="poll", first_today=False):
+    """Fire at most one due auto reply. Fail-open: an auto-reply
+    surprise must never break sending, polling or the shop. The
+    deterministic client_key (auto-<uid>-<rule>-<Riyadh date>) on
+    the partial unique index makes concurrent polls collapse to
+    one row, so no duplicate can slip through a race."""
+    try:
+        uid = int(user_id)
+        if await _support_block_row(session, uid) is not None:
+            return None
+        rules = await _autoreplies(session)
+        if not any(r["is_active"] for r in rules):
+            return None
+        sent_rows = (await session.execute(text(
+            "SELECT COALESCE(auto_kind, ''), created_at "
+            "FROM site_support_messages "
+            "WHERE user_id = :u AND sender = 'admin' "
+            "AND COALESCE(auto_kind, '') <> '' "
+            "AND (created_at AT TIME ZONE 'Asia/Riyadh')::date = "
+            "(now() AT TIME ZONE 'Asia/Riyadh')::date"),
+            {"u": uid})).all()
+        sent_kinds = {(r[0] or "").split(":")[0] for r in sent_rows}
+        last_customer = await _support_last_activity(
+            session, uid, "customer")
+        last_admin = await _support_last_activity(session, uid, "admin")
+
+        def _aware(dt):
+            if dt is None:
+                return None
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+        last_customer, last_admin = _aware(last_customer), _aware(last_admin)
+        off_after = bool(
+            last_customer and any(
+                (r[0] or "").split(":")[0] == "offhours"
+                and _aware(r[1]) and _aware(r[1]) >= last_customer
+                for r in sent_rows))
+        due = _autoreply_decide(
+            rules, datetime.now(timezone.utc), event,
+            first_today=first_today,
+            last_customer_at=last_customer,
+            last_admin_at=last_admin,
+            sent_kinds_today=sent_kinds,
+            offhours_sent_after_customer=off_after)
+        if not due:
+            return None
+        rule = due[0]
+        name = str(customer_name or "").strip()
+        if not name:
+            name_row = (await session.execute(text(
+                "SELECT MAX(user_name) FROM site_support_messages "
+                "WHERE user_id = :u AND sender = 'customer'"),
+                {"u": uid})).first()
+            name = (name_row[0] if name_row else "") or ""
+        body = str(rule["body"] or "").replace(
+            "{name}", name).strip()[:2000]
+        if not body:
+            return None
+        day = datetime.now(_RIYADH_TZ).strftime("%Y%m%d")
+        msg_id, _dup = await _support_insert_text(
+            session, uid, "", "admin", body,
+            f"auto-{uid}-{rule['id']}-{day}",
+            auto_kind=f"{rule['kind']}:{rule['id']}")
+        await session.commit()
+        return msg_id
+    except Exception:
+        logger.exception("support auto reply failed; continuing")
+        try:
+            await session.rollback()
+        except Exception:
+            pass
+        return None
+
+
+def _autoreply_clean(data):
+    """Validate one auto-reply payload; dict or None."""
+    kind = str((data or {}).get("kind") or "")
+    body = str((data or {}).get("body") or "").strip()[:1000]
+    if kind not in _AUTOREPLY_KINDS or not body:
+        return None
+    try:
+        delay = int((data or {}).get("delay_minutes") or 10)
+    except (TypeError, ValueError):
+        return None
+    delay = min(1440, max(1, delay))
+    start = str((data or {}).get("start_time") or "23:30").strip()
+    end = str((data or {}).get("end_time") or "08:30").strip()
+    if _parse_hm(start) is None or _parse_hm(end) is None:
+        return None
+    return {"kind": kind, "body": body, "delay_minutes": delay,
+            "start_time": start, "end_time": end,
+            "is_active": 1 if (data or {}).get("is_active", True) else 0}
+
+
+async def shop_settings_support_autoreplies(request: Request):
+    """POST admin-only auto-reply settings: create / edit / toggle /
+    delete, always returning the fresh list for the settings sheet."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    action = str(data.get("action") or "")
+    try:
+        rule_id = int(data.get("id") or 0)
+    except (TypeError, ValueError):
+        rule_id = 0
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        if action == "create":
+            clean = _autoreply_clean(data)
+            if clean is None:
+                return JSONResponse(
+                    {"ok": False,
+                     "error": "نوع الرد أو نصه أو وقته غير صالح."},
+                    status_code=400)
+            await session.execute(text(
+                "INSERT INTO site_support_autoreplies "
+                "(kind, body, is_active, delay_minutes, start_time, "
+                "end_time, sort_order) VALUES (:k, :b, :a, :dm, "
+                ":st, :en, (SELECT COALESCE(MAX(sort_order), -1) + 1 "
+                "FROM site_support_autoreplies))"),
+                {"k": clean["kind"], "b": clean["body"],
+                 "a": clean["is_active"],
+                 "dm": clean["delay_minutes"],
+                 "st": clean["start_time"], "en": clean["end_time"]})
+        elif action == "edit":
+            clean = _autoreply_clean(data)
+            if not rule_id or clean is None:
+                return JSONResponse(
+                    {"ok": False,
+                     "error": "نوع الرد أو نصه أو وقته غير صالح."},
+                    status_code=400)
+            row = (await session.execute(text(
+                "UPDATE site_support_autoreplies SET kind = :k, "
+                "body = :b, is_active = :a, delay_minutes = :dm, "
+                "start_time = :st, end_time = :en "
+                "WHERE id = :i RETURNING id"),
+                {"k": clean["kind"], "b": clean["body"],
+                 "a": clean["is_active"],
+                 "dm": clean["delay_minutes"],
+                 "st": clean["start_time"], "en": clean["end_time"],
+                 "i": rule_id})).first()
+            if row is None:
+                return JSONResponse({"ok": False}, status_code=404)
+        elif action == "toggle":
+            if not rule_id:
+                return JSONResponse({"ok": False}, status_code=400)
+            row = (await session.execute(text(
+                "UPDATE site_support_autoreplies "
+                "SET is_active = :a WHERE id = :i RETURNING id"),
+                {"a": 1 if data.get("is_active") else 0,
+                 "i": rule_id})).first()
+            if row is None:
+                return JSONResponse({"ok": False}, status_code=404)
+        elif action == "delete":
+            if not rule_id:
+                return JSONResponse({"ok": False}, status_code=400)
+            await session.execute(text(
+                "DELETE FROM site_support_autoreplies WHERE id = :i"),
+                {"i": rule_id})
+        else:
+            return JSONResponse({"ok": False}, status_code=400)
+        await session.commit()
+        rules = await _autoreplies(session)
+    return JSONResponse({"ok": True, "autoreplies": rules})
+
+
+async def shop_settings_support_delete_conversation(request: Request):
+    """POST admin-only: delete one support conversation for good.
+
+    Deletes only that conversation's messages (with their images
+    and reactions), its label links, presence and pin. The
+    customer's account, balance, orders and block are never
+    touched; if they write again a clean new conversation starts.
+    Logged to the monitoring channel (nothing there is deleted)."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    uid = _admin_uid(data)
+    if not uid:
+        return JSONResponse({"ok": False}, status_code=400)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        row = (await session.execute(text(
+            "SELECT COUNT(*), MAX(user_name) "
+            "FROM site_support_messages WHERE user_id = :u"),
+            {"u": uid})).first()
+        count = int(row[0] or 0) if row else 0
+        name = (row[1] if row else "") or str(uid)
+        if not count:
+            return JSONResponse({"ok": False}, status_code=404)
+        await session.execute(text(
+            "DELETE FROM site_support_messages WHERE user_id = :u"),
+            {"u": uid})
+        await session.execute(text(
+            "DELETE FROM site_support_user_labels WHERE user_id = :u"),
+            {"u": uid})
+        await session.execute(text(
+            "DELETE FROM site_support_presence WHERE user_id = :u"),
+            {"u": uid})
+        await session.execute(text(
+            "DELETE FROM site_support_pins WHERE user_id = :u"),
+            {"u": uid})
+        await session.commit()
+    _monitor_send(uid, name, "🗑️ حذف محادثة الدعم",
+                  target=f"عدد الرسائل المحذوفة: {count}")
+    return JSONResponse({"ok": True, "deleted": count})
 
 
 async def shop_support(request: Request):
@@ -6939,6 +7513,10 @@ async def shop_support(request: Request):
         # No read marking here: a bare page load may be a hidden
         # background tab. The page JS acks delivered/read through
         # the messages + presence polls with its real visibility.
+        if block is None:
+            await _autoreply_maybe(session, auth["telegram_id"],
+                                   auth.get("name") or "",
+                                   event="poll")
         messages = await _support_rows(session, auth["telegram_id"])
     chat_blocked = bool(block and block["kind"] == "chat")
     return templates.TemplateResponse(request, "shop/support.html", {
@@ -6988,12 +7566,18 @@ async def shop_support_send(request: Request):
                                  "id": existing})
         if not _support_rate_ok(int(auth["telegram_id"])):
             return _support_rate_response()
+        _first_today = await _support_customer_today_count(
+            session, auth["telegram_id"]) == 0
         msg_id, duplicate = await _support_insert_text(
             session, auth["telegram_id"], auth.get("name"),
             "customer", body, client_key)
         await _presence_clear_typing(session, "customer",
                                      auth["telegram_id"])
         await session.commit()
+        if not duplicate:
+            await _autoreply_maybe(
+                session, auth["telegram_id"], auth.get("name") or "",
+                event="message", first_today=_first_today)
     if not duplicate:
         _support_alert(auth, body[:300])
     return JSONResponse({"ok": True, "duplicate": duplicate,
@@ -7011,6 +7595,9 @@ async def shop_support_messages(request: Request):
             await _support_mark_received(
                 session, auth["telegram_id"], "customer",
                 read=visible)
+            await _autoreply_maybe(session, auth["telegram_id"],
+                                   auth.get("name") or "",
+                                   event="poll")
         messages = await _support_rows(session, auth["telegram_id"])
         presence = (_presence_offline() if block else
                     await _presence_row(
@@ -7039,9 +7626,11 @@ async def shop_settings_support(request: Request):
         await _support_mark_list_delivered(session)
         conversations = await _support_conversations(session)
         labels = await _support_labels(session)
+        autoreplies = await _autoreplies(session)
     return templates.TemplateResponse(request, "shop/support_list.html", {
         "title": "محادثات الدعم", "auth": _shop_auth(request),
-        "conversations": conversations, "labels": labels, **ui})
+        "conversations": conversations, "labels": labels,
+        "autoreplies": autoreplies, **ui})
 
 
 async def shop_settings_support_chat(request: Request):
@@ -7055,6 +7644,7 @@ async def shop_settings_support_chat(request: Request):
         ui = await _site_ui_ctx(session)
         # Read marking happens in the JS polls with real visibility,
         # never on a bare (possibly hidden-tab) page load.
+        await _autoreply_maybe(session, open_uid, "", event="poll")
         messages = await _support_rows(session, open_uid)
         name_row = (await session.execute(text(
             "SELECT MAX(user_name) FROM site_support_messages "
@@ -7121,6 +7711,7 @@ async def shop_settings_support_messages(request: Request):
         if block is None:
             await _support_mark_received(session, uid, "admin",
                                          read=visible)
+            await _autoreply_maybe(session, uid, "", event="poll")
         messages = await _support_rows(session, uid)
         presence = (_presence_offline() if block else
                     await _presence_row(
@@ -7579,9 +8170,15 @@ async def shop_support_send_image(request: Request):
             return JSONResponse(
                 {"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
                 status_code=413)
+        _first_today = await _support_customer_today_count(
+            session, auth["telegram_id"]) == 0
         err, duplicate, msg_id = await _support_store_image(
             session, auth["telegram_id"], auth.get("name"),
             "customer", body, data, client_key)
+        if not err and not duplicate:
+            await _autoreply_maybe(
+                session, auth["telegram_id"], auth.get("name") or "",
+                event="message", first_today=_first_today)
     if err:
         return JSONResponse({"ok": False, "error": err}, status_code=400)
     if not duplicate:
@@ -8416,6 +9013,10 @@ shop_routes = [
     Route("/shop/settings/support/labels/delete", shop_settings_support_label_delete, methods=["POST"]),
     Route("/shop/settings/support/labels/edit", shop_settings_support_label_edit, methods=["POST"]),
     Route("/shop/settings/support/labels/toggle", shop_settings_support_label_toggle, methods=["POST"]),
+    Route("/shop/settings/support/products", shop_settings_support_products, methods=["GET"]),
+    Route("/shop/settings/support/send-product", shop_settings_support_send_product, methods=["POST"]),
+    Route("/shop/settings/support/autoreplies", shop_settings_support_autoreplies, methods=["POST"]),
+    Route("/shop/settings/support/delete-conversation", shop_settings_support_delete_conversation, methods=["POST"]),
     Route("/shop/track/{token}", shop_track, methods=["GET", "HEAD"]),
     Route("/shop/buy/local/{sub_id:int}", shop_buy_local, methods=["POST"]),
     Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}", shop_buy_supplier, methods=["POST"]),
