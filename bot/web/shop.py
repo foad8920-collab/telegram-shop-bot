@@ -2052,7 +2052,10 @@ async def shop_auth_telegram(request: Request):
     except Exception:
         logger.exception("shop telegram login failed")
         return _not_found(request, "تعذّر تسجيل الدخول. حاول لاحقاً.")
-    resp = RedirectResponse(url="/shop", status_code=302)
+    resp = RedirectResponse(
+        url=_safe_next_path(request.cookies.get("shop_next")) or "/shop",
+        status_code=302)
+    resp.delete_cookie("shop_next", path="/")
     token = _auth_signer().dumps({"tid": tid, "name": verified["name"]})
     resp.set_cookie(
         _AUTH_COOKIE, token, max_age=_AUTH_MAX_AGE, path="/",
@@ -2114,12 +2117,30 @@ def _issue_auth_cookie(tid, name):
     return _auth_signer().dumps({"tid": tid, "name": name})
 
 
-def _login_redirect(tid, name):
-    resp = RedirectResponse(url="/shop", status_code=302)
+_NEXT_COOKIE = "shop_next"
+
+
+def _safe_next_path(raw):
+    """Only same-site shop paths may be a post-login destination."""
+    path = str(raw or "").strip()
+    if (path.startswith("/shop/") and "\\" not in path
+            and "://" not in path and len(path) <= 300):
+        return path
+    return ""
+
+
+def _login_redirect(tid, name, request=None):
+    dest = "/shop"
+    if request is not None:
+        dest = _safe_next_path(
+            request.cookies.get(_NEXT_COOKIE)) or "/shop"
+    resp = RedirectResponse(url=dest, status_code=302)
     resp.set_cookie(
         _AUTH_COOKIE, _issue_auth_cookie(tid, name), max_age=_AUTH_MAX_AGE, path="/",
         httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax",
     )
+    if request is not None:
+        resp.delete_cookie(_NEXT_COOKIE, path="/")
     return resp
 
 
@@ -2425,6 +2446,38 @@ async def _ensure_site_tables(session):
             "(user_id BIGINT PRIMARY KEY, "
             "last_notified_at TIMESTAMPTZ, "
             "last_msg_id BIGINT NOT NULL DEFAULT 0)"))
+        # v216: offers channel (public, admin posts only).
+        # Additive only; images follow the support-image mechanism
+        # (compressed on the sender device, stored as BYTEA).
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_offers "
+            "(id SERIAL PRIMARY KEY, "
+            "body TEXT NOT NULL DEFAULT '', "
+            "image BYTEA, image_mime TEXT NOT NULL DEFAULT '', "
+            "product_ref TEXT NOT NULL DEFAULT '', "
+            "coupon TEXT NOT NULL DEFAULT '', "
+            "coupon_enabled INTEGER NOT NULL DEFAULT 1, "
+            "status TEXT NOT NULL DEFAULT 'published', "
+            "is_pinned INTEGER NOT NULL DEFAULT 0, "
+            "publish_at TIMESTAMPTZ, expires_at TIMESTAMPTZ, "
+            "views BIGINT NOT NULL DEFAULT 0, "
+            "buy_clicks BIGINT NOT NULL DEFAULT 0, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+            "updated_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+        await session.execute(text(
+            "ALTER TABLE site_offers ADD COLUMN IF NOT EXISTS "
+            "coupon_enabled INTEGER NOT NULL DEFAULT 1"))
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_offer_reactions "
+            "(offer_id BIGINT NOT NULL, visitor_key TEXT NOT NULL, "
+            "kind TEXT NOT NULL, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+            "PRIMARY KEY (offer_id, visitor_key, kind))"))
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_offer_views "
+            "(offer_id BIGINT NOT NULL, visitor_key TEXT NOT NULL, "
+            "day TEXT NOT NULL, "
+            "PRIMARY KEY (offer_id, visitor_key, day))"))
         _ar_seeded = (await session.execute(text(
             "SELECT value FROM site_settings "
             "WHERE name = 'support_autoreplies_seeded'"))).first()
@@ -3155,6 +3208,12 @@ async def shop_login(request: Request):
             return resp
         ui = await _site_ui_ctx(session)
     resp = _login_page(request, ui=ui)
+    _next = _safe_next_path(request.query_params.get("next"))
+    if _next:
+        resp.set_cookie(_NEXT_COOKIE, _next, max_age=1800, path="/",
+                        httponly=True,
+                        secure=EnvKeys.session_cookie_secure(),
+                        samesite="lax")
     if _guest_new:
         resp.set_cookie(_GUEST_COOKIE, _guest_id, max_age=_GUEST_MAX_AGE, path="/", httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax")
     return resp
@@ -3199,7 +3258,7 @@ async def shop_auth_email_callback(request: Request):
         logger.exception("shop magic-link login failed")
         return _login_page(request, error="تعذّر تسجيل الدخول. حاول لاحقاً.")
     _monitor_site({"telegram_id": user.telegram_id, "name": email.split("@")[0]}, "سجّل دخول للموقع عبر الإيميل" + _guest_suffix(request))
-    return _login_redirect(user.telegram_id, email.split("@")[0])
+    return _login_redirect(user.telegram_id, email.split("@")[0], request)
 
 
 async def shop_auth_google(request: Request):
@@ -3255,7 +3314,7 @@ async def shop_auth_google_callback(request: Request):
         logger.exception("shop google login failed")
         return _login_page(request, error="تعذّر تسجيل الدخول. حاول لاحقاً.")
     _monitor_site({"telegram_id": user.telegram_id, "name": name}, "سجّل دخول للموقع عبر جوجل" + _guest_suffix(request))
-    return _login_redirect(user.telegram_id, name)
+    return _login_redirect(user.telegram_id, name, request)
 
 
 TOPUP_MAX_USD = Decimal("10000")
@@ -9336,6 +9395,506 @@ def _with_security_headers(handler):
     return _wrapped
 
 
+
+# --- v216: offers channel -------------------------------------------
+# Public one-way channel: guests read without login, only the shop
+# admin posts, nobody replies. A product reference renders as the
+# same live card as support shortcuts (three-currency price at
+# render time, unavailable -> notice + disabled buy). Guests keep
+# the view button; buy becomes a login button that returns to the
+# product page after login (safe internal next cookie).
+_OFFER_REACTION_KINDS = ("heart", "fire")
+_offer_rate_times = {}
+
+
+def _offer_rate_ok(key, limit=30, window=60):
+    now = time.time()
+    times = [t for t in _offer_rate_times.get(key, [])
+             if now - t < window]
+    if len(times) >= limit:
+        _offer_rate_times[key] = times
+        return False
+    times.append(now)
+    _offer_rate_times[key] = times
+    if len(_offer_rate_times) > 5000:
+        for k in [k for k, v in _offer_rate_times.items()
+                  if not v or now - v[-1] > window]:
+            _offer_rate_times.pop(k, None)
+    return True
+
+
+def _offer_ref_from_url(raw):
+    """Store product URL -> product_ref, else ''. Only our own
+    product paths convert; external links never become cards."""
+    text_in = str(raw or "").strip()
+    m = re.search(r"/shop/product/local/(\d+)", text_in)
+    if m:
+        return "local:%s" % int(m.group(1))
+    m = re.search(r"/shop/product/supplier/(\d+)/(\d+)", text_in)
+    if m:
+        return "supplier:%s:%s" % (int(m.group(1)), int(m.group(2)))
+    return ""
+
+
+def _offer_strip_product_urls(body):
+    """A pasted store product link becomes the card, so it is not
+    shown again as a raw link inside the offer text."""
+    out = re.sub(r"https?://[^\s]+/shop/product/(?:local/\d+|"
+                 r"supplier/\d+/\d+)[^\s]*", "", str(body or ""))
+    out = re.sub(r"/shop/product/(?:local/\d+|supplier/\d+/\d+)",
+                 "", out)
+    return re.sub(r"\n{3,}", "\n\n", out).strip()
+
+
+def _offer_parse_dt(raw):
+    """Admin datetime-local value (Riyadh) -> aware UTC, or None."""
+    text_in = str(raw or "").strip()
+    if not text_in:
+        return None
+    try:
+        dt = datetime.fromisoformat(text_in.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_RIYADH_TZ)
+    return dt.astimezone(timezone.utc)
+
+
+def _offer_visible(status, publish_at, expires_at, now=None):
+    now = now or datetime.now(timezone.utc)
+    if status != "published":
+        return False
+    if publish_at is not None:
+        pub = publish_at
+        if pub.tzinfo is None:
+            pub = pub.replace(tzinfo=timezone.utc)
+        if pub > now:
+            return False
+    if expires_at is not None:
+        exp = expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp <= now:
+            return False
+    return True
+
+
+def _offer_visitor_key(request, auth):
+    if auth is not None:
+        return "u:%s" % int(auth["telegram_id"])
+    gid = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
+    if gid:
+        return "g:%s" % gid
+    raw = "%s|%s" % (_client_ip(request),
+                     request.headers.get("user-agent") or "")
+    return "h:" + hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+
+async def _offers_rows(session, admin, visitor_key):
+    rates = await _cached_rates()
+    rows = (await session.execute(text(
+        "SELECT id, body, image_mime, product_ref, coupon, status, "
+        "is_pinned, publish_at, expires_at, views, buy_clicks, "
+        "created_at, (image IS NOT NULL), coupon_enabled "
+        "FROM site_offers "
+        "ORDER BY is_pinned DESC, "
+        "COALESCE(publish_at, created_at) ASC, id ASC "
+        "LIMIT 200"))).all()
+    now = datetime.now(timezone.utc)
+    react = {}
+    mine = set()
+    for r in (await session.execute(text(
+            "SELECT offer_id, kind, COUNT(*) FROM "
+            "site_offer_reactions GROUP BY offer_id, kind"))).all():
+        react.setdefault(int(r[0]), {})[r[1]] = int(r[2])
+    for r in (await session.execute(text(
+            "SELECT offer_id, kind FROM site_offer_reactions "
+            "WHERE visitor_key = :v"), {"v": visitor_key})).all():
+        mine.add((int(r[0]), r[1]))
+    offers = []
+    cards = {}
+    for r in rows:
+        visible = _offer_visible(r[5], r[7], r[8], now)
+        if not visible and not admin:
+            continue
+        ref = r[3] or ""
+        if ref and ref not in cards:
+            cards[ref] = await _support_product_card(
+                session, ref, rates)
+        counts = react.get(int(r[0]), {})
+        offers.append({
+            "id": int(r[0]), "body": r[1] or "",
+            "has_image": bool(r[12]),
+            "product_ref": ref, "product": cards.get(ref),
+            "coupon": (r[4] or "") if (admin or r[13]) else "",
+            "coupon_enabled": bool(r[13]), "status": r[5],
+            "is_pinned": bool(r[6]),
+            "publish_at": r[7], "expires_at": r[8],
+            "publish_local": (r[7].astimezone(_RIYADH_TZ)
+                              .strftime("%Y-%m-%dT%H:%M")
+                              if r[7] else ""),
+            "expires_local": (r[8].astimezone(_RIYADH_TZ)
+                              .strftime("%Y-%m-%dT%H:%M")
+                              if r[8] else ""),
+            "expires_epoch": (int(r[8].timestamp()) if r[8] else 0),
+            "views": int(r[9] or 0), "buy_clicks": int(r[10] or 0),
+            "created_at": r[11], "time": _fmt_dt(r[11]),
+            "visible": visible,
+            "scheduled": bool(r[5] == "published" and r[7]
+                              and not visible
+                              and (r[8] is None or r[8] > now)),
+            "expired": bool(r[8] and r[8] <= now),
+            "hearts": counts.get("heart", 0),
+            "fires": counts.get("fire", 0),
+            "my_heart": (int(r[0]), "heart") in mine,
+            "my_fire": (int(r[0]), "fire") in mine,
+        })
+    return offers
+
+
+async def shop_offers(request: Request):
+    """GET /shop/offers — public offers channel, guest friendly."""
+    auth = _shop_auth(request)
+    admin = _is_shop_admin(request)
+    visitor = _offer_visitor_key(request, auth)
+    guest_id = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
+    guest_new = guest_id is None and auth is None
+    if guest_new:
+        guest_id = "g-" + os.urandom(4).hex()
+        visitor = "g:%s" % guest_id
+    try:
+        highlight = int(request.query_params.get("offer") or 0)
+    except (TypeError, ValueError):
+        highlight = 0
+    async with Database().session() as session:
+        resp = await _maintenance_response(request, session)
+        if resp is not None:
+            return resp
+        await _ensure_site_tables(session)
+        ui = await _site_ui_ctx(session)
+        offers = await _offers_rows(session, admin, visitor)
+        # Unique view per visitor per Riyadh day per visible offer.
+        day = datetime.now(_RIYADH_TZ).strftime("%Y-%m-%d")
+        changed = False
+        for offer in offers:
+            if not offer["visible"] or admin:
+                continue
+            row = (await session.execute(text(
+                "INSERT INTO site_offer_views "
+                "(offer_id, visitor_key, day) VALUES (:o, :v, :d) "
+                "ON CONFLICT DO NOTHING RETURNING offer_id"),
+                {"o": offer["id"], "v": visitor, "d": day})).first()
+            if row:
+                await session.execute(text(
+                    "UPDATE site_offers SET views = views + 1 "
+                    "WHERE id = :o"), {"o": offer["id"]})
+                offer["views"] += 1
+                changed = True
+        if changed:
+            await session.commit()
+    latest = max([o["id"] for o in offers if o["visible"]] or [0])
+    resp = templates.TemplateResponse(request, "shop/offers.html", {
+        "title": "عروض منصة اليمن", "auth": auth,
+        "admin_mode": admin, "offers": offers,
+        "highlight": highlight, "latest_offer": latest, **ui})
+    if guest_new:
+        resp.set_cookie(_GUEST_COOKIE, guest_id,
+                        max_age=_GUEST_MAX_AGE, path="/",
+                        httponly=True,
+                        secure=EnvKeys.session_cookie_secure(),
+                        samesite="lax")
+    return resp
+
+
+async def shop_offer_share(request: Request):
+    """GET /shop/offers/{id} — direct share link, opens the
+    channel with that offer highlighted."""
+    return RedirectResponse(
+        "/shop/offers?offer=%s" % int(request.path_params["offer_id"]),
+        status_code=302)
+
+
+async def shop_offers_badge(request: Request):
+    """GET new-offers count since the browser's last seen id."""
+    try:
+        since = max(0, int(request.query_params.get("since") or 0))
+    except (TypeError, ValueError):
+        since = 0
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        row = (await session.execute(text(
+            "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM site_offers "
+            "WHERE status = 'published' "
+            "AND (publish_at IS NULL OR publish_at <= now()) "
+            "AND (expires_at IS NULL OR expires_at > now()) "
+            "AND id > :s"), {"s": since})).first()
+        latest_row = (await session.execute(text(
+            "SELECT COALESCE(MAX(id), 0) FROM site_offers "
+            "WHERE status = 'published' "
+            "AND (publish_at IS NULL OR publish_at <= now()) "
+            "AND (expires_at IS NULL OR expires_at > now())"))).first()
+    return JSONResponse({"ok": True, "new": int(row[0] or 0),
+                         "latest": int(latest_row[0] or 0)})
+
+
+async def shop_offer_image(request: Request):
+    offer_id = int(request.path_params["offer_id"])
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        row = (await session.execute(text(
+            "SELECT image, image_mime, status, publish_at, "
+            "expires_at FROM site_offers WHERE id = :i"),
+            {"i": offer_id})).first()
+    if row is None or row[0] is None:
+        return Response("Not found", status_code=404)
+    if not _offer_visible(row[2], row[3], row[4]) \
+            and not _is_shop_admin(request):
+        return Response("Not found", status_code=404)
+    return Response(bytes(row[0]),
+                    media_type=row[1] or "image/jpeg",
+                    headers={"Cache-Control":
+                             "public, max-age=86400"})
+
+
+async def shop_offer_react(request: Request):
+    """POST toggle ❤️/🔥 — guests allowed, one per browser."""
+    auth = _shop_auth(request)
+    visitor = _offer_visitor_key(request, auth)
+    if not _offer_rate_ok("react:" + visitor):
+        return JSONResponse({"ok": False,
+                             "error": "على مهلك شوية 🙏"},
+                            status_code=429)
+    data = await _admin_json_body(request)
+    try:
+        offer_id = int(data.get("id") or 0)
+    except (TypeError, ValueError):
+        offer_id = 0
+    kind = str(data.get("kind") or "")
+    if not offer_id or kind not in _OFFER_REACTION_KINDS:
+        return JSONResponse({"ok": False}, status_code=400)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        row = (await session.execute(text(
+            "SELECT status, publish_at, expires_at FROM site_offers "
+            "WHERE id = :i"), {"i": offer_id})).first()
+        if row is None or not _offer_visible(row[0], row[1], row[2]):
+            return JSONResponse({"ok": False}, status_code=404)
+        deleted = (await session.execute(text(
+            "DELETE FROM site_offer_reactions WHERE offer_id = :o "
+            "AND visitor_key = :v AND kind = :k RETURNING offer_id"),
+            {"o": offer_id, "v": visitor, "k": kind})).first()
+        active = False
+        if not deleted:
+            await session.execute(text(
+                "INSERT INTO site_offer_reactions "
+                "(offer_id, visitor_key, kind) VALUES (:o, :v, :k) "
+                "ON CONFLICT DO NOTHING"),
+                {"o": offer_id, "v": visitor, "k": kind})
+            active = True
+        await session.commit()
+        count = (await session.execute(text(
+            "SELECT COUNT(*) FROM site_offer_reactions "
+            "WHERE offer_id = :o AND kind = :k"),
+            {"o": offer_id, "k": kind})).scalar() or 0
+    return JSONResponse({"ok": True, "active": active,
+                         "count": int(count)})
+
+
+async def shop_offer_click(request: Request):
+    """POST count a buy-button click (admin statistic)."""
+    auth = _shop_auth(request)
+    visitor = _offer_visitor_key(request, auth)
+    if not _offer_rate_ok("click:" + visitor, limit=20):
+        return JSONResponse({"ok": True})
+    data = await _admin_json_body(request)
+    try:
+        offer_id = int(data.get("id") or 0)
+    except (TypeError, ValueError):
+        offer_id = 0
+    if offer_id:
+        async with Database().session() as session:
+            await _ensure_site_tables(session)
+            await session.execute(text(
+                "UPDATE site_offers SET buy_clicks = buy_clicks + 1 "
+                "WHERE id = :o AND status = 'published'"),
+                {"o": offer_id})
+            await session.commit()
+    return JSONResponse({"ok": True})
+
+
+async def shop_offers_admin_save(request: Request):
+    """POST admin-only create/edit offer (multipart, image ok)."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    if _support_upload_too_big(request):
+        return JSONResponse(
+            {"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
+            status_code=413)
+    form = await request.form()
+    try:
+        offer_id = int(form.get("id") or 0)
+    except (TypeError, ValueError):
+        offer_id = 0
+    body = _offer_strip_product_urls(
+        str(form.get("body") or "").strip())[:3000]
+    ref = str(form.get("product_ref") or "").strip()[:40]
+    if not ref:
+        ref = _offer_ref_from_url(form.get("product_url") or "")
+    if not ref:
+        ref = _offer_ref_from_url(form.get("body") or "")
+    if ref and _parse_product_ref(ref) is None:
+        ref = ""
+    coupon = str(form.get("coupon") or "").strip()[:60]
+    coupon_enabled = 0 if str(
+        form.get("coupon_enabled") or "1") == "0" else 1
+    status = str(form.get("status") or "published")
+    if status not in ("published", "draft"):
+        status = "published"
+    is_pinned = 1 if str(form.get("is_pinned") or "") == "1" else 0
+    publish_at = _offer_parse_dt(form.get("publish_at"))
+    expires_at = _offer_parse_dt(form.get("expires_at"))
+    if publish_at and expires_at and expires_at <= publish_at:
+        return JSONResponse(
+            {"ok": False,
+             "error": "وقت الانتهاء قبل وقت النشر، عدّله."},
+            status_code=400)
+    upload = form.get("image")
+    image_data, image_mime = None, ""
+    if upload is not None and hasattr(upload, "read") \
+            and getattr(upload, "filename", ""):
+        image_data = await _read_upload_limited(upload)
+        if image_data is None:
+            return JSONResponse(
+                {"ok": False,
+                 "error": "الصورة أكبر من 5 ميغابايت."},
+                status_code=413)
+        image_mime = _support_image_mime(image_data) or ""
+        if not image_mime:
+            return JSONResponse(
+                {"ok": False,
+                 "error": "الصورة غير صالحة، أرسل PNG أو JPG "
+                          "أو GIF أو WebP."}, status_code=400)
+    remove_image = str(form.get("remove_image") or "") == "1"
+    if not body and not ref and image_data is None and not offer_id:
+        return JSONResponse(
+            {"ok": False,
+             "error": "اكتب نص العرض أو اختر منتجاً أو صورة."},
+            status_code=400)
+    params = {"b": body, "ref": ref, "c": coupon,
+              "ce": coupon_enabled, "st": status,
+              "pin": is_pinned, "pub": publish_at, "exp": expires_at}
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        if ref:
+            card = await _support_product_card(
+                session, ref, await _cached_rates())
+            if card is None:
+                return JSONResponse(
+                    {"ok": False,
+                     "error": "رابط المنتج غير صحيح."},
+                    status_code=400)
+        if offer_id:
+            exists = (await session.execute(text(
+                "SELECT id FROM site_offers WHERE id = :i"),
+                {"i": offer_id})).first()
+            if not exists:
+                return JSONResponse({"ok": False}, status_code=404)
+            params["i"] = offer_id
+            await session.execute(text(
+                "UPDATE site_offers SET body = :b, "
+                "product_ref = :ref, coupon = :c, "
+                "coupon_enabled = :ce, status = :st, "
+                "is_pinned = :pin, publish_at = :pub, "
+                "expires_at = :exp, updated_at = now() "
+                "WHERE id = :i"), params)
+            if image_data is not None:
+                await session.execute(text(
+                    "UPDATE site_offers SET image = :img, "
+                    "image_mime = :mime WHERE id = :i"),
+                    {"img": image_data, "mime": image_mime,
+                     "i": offer_id})
+            elif remove_image:
+                await session.execute(text(
+                    "UPDATE site_offers SET image = NULL, "
+                    "image_mime = '' WHERE id = :i"),
+                    {"i": offer_id})
+            await session.commit()
+            return JSONResponse({"ok": True, "id": offer_id})
+        row = (await session.execute(text(
+            "INSERT INTO site_offers (body, image, image_mime, "
+            "product_ref, coupon, coupon_enabled, status, "
+            "is_pinned, publish_at, expires_at) VALUES "
+            "(:b, :img, :mime, :ref, :c, :ce, :st, "
+            ":pin, :pub, :exp) RETURNING id"),
+            {**params, "img": image_data,
+             "mime": image_mime})).first()
+        await session.commit()
+    return JSONResponse({"ok": True, "id": int(row[0])})
+
+
+async def shop_offers_admin_action(request: Request):
+    """POST admin-only delete/pin/duplicate/publish/draft/coupon."""
+    if not _is_shop_admin(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    action = str(data.get("action") or "")
+    try:
+        offer_id = int(data.get("id") or 0)
+    except (TypeError, ValueError):
+        offer_id = 0
+    if not offer_id or action not in (
+            "delete", "pin", "unpin", "duplicate",
+            "publish", "draft", "coupon_on", "coupon_off"):
+        return JSONResponse({"ok": False}, status_code=400)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        if action == "delete":
+            await session.execute(text(
+                "DELETE FROM site_offer_reactions "
+                "WHERE offer_id = :i"), {"i": offer_id})
+            await session.execute(text(
+                "DELETE FROM site_offer_views WHERE offer_id = :i"),
+                {"i": offer_id})
+            await session.execute(text(
+                "DELETE FROM site_offers WHERE id = :i"),
+                {"i": offer_id})
+        elif action == "duplicate":
+            row = (await session.execute(text(
+                "INSERT INTO site_offers (body, image, image_mime, "
+                "product_ref, coupon, coupon_enabled, status, "
+                "is_pinned, publish_at, expires_at) "
+                "SELECT body, image, image_mime, product_ref, "
+                "coupon, coupon_enabled, 'draft', 0, NULL, NULL "
+                "FROM site_offers "
+                "WHERE id = :i RETURNING id"),
+                {"i": offer_id})).first()
+            if not row:
+                return JSONResponse({"ok": False}, status_code=404)
+            await session.commit()
+            return JSONResponse({"ok": True, "id": int(row[0])})
+        elif action in ("coupon_on", "coupon_off"):
+            await session.execute(text(
+                "UPDATE site_offers SET coupon_enabled = :ce, "
+                "updated_at = now() WHERE id = :i"),
+                {"ce": 1 if action == "coupon_on" else 0,
+                 "i": offer_id})
+        elif action in ("pin", "unpin"):
+            await session.execute(text(
+                "UPDATE site_offers SET is_pinned = :p, "
+                "updated_at = now() WHERE id = :i"),
+                {"p": 1 if action == "pin" else 0, "i": offer_id})
+        else:
+            await session.execute(text(
+                "UPDATE site_offers SET status = :st, "
+                "publish_at = CASE WHEN :st = 'published' "
+                "THEN NULL ELSE publish_at END, "
+                "updated_at = now() WHERE id = :i"),
+                {"st": "published" if action == "publish"
+                 else "draft", "i": offer_id})
+        await session.commit()
+    return JSONResponse({"ok": True})
+
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/robots.txt", shop_robots, methods=["GET", "HEAD"]),
@@ -9372,6 +9931,18 @@ shop_routes = [
     Route("/shop/orders", shop_orders, methods=["GET", "HEAD"]),
     Route("/shop/orders/supplier/{order_id:int}/smm-refresh", shop_order_smm_refresh, methods=["POST"]),
     Route("/shop/support", shop_support, methods=["GET", "HEAD"]),
+    Route("/shop/offers", shop_offers, methods=["GET", "HEAD"]),
+    Route("/shop/offers/badge", shop_offers_badge, methods=["GET"]),
+    Route("/shop/offers/react", shop_offer_react, methods=["POST"]),
+    Route("/shop/offers/click", shop_offer_click, methods=["POST"]),
+    Route("/shop/offers/admin/save", shop_offers_admin_save,
+          methods=["POST"]),
+    Route("/shop/offers/admin/action", shop_offers_admin_action,
+          methods=["POST"]),
+    Route("/shop/offers/img/{offer_id:int}", shop_offer_image,
+          methods=["GET", "HEAD"]),
+    Route("/shop/offers/{offer_id:int}", shop_offer_share,
+          methods=["GET", "HEAD"]),
     Route("/shop/support/send", shop_support_send, methods=["POST"]),
     Route("/shop/support/send-image", shop_support_send_image, methods=["POST"]),
     Route("/shop/support/img/{msg_id:int}", shop_support_image, methods=["GET"]),
