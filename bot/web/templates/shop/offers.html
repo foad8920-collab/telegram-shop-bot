@@ -68,7 +68,10 @@
 .of-form-btns button, .of-form-btns label { flex:1 1 30%; min-height:48px; display:grid; place-items:center; border-radius:12px; font:inherit; font-weight:900; font-size:13.5px; cursor:pointer; text-align:center; padding:4px; }
 .of-publish { border:0; background:#00a884; color:#fff; }
 .of-ghost { border:1.5px solid var(--of-line); background:transparent; color:var(--of-amber); }
-.of-err { display:none; color:var(--of-red); font-weight:800; font-size:13.5px; margin:8px 0 0; }
+.of-err { display:none; color:#ff9a9e; background:rgba(229,72,77,.14); border:1.5px solid rgba(229,72,77,.55); border-radius:11px; padding:9px 11px; font-weight:900; font-size:13.5px; line-height:1.7; margin:8px 0 0; }
+[data-theme="light"] .of-err { color:#b42318; }
+.of-avail { display:inline-block; font-size:11px; font-weight:900; color:#00a884; border:1px solid rgba(0,168,132,.55); border-radius:999px; padding:0 8px; margin-inline-start:6px; white-space:nowrap; }
+.of-avail.out { color:var(--of-red); border-color:rgba(229,72,77,.55); }
 .of-short { display:none; margin-bottom:8px; border:1px solid var(--of-line); border-radius:14px; overflow:hidden; }
 .of-short.open { display:block; }
 .of-short-results { max-height:240px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding:8px; }
@@ -77,7 +80,15 @@
 .of-short-item .nm { flex:1; min-width:0; font-weight:800; font-size:13.5px; line-height:1.5; }
 .of-short-item .ct { display:block; font-size:11.5px; color:var(--of-mut); font-weight:700; }
 .of-short-item .pr { color:var(--of-amber); font-weight:900; font-size:13px; white-space:nowrap; }
-.of-picked { display:none; font-size:13px; font-weight:800; color:var(--of-accent); margin-bottom:7px; }
+.of-picked { display:none; font-size:13px; font-weight:800; color:var(--of-accent); margin-bottom:7px; line-height:1.7; cursor:pointer; min-height:44px; }
+.of-picked .meta { display:block; color:var(--of-mut); font-size:12px; font-weight:800; }
+/* v226: live preview inside the composer, same card as published. */
+.of-preview { display:none; max-width:100%; margin:0 0 9px; }
+.of-preview.show { display:block; }
+.of-preview-label { font-size:12.5px; font-weight:900; color:var(--of-amber); margin-bottom:5px; line-height:1.7; }
+.of-preview-bub { max-width:100%; background:var(--of-out); border-radius:12px; border-start-start-radius:0; padding:10px 12px; box-shadow:0 1px 2px rgba(0,0,0,.28); overflow-wrap:anywhere; }
+.of-preview .of-prod { margin-top:0; max-width:100%; }
+.of-preview .of-btns a { min-width:0; overflow-wrap:anywhere; }
 @media (max-width:600px) {
   .of { border-radius:18px; height:calc(100vh - 186px) !important; max-height:calc(100vh - 186px); min-height:0 !important; }
   .of-bub { max-width:94%; min-width:0; }
@@ -173,7 +184,7 @@
           {% endif %}
           <button type="button" class="danger" data-action="delete" data-id="{{ o.id }}">🗑️ حذف</button>
         </div>
-        <script type="application/json" data-offer-json="{{ o.id }}">{{ {"id": o.id, "body": o.body, "product_ref": o.product_ref, "product_name": o.product_name, "product_available": o.product_available, "coupon": o.coupon, "coupon_enabled": o.coupon_enabled, "status": o.status, "is_pinned": o.is_pinned, "publish_local": o.publish_local, "expires_local": o.expires_local} | tojson }}</script>
+        <script type="application/json" data-offer-json="{{ o.id }}">{{ {"id": o.id, "body": o.body, "product_ref": o.product_ref, "product_name": o.product_name, "product_supplier": o.product_supplier, "product_category": o.product_category, "product_price": o.product_price, "product_available": o.product_available, "coupon": o.coupon, "coupon_enabled": o.coupon_enabled, "status": o.status, "is_pinned": o.is_pinned, "publish_local": o.publish_local, "expires_local": o.expires_local} | tojson }}</script>
         {% endif %}
       </div>
     </div>
@@ -194,8 +205,9 @@
     </div>
     <input type="hidden" id="ofId" value="">
     <input type="hidden" id="ofRef" value="">
-    <textarea id="ofBody" rows="3" maxlength="3000" placeholder="اكتب نص الإعلان… مثال: 🔥 عرض الأسبوع على جيمناي"></textarea>
+    <textarea id="ofBody" rows="3" maxlength="3000" placeholder="نص الإعلان يطلع أوتوماتيك عند اختيار منتج من ⚡، أو اكتبه بنفسك لإعلان خاص بلا منتج"></textarea>
     <div class="of-picked" id="ofPicked"></div>
+    <div class="of-preview" id="ofPreview" aria-live="polite"></div>
     <div class="of-short" id="ofShort">
       <div style="padding:8px 8px 0"><input type="text" id="ofShortQ" placeholder="ابحث عن منتج… جيمناي، نجوم، متابعين" style="margin:0"></div>
       <div class="of-short-results" id="ofShortResults"></div>
@@ -224,7 +236,7 @@
       <button type="submit" class="of-publish" id="ofSave">نشر العرض</button>
       <button type="button" class="of-ghost" id="ofCancel" hidden>إلغاء التعديل</button>
     </div>
-    <p class="of-err" id="ofErr"></p>
+    <p class="of-err" id="ofErr" role="alert"></p>
   </form>
   {% else %}
   <div class="of-lock">
@@ -536,18 +548,126 @@
   function showErr(msg) {
     errEl.textContent = msg || "";
     errEl.style.display = msg ? "block" : "none";
+    if (msg && errEl.scrollIntoView) {
+      errEl.scrollIntoView({block: "nearest"});
+    }
   }
-  function setPicked(ref, name) {
+  // v226: picking a product fills the ad text automatically; the
+  // manual text is only for a special ad with no product. autoText
+  // remembers the last auto-filled value: it is replaced when the
+  // product changes and cleared when the pick is cancelled, but a
+  // text the admin typed/edited himself is never touched.
+  var bodyEl = document.getElementById("ofBody");
+  var autoText = "";
+  function autoOfferText(name, desc) {
+    var cleanName = String(name || "").replace(/^🔥\s*/, "").trim();
+    var text = "🔥 " + cleanName;
+    var line = String(desc || "").split(/\r?\n/)
+      .map(function (s) { return s.trim(); })
+      .filter(function (s) { return s.length > 2; })[0] || "";
+    // No price repeat: the card shows the three currencies itself.
+    if (line && line !== cleanName &&
+        !/[$]|دولار|ريال/.test(line)) {
+      if (line.length > 140) line = line.slice(0, 137).trim() + "...";
+      text += "\n" + line;
+    }
+    return text;
+  }
+  function fillAutoText(name, desc) {
+    if (!name) return;
+    if (bodyEl.value.trim() && bodyEl.value !== autoText) return;
+    autoText = autoOfferText(name, desc);
+    bodyEl.value = autoText;
+  }
+  function clearAutoText() {
+    if (autoText && bodyEl.value === autoText) bodyEl.value = "";
+    autoText = "";
+  }
+  // v226: live preview of the published card the moment a product
+  // is picked — image, full description, three-currency price and
+  // the final buy/view buttons (new tab, so the form stays put).
+  function safeUrl(u) {
+    u = String(u || "");
+    return (u.indexOf("https://") === 0 || u.indexOf("http://") === 0 ||
+            (u.charAt(0) === "/" && u.charAt(1) !== "/")) ? u : "";
+  }
+  function renderPreview(prod) {
+    var box = document.getElementById("ofPreview");
+    if (!box) return;
+    if (!prod) {
+      box.className = "of-preview"; box.innerHTML = "";
+      return;
+    }
+    var prices = prod.prices || {};
+    var img = safeUrl(prod.image_url);
+    var url = safeUrl(prod.url);
+    var cat = [prod.category, prod.supplier_name]
+      .filter(Boolean).join(" · ");
+    var desc = prod.description_full || prod.description || "";
+    var avail = prod.available !== false;
+    var btns = "";
+    if (!avail) {
+      btns += '<span class="of-buy off" aria-disabled="true">🛒 شراء الآن</span>';
+    } else if (url) {
+      btns += '<a class="of-buy" href="' + esc(url) +
+        '" target="_blank" rel="noopener">🛒 شراء الآن</a>';
+    }
+    if (url) {
+      btns += '<a class="of-view" href="' + esc(url) +
+        '" target="_blank" rel="noopener">👁️ عرض</a>';
+    }
+    if (desc) {
+      btns += '<span class="of-tr" aria-disabled="true">🌐 ترجمة</span>';
+    }
+    box.innerHTML =
+      '<div class="of-preview-label">👁️ معاينة — هكذا سيظهر العرض للعملاء</div>' +
+      '<div class="of-preview-bub"><div class="of-prod">' +
+      (img ? '<img class="of-prod-img" src="' + esc(img) +
+        '" alt="" loading="lazy" onerror="this.style.display=\'none\'">' : "") +
+      '<div class="of-prod-name">🛒 ' + esc(prod.name || "") +
+      '<span class="of-avail' + (avail ? "" : " out") + '">' +
+      (avail ? "✅ متوفر" : "⛔ غير متوفر") + "</span></div>" +
+      (cat ? '<div class="of-prod-cat">' + esc(cat) + "</div>" : "") +
+      (desc ? '<div class="of-prod-desc">' + esc(desc) + "</div>" : "") +
+      '<div class="of-prices">' +
+      (prices.usd ? '<span class="usd">💵 ' + esc(prices.usd) + "</span>" : "") +
+      (prices.yer ? "<span>🇾🇪 " + esc(prices.yer) + "</span>" : "") +
+      (prices.sar ? "<span>🇸🇦 " + esc(prices.sar) + "</span>" : "") +
+      "</div>" +
+      (avail ? "" : '<div class="of-out">نفدت الكمية حالياً</div>') +
+      (btns ? '<div class="of-btns">' + btns + "</div>" : "") +
+      "</div></div>";
+    box.className = "of-preview show";
+  }
+  function setPicked(ref, name, meta, desc, keepText, prod) {
     document.getElementById("ofRef").value = ref || "";
     var picked = document.getElementById("ofPicked");
     if (ref) {
+      if (!keepText) fillAutoText(name, desc);
+      renderPreview(prod || null);
       picked.style.display = "block";
-      picked.textContent = "🛒 منتج مختار: " + (name || ref) +
+      picked.textContent = "";
+      var line = document.createElement("span");
+      line.textContent = "🛒 منتج مختار: " + (name || ref) +
         " — اضغط هنا لإلغائه";
+      picked.appendChild(line);
+      if (meta) {
+        var m = document.createElement("span");
+        m.className = "meta";
+        m.textContent = meta;
+        picked.appendChild(m);
+      }
       picked.onclick = function () { setPicked("", ""); };
     } else {
+      clearAutoText();
+      renderPreview(null);
       picked.style.display = "none"; picked.textContent = "";
     }
+  }
+  function pickedMeta(supplier, category, price) {
+    var bits = [supplier, category].filter(Boolean).join(" · ");
+    if (price) bits = bits ? bits + " · " + price : price;
+    return bits;
   }
 
   // ⚡ product search reuses the support-shortcut endpoint.
@@ -555,6 +675,7 @@
   var shortQ = document.getElementById("ofShortQ");
   var shortResults = document.getElementById("ofShortResults");
   var shortTimer = null;
+  var shortProducts = [];
   function searchProducts() {
     var q = shortQ.value.trim();
     fetch("/shop/settings/support/products?q=" + encodeURIComponent(q),
@@ -562,30 +683,48 @@
       .then(function (r) { return r.json(); })
       .then(function (d) {
         var list = (d && d.products) || [];
+        shortProducts = list;
         if (!list.length) {
           shortResults.innerHTML =
             '<div style="text-align:center;color:var(--of-mut);padding:18px">لا نتائج متوفرة</div>';
           return;
         }
-        shortResults.innerHTML = list.map(function (prod) {
+        shortResults.innerHTML = list.map(function (prod, idx) {
           var img = (prod.image_url &&
                      (prod.image_url.indexOf("http") === 0 ||
                       prod.image_url.charAt(0) === "/"))
             ? '<img src="' + esc(prod.image_url) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'">'
             : "";
-          var cat = [prod.category, prod.supplier_name]
+          var cat = [prod.supplier_name, prod.category]
             .filter(Boolean).join(" · ");
-          return '<button type="button" class="of-short-item" data-ref="' +
-            esc(prod.ref) + '" data-name="' + esc(prod.name) + '">' + img +
+          var price = (prod.prices && prod.prices.usd) || "";
+          var avail = prod.available !== false;
+          return '<button type="button" class="of-short-item" data-idx="' +
+            idx + '" data-ref="' +
+            esc(prod.ref) + '" data-name="' + esc(prod.name) +
+            '" data-desc="' +
+            esc(String(prod.description || "").slice(0, 300)) +
+            '" data-meta="' + esc(pickedMeta(prod.supplier_name,
+              prod.category, price)) + '"' +
+            (avail ? "" : " disabled") + '>' + img +
             '<span class="nm">' + esc(prod.name) +
+            '<span class="of-avail' + (avail ? "" : " out") + '">' +
+            (avail ? "✅ متوفر" : "⛔ غير متوفر") + "</span>" +
             (cat ? '<span class="ct">' + esc(cat) + "</span>" : "") +
             '</span><span class="pr">' +
-            esc((prod.prices && prod.prices.usd) || "") + "</span></button>";
+            esc(price) + "</span></button>";
         }).join("");
         shortResults.querySelectorAll("[data-ref]").forEach(function (b) {
           b.addEventListener("click", function () {
+            var prod = shortProducts[parseInt(
+              b.getAttribute("data-idx"), 10)] || null;
             setPicked(b.getAttribute("data-ref"),
-                      b.getAttribute("data-name"));
+                      b.getAttribute("data-name"),
+                      b.getAttribute("data-meta"),
+                      (prod && (prod.description_full ||
+                                prod.description)) ||
+                        b.getAttribute("data-desc"),
+                      false, prod);
             document.getElementById("ofUrl").value = "";
             shortBox.classList.remove("open");
           });
@@ -601,6 +740,42 @@
   shortQ.addEventListener("input", function () {
     clearTimeout(shortTimer);
     shortTimer = setTimeout(searchProducts, 350);
+  });
+
+  // Pasting a store product link converts it to a picked product
+  // (and auto-fills the ad text) as soon as its data loads; if the
+  // lookup fails the link stays and the server resolves it on save.
+  var urlEl = document.getElementById("ofUrl");
+  var urlLookupRef = "";
+  urlEl.addEventListener("input", function () {
+    var m = urlEl.value.match(
+      /\/shop\/product\/(local\/(\d+)|supplier\/(\d+)\/(\d+))/);
+    if (!m) { urlLookupRef = ""; return; }
+    var ref = m[2] ? "local:" + m[2]
+                   : "supplier:" + m[3] + ":" + m[4];
+    if (ref === urlLookupRef) return;
+    urlLookupRef = ref;
+    fetch("/shop/offers/admin/product?ref=" + encodeURIComponent(ref),
+          {credentials: "same-origin"})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (urlLookupRef !== ref) return;
+        var prod = d && d.product;
+        if (!prod) return;
+        if (!prod.available) {
+          showErr("المنتج «" + prod.name + "» غير متوفر حالياً، " +
+                  "اختر منتجاً آخر أو ألغِ الرابط.");
+          return;
+        }
+        var price = (prod.prices && prod.prices.usd) || "";
+        setPicked(prod.ref, prod.name,
+                  pickedMeta(prod.supplier_name, prod.category, price),
+                  prod.description_full || prod.description,
+                  false, prod);
+        urlEl.value = "";
+        urlLookupRef = "";
+        showErr("");
+      }).catch(function () { /* server resolves the link on save */ });
   });
 
   // Compress the offer image on this device, like support images.
@@ -626,6 +801,35 @@
   form.addEventListener("submit", function (ev) {
     ev.preventDefault();
     showErr("");
+    var bodyVal = document.getElementById("ofBody").value.trim();
+    var refVal = document.getElementById("ofRef").value;
+    var urlVal = document.getElementById("ofUrl").value.trim();
+    var fileVal = document.getElementById("ofImage");
+    var hasFile = !!(fileVal.files && fileVal.files[0]);
+    if (urlVal && !refVal &&
+        !/\/shop\/product\/(local\/\d+|supplier\/\d+\/\d+)/.test(urlVal)) {
+      showErr("رابط المنتج الملصوق ليس رابط منتج من متجرنا، " +
+              "الصق رابط صفحة المنتج أو اختره من ⚡.");
+      return;
+    }
+    if (!bodyVal && !refVal && !urlVal && !hasFile &&
+        !document.getElementById("ofId").value) {
+      showErr("اختر منتجاً من ⚡ فيطلع نص الإعلان أوتوماتيك، " +
+              "أو اكتب نص إعلان خاص بلا منتج، أو أضف صورة.");
+      return;
+    }
+    var pubVal = document.getElementById("ofPublishAt").value;
+    var expVal = document.getElementById("ofExpiresAt").value;
+    if (pubVal && expVal && expVal <= pubVal) {
+      showErr("وقت الانتهاء قبل وقت النشر أو مساوٍ له، " +
+              "اجعل الانتهاء بعد النشر.");
+      return;
+    }
+    if (expVal && new Date(expVal).getTime() <= Date.now()) {
+      showErr("وقت انتهاء العرض مضى فعلاً، فلو نُشر لاختفى فوراً. " +
+              "اختر وقتاً قادماً أو اتركه فارغاً.");
+      return;
+    }
     var saveBtn = document.getElementById("ofSave");
     saveBtn.disabled = true;
     var fileInput = document.getElementById("ofImage");
@@ -656,16 +860,28 @@
       if (blob) fd.append("image", blob, "offer.jpg");
       fetch("/shop/offers/admin/save",
             {method: "POST", body: fd, credentials: "same-origin"})
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
+        .then(function (r) {
+          return r.text().then(function (t) {
+            var d = null;
+            try { d = JSON.parse(t); } catch (e) {}
+            return {status: r.status, data: d};
+          });
+        })
+        .then(function (res) {
+          var d = res.data;
           if (d && d.ok) { resetForm(); location.reload(); return; }
-          showErr((d && d.error) || "تعذّر حفظ العرض.");
+          showErr((d && d.error) ||
+            ("تعذّر حفظ العرض (خطأ " + res.status + ")، " +
+             "حدّث الصفحة وحاول من جديد."));
           saveBtn.disabled = false;
         })
         .catch(function () {
-          showErr("تعذّر الاتصال، أعد المحاولة.");
+          showErr("تعذّر الاتصال بالخادم، تحقق من الشبكة وأعد المحاولة.");
           saveBtn.disabled = false;
         });
+    }).catch(function () {
+      showErr("تعذّرت معالجة الصورة، جرّب صورة أخرى أو انشر بلا صورة.");
+      saveBtn.disabled = false;
     });
   });
 
@@ -691,6 +907,18 @@
     setComposer(false);
   });
 
+  // v226: a composer restored by the browser (bfcache back/forward
+  // or form-value restore on load) must never resurrect a picked
+  // product from an older session.
+  resetForm();
+  setComposer(false);
+  window.addEventListener("pageshow", function (ev) {
+    if (ev.persisted) {
+      resetForm();
+      setComposer(false);
+    }
+  });
+
   document.querySelectorAll("[data-edit]").forEach(function (btn) {
     btn.addEventListener("click", function () {
       var tag = document.querySelector(
@@ -709,12 +937,30 @@
       document.getElementById("ofExpiresAt").value = o.expires_local || "";
       document.getElementById("ofRemoveWrap").hidden = false;
       if (o.product_ref && o.product_available) {
-        setPicked(o.product_ref, o.product_name || o.product_ref);
+        // Editing keeps the offer's own text; auto-fill only kicks
+        // in if he picks a (different) product himself.
+        setPicked(o.product_ref, o.product_name || o.product_ref,
+                  pickedMeta(o.product_supplier, o.product_category,
+                             o.product_price), "", true);
+        // v226: editing fetches the live card for the preview.
+        fetch("/shop/offers/admin/product?ref=" +
+              encodeURIComponent(o.product_ref),
+              {credentials: "same-origin"})
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (d && d.product &&
+                document.getElementById("ofRef").value ===
+                  o.product_ref) {
+              renderPreview(d.product);
+            }
+          }).catch(function () { /* picked line already shown */ });
       } else {
         setPicked("", "");
         if (o.product_ref) {
-          showErr("المنتج المرتبط بهذا العرض لم يعد موجوداً أو " +
-                  "متوفراً، فأُلغي اختياره. اختر منتجاً آخر إن أردت.");
+          showErr("المنتج المرتبط بهذا العرض" +
+                  (o.product_name ? " «" + o.product_name + "»" : "") +
+                  " لم يعد موجوداً أو متوفراً، فأُلغي اختياره. " +
+                  "اختر منتجاً آخر إن أردت.");
         }
       }
       document.getElementById("ofFormTitle").textContent =

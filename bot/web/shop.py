@@ -7210,6 +7210,9 @@ def _support_card_payload(card, available):
         "name": card["name"], "category": card.get("category") or "",
         "supplier_name": card.get("supplier_name") or "",
         "description": _shorten(card.get("description_full") or "", 700),
+        # v226: admin offer preview shows the full description the
+        # moment a product is picked, unshortened.
+        "description_full": card.get("description_full") or "",
         "image_url": card.get("image_url"),
         "prices": card["prices"], "url": card["url"],
         "available": bool(available),
@@ -9492,6 +9495,26 @@ def _offer_ref_from_url(raw):
     return ""
 
 
+def _offer_auto_body(card):
+    """v226: ad text generated from the picked product, so choosing
+    a product is enough to publish; manual text is only for a
+    special ad with no product. No price repeat: the card shows
+    the three currencies itself."""
+    name = str(card.get("name") or "").strip()
+    if name.startswith("🔥"):
+        name = name[1:].strip()
+    text = "🔥 " + name
+    for raw in str(card.get("description") or "").splitlines():
+        line = raw.strip()
+        if len(line) <= 2:
+            continue
+        if line != name and "$" not in line \
+                and "دولار" not in line and "ريال" not in line:
+            text += "\n" + _shorten(line, 140)
+        break
+    return text
+
+
 def _offer_strip_product_urls(body):
     """A pasted store product link becomes the card, so it is not
     shown again as a raw link inside the offer text."""
@@ -9583,6 +9606,12 @@ async def _offers_rows(session, admin, visitor_key):
             "has_image": bool(r[12]),
             "product_ref": ref, "product": cards.get(ref),
             "product_name": (cards.get(ref) or {}).get("name") or "",
+            "product_supplier": (cards.get(ref) or {}).get(
+                "supplier_name") or "",
+            "product_category": (cards.get(ref) or {}).get(
+                "category") or "",
+            "product_price": ((cards.get(ref) or {}).get(
+                "prices") or {}).get("usd") or "",
             "product_available": bool(
                 (cards.get(ref) or {}).get("available")),
             "coupon": (r[4] or "") if (admin or r[13]) else "",
@@ -9656,6 +9685,10 @@ async def shop_offers(request: Request):
         "title": "عروض منصة اليمن", "auth": auth,
         "admin_mode": admin, "offers": offers,
         "highlight": highlight, "latest_offer": latest, **ui})
+    if admin:
+        # v226: the admin composer must never come back from a stale
+        # cached page (picked product from an older session).
+        resp.headers["Cache-Control"] = "no-store"
     if guest_new:
         resp.set_cookie(_GUEST_COOKIE, guest_id,
                         max_age=_GUEST_MAX_AGE, path="/",
@@ -9777,41 +9810,135 @@ async def shop_offer_click(request: Request):
     return JSONResponse({"ok": True})
 
 
+async def shop_offers_admin_product(request: Request):
+    """GET admin-only: one product card by ref, so pasting a store
+    product link into the offer form fills the pick + auto text."""
+    if not await _is_shop_admin_async(request):
+        return JSONResponse(
+            {"ok": False, "error": "انتهت جلسة المشرف أو لا صلاحية، "
+                                   "سجّل دخولك من جديد."},
+            status_code=401)
+    ref = str(request.query_params.get("ref") or "").strip()
+    if _parse_product_ref(ref) is None:
+        return JSONResponse(
+            {"ok": False, "error": "مرجع المنتج غير صالح."},
+            status_code=400)
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        card = await _support_product_card(
+            session, ref, await _cached_rates())
+    if card is None:
+        return JSONResponse(
+            {"ok": False, "error": "المنتج لم يعد موجوداً في المتجر."},
+            status_code=404)
+    return JSONResponse({"ok": True, "product": card})
+
+
 async def shop_offers_admin_save(request: Request):
     """POST admin-only create/edit offer (multipart, image ok)."""
     if not await _is_shop_admin_async(request):
-        return JSONResponse({"ok": False}, status_code=401)
+        return JSONResponse(
+            {"ok": False,
+             "error": "انتهت جلسة المشرف أو لا صلاحية للنشر، "
+                      "سجّل دخولك من جديد ثم أعد المحاولة."},
+            status_code=401)
     if _support_upload_too_big(request):
         return JSONResponse(
             {"ok": False, "error": "الصورة أكبر من 5 ميغابايت."},
             status_code=413)
-    form = await request.form()
+    try:
+        form = await request.form()
+    except Exception:
+        return JSONResponse(
+            {"ok": False,
+             "error": "تعذّرت قراءة بيانات العرض المرسلة، "
+                      "أعد فتح النموذج وحاول من جديد."},
+            status_code=400)
     try:
         offer_id = int(form.get("id") or 0)
     except (TypeError, ValueError):
-        offer_id = 0
+        return JSONResponse(
+            {"ok": False,
+             "error": "رقم العرض المراد تعديله غير صالح، "
+                      "أغلق النموذج وافتح التعديل من جديد."},
+            status_code=400)
+    if offer_id < 0:
+        return JSONResponse(
+            {"ok": False,
+             "error": "رقم العرض المراد تعديله غير صالح، "
+                      "أغلق النموذج وافتح التعديل من جديد."},
+            status_code=400)
     body = _offer_strip_product_urls(
-        str(form.get("body") or "").strip())[:3000]
-    ref = str(form.get("product_ref") or "").strip()[:40]
-    if not ref:
-        ref = _offer_ref_from_url(form.get("product_url") or "")
+        str(form.get("body") or "").strip())
+    if len(body) > 3000:
+        return JSONResponse(
+            {"ok": False,
+             "error": "نص العرض أطول من 3000 حرف "
+                      "(%d حرفاً)، اختصره ثم انشر." % len(body)},
+            status_code=400)
+    ref = str(form.get("product_ref") or "").strip()
+    product_url = str(form.get("product_url") or "").strip()
+    if ref and _parse_product_ref(ref) is None:
+        return JSONResponse(
+            {"ok": False,
+             "error": "المنتج المختار مرجعه غير صالح، ألغِ "
+                      "الاختيار واختر المنتج من ⚡ من جديد."},
+            status_code=400)
+    if not ref and product_url:
+        ref = _offer_ref_from_url(product_url)
+        if not ref:
+            return JSONResponse(
+                {"ok": False,
+                 "error": "رابط المنتج الملصوق ليس رابط منتج من "
+                          "متجرنا، الصق رابط صفحة المنتج أو "
+                          "اختره من ⚡."},
+                status_code=400)
     if not ref:
         ref = _offer_ref_from_url(form.get("body") or "")
-    if ref and _parse_product_ref(ref) is None:
-        ref = ""
-    coupon = str(form.get("coupon") or "").strip()[:60]
+    coupon = str(form.get("coupon") or "").strip()
+    if len(coupon) > 60:
+        return JSONResponse(
+            {"ok": False,
+             "error": "الكوبون أطول من 60 حرفاً، اختصره ثم انشر."},
+            status_code=400)
     coupon_enabled = 0 if str(
         form.get("coupon_enabled") or "1") == "0" else 1
     status = str(form.get("status") or "published")
     if status not in ("published", "draft"):
-        status = "published"
+        return JSONResponse(
+            {"ok": False,
+             "error": "حالة العرض غير صالحة، اختر «منشور» "
+                      "أو «مسودة» ثم انشر."},
+            status_code=400)
     is_pinned = 1 if str(form.get("is_pinned") or "") == "1" else 0
-    publish_at = _offer_parse_dt(form.get("publish_at"))
-    expires_at = _offer_parse_dt(form.get("expires_at"))
+    publish_raw = str(form.get("publish_at") or "").strip()
+    expires_raw = str(form.get("expires_at") or "").strip()
+    publish_at = _offer_parse_dt(publish_raw)
+    expires_at = _offer_parse_dt(expires_raw)
+    if publish_raw and publish_at is None:
+        return JSONResponse(
+            {"ok": False,
+             "error": "وقت جدولة النشر غير صالح، عدّله أو "
+                      "اتركه فارغاً للنشر الآن."},
+            status_code=400)
+    if expires_raw and expires_at is None:
+        return JSONResponse(
+            {"ok": False,
+             "error": "وقت انتهاء العرض غير صالح، عدّله أو "
+                      "اتركه فارغاً بلا انتهاء."},
+            status_code=400)
     if publish_at and expires_at and expires_at <= publish_at:
         return JSONResponse(
             {"ok": False,
-             "error": "وقت الانتهاء قبل وقت النشر، عدّله."},
+             "error": "وقت الانتهاء قبل وقت النشر أو مساوٍ له، "
+                      "اجعل الانتهاء بعد النشر."},
+            status_code=400)
+    if expires_at and expires_at <= datetime.now(timezone.utc):
+        return JSONResponse(
+            {"ok": False,
+             "error": "وقت انتهاء العرض مضى فعلاً، فلو نُشر "
+                      "لاختفى فوراً. اختر وقتاً قادماً أو اتركه "
+                      "فارغاً."},
             status_code=400)
     upload = form.get("image")
     image_data, image_mime = None, ""
@@ -9821,19 +9948,25 @@ async def shop_offers_admin_save(request: Request):
         if image_data is None:
             return JSONResponse(
                 {"ok": False,
-                 "error": "الصورة أكبر من 5 ميغابايت."},
+                 "error": "الصورة «%s» أكبر من 5 ميغابايت، "
+                          "اختر صورة أصغر." % (
+                              getattr(upload, "filename", "")
+                              or "المرفقة")},
                 status_code=413)
         image_mime = _support_image_mime(image_data) or ""
         if not image_mime:
             return JSONResponse(
                 {"ok": False,
-                 "error": "الصورة غير صالحة، أرسل PNG أو JPG "
-                          "أو GIF أو WebP."}, status_code=400)
+                 "error": "الصورة «%s» غير صالحة، أرسل PNG أو "
+                          "JPG أو GIF أو WebP." % (
+                              getattr(upload, "filename", "")
+                              or "المرفقة")}, status_code=400)
     remove_image = str(form.get("remove_image") or "") == "1"
     if not body and not ref and image_data is None and not offer_id:
         return JSONResponse(
             {"ok": False,
-             "error": "اكتب نص العرض أو اختر منتجاً أو صورة."},
+             "error": "اختر منتجاً فيطلع نص الإعلان أوتوماتيك، "
+                      "أو اكتب نص إعلان خاص بلا منتج، أو أضف صورة."},
             status_code=400)
     params = {"b": body, "ref": ref, "c": coupon,
               "ce": coupon_enabled, "st": status,
@@ -9846,20 +9979,42 @@ async def shop_offers_admin_save(request: Request):
             if card is None:
                 return JSONResponse(
                     {"ok": False,
-                     "error": "رابط المنتج غير صحيح."},
+                     "error": "المنتج المختار لم يعد موجوداً في "
+                              "المتجر، ألغِ الاختيار واختر منتجاً "
+                              "آخر من ⚡."},
                     status_code=400)
             if not card.get("available"):
                 return JSONResponse(
                     {"ok": False,
-                     "error": "المنتج المختار لم يعد متوفراً، "
-                              "اختر منتجاً آخر أو ألغِ الاختيار."},
+                     "error": "المنتج «%s» غير متوفر حالياً "
+                              "(مخفي أو موقوف أو نفدت كميته)، "
+                              "اختر منتجاً آخر أو ألغِ الاختيار."
+                              % (card.get("name") or ref)},
                     status_code=400)
+            if not body:
+                # Product picked (or link pasted) with no manual
+                # text: the ad text comes from the product itself.
+                body = _offer_auto_body(card)
+                params["b"] = body
         if offer_id:
             exists = (await session.execute(text(
-                "SELECT id FROM site_offers WHERE id = :i"),
+                "SELECT id, (image IS NOT NULL) FROM site_offers "
+                "WHERE id = :i"),
                 {"i": offer_id})).first()
             if not exists:
-                return JSONResponse({"ok": False}, status_code=404)
+                return JSONResponse(
+                    {"ok": False,
+                     "error": "العرض #%d لم يعد موجوداً، ربما "
+                              "حُذف. أغلق النموذج وحدّث الصفحة."
+                              % offer_id},
+                    status_code=404)
+            if not body and not ref and image_data is None \
+                    and (remove_image or not exists[1]):
+                return JSONResponse(
+                    {"ok": False,
+                     "error": "العرض صار فارغاً: اكتب نصاً أو "
+                              "اختر منتجاً أو أبقِ الصورة."},
+                    status_code=400)
             params["i"] = offer_id
             await session.execute(text(
                 "UPDATE site_offers SET body = :b, "
@@ -9996,6 +10151,8 @@ shop_routes = [
     Route("/shop/offers/badge", shop_offers_badge, methods=["GET"]),
     Route("/shop/offers/react", shop_offer_react, methods=["POST"]),
     Route("/shop/offers/click", shop_offer_click, methods=["POST"]),
+    Route("/shop/offers/admin/product", shop_offers_admin_product,
+          methods=["GET"]),
     Route("/shop/offers/admin/save", shop_offers_admin_save,
           methods=["POST"]),
     Route("/shop/offers/admin/action", shop_offers_admin_action,
