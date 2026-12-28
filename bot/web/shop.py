@@ -9582,6 +9582,9 @@ async def _offers_rows(session, admin, visitor_key):
             "id": int(r[0]), "body": r[1] or "",
             "has_image": bool(r[12]),
             "product_ref": ref, "product": cards.get(ref),
+            "product_name": (cards.get(ref) or {}).get("name") or "",
+            "product_available": bool(
+                (cards.get(ref) or {}).get("available")),
             "coupon": (r[4] or "") if (admin or r[13]) else "",
             "coupon_enabled": bool(r[13]), "status": r[5],
             "is_pinned": bool(r[6]),
@@ -9844,6 +9847,12 @@ async def shop_offers_admin_save(request: Request):
                 return JSONResponse(
                     {"ok": False,
                      "error": "رابط المنتج غير صحيح."},
+                    status_code=400)
+            if not card.get("available"):
+                return JSONResponse(
+                    {"ok": False,
+                     "error": "المنتج المختار لم يعد متوفراً، "
+                              "اختر منتجاً آخر أو ألغِ الاختيار."},
                     status_code=400)
         if offer_id:
             exists = (await session.execute(text(

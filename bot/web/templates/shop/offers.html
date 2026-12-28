@@ -173,7 +173,7 @@
           {% endif %}
           <button type="button" class="danger" data-action="delete" data-id="{{ o.id }}">🗑️ حذف</button>
         </div>
-        <script type="application/json" data-offer-json="{{ o.id }}">{{ {"id": o.id, "body": o.body, "product_ref": o.product_ref, "coupon": o.coupon, "coupon_enabled": o.coupon_enabled, "status": o.status, "is_pinned": o.is_pinned, "publish_local": o.publish_local, "expires_local": o.expires_local} | tojson }}</script>
+        <script type="application/json" data-offer-json="{{ o.id }}">{{ {"id": o.id, "body": o.body, "product_ref": o.product_ref, "product_name": o.product_name, "product_available": o.product_available, "coupon": o.coupon, "coupon_enabled": o.coupon_enabled, "status": o.status, "is_pinned": o.is_pinned, "publish_local": o.publish_local, "expires_local": o.expires_local} | tojson }}</script>
         {% endif %}
       </div>
     </div>
@@ -515,14 +515,21 @@
   }
   if (toggleBtn) {
     toggleBtn.addEventListener("click", function () {
-      setComposer(!form.classList.contains("open"), true);
+      // «نشر عرض جديد» always starts blank: a product picked (or an
+      // edit opened) in an earlier composer session must never leak
+      // into a new offer. Closing clears it too.
+      var opening = !form.classList.contains("open");
+      resetForm();
+      setComposer(opening, opening);
     });
   }
   document.getElementById("ofClose").addEventListener("click", function () {
+    resetForm();
     setComposer(false);
   });
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape" && form.classList.contains("open")) {
+      resetForm();
       setComposer(false);
     }
   });
@@ -651,7 +658,7 @@
             {method: "POST", body: fd, credentials: "same-origin"})
         .then(function (r) { return r.json(); })
         .then(function (d) {
-          if (d && d.ok) { location.reload(); return; }
+          if (d && d.ok) { resetForm(); location.reload(); return; }
           showErr((d && d.error) || "تعذّر حفظ العرض.");
           saveBtn.disabled = false;
         })
@@ -666,6 +673,13 @@
     form.reset();
     document.getElementById("ofId").value = "";
     setPicked("", "");
+    if (typeof shortBox !== "undefined" && shortBox) {
+      shortBox.classList.remove("open");
+    }
+    var q = document.getElementById("ofShortQ");
+    if (q) q.value = "";
+    var res = document.getElementById("ofShortResults");
+    if (res) res.innerHTML = "";
     document.getElementById("ofFormTitle").textContent = "📣 نشر عرض جديد";
     document.getElementById("ofSave").textContent = "نشر العرض";
     document.getElementById("ofCancel").hidden = true;
@@ -694,7 +708,15 @@
       document.getElementById("ofPublishAt").value = o.publish_local || "";
       document.getElementById("ofExpiresAt").value = o.expires_local || "";
       document.getElementById("ofRemoveWrap").hidden = false;
-      setPicked(o.product_ref || "", o.product_ref || "");
+      if (o.product_ref && o.product_available) {
+        setPicked(o.product_ref, o.product_name || o.product_ref);
+      } else {
+        setPicked("", "");
+        if (o.product_ref) {
+          showErr("المنتج المرتبط بهذا العرض لم يعد موجوداً أو " +
+                  "متوفراً، فأُلغي اختياره. اختر منتجاً آخر إن أردت.");
+        }
+      }
       document.getElementById("ofFormTitle").textContent =
         "✏️ تعديل العرض #" + o.id;
       document.getElementById("ofSave").textContent = "حفظ التعديل";
