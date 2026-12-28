@@ -227,13 +227,6 @@
         }
         q.addEventListener("input", upd);
         upd();
-        document.getElementById("buy-form").addEventListener("submit", function (e) {
-          var tg = document.getElementById("buy-target");
-          var msg = "تأكيد أخير قبل الخصم:\nالاشتراك: {{ item.name }}\nالكمية: " + q.value;
-          if (tg) msg += "\nالهدف المكتوب: " + tg.value;
-          msg += "\n" + t.textContent + "\nبعد إتمام الشراء سيكون رصيدك:\n" + after.textContent;
-          if (!window.confirm(msg)) e.preventDefault();
-        });
       })();
     </script>
     </div>
@@ -342,6 +335,10 @@
         });
         document.querySelectorAll(".photo-submit").forEach(function (btn) {
           btn.addEventListener("click", function () {
+            if (btn.getAttribute("data-agreed") !== "1" && window.__buyConfirm) {
+              window.__buyConfirm(function () { btn.setAttribute("data-agreed", "1"); btn.click(); });
+              return;
+            }
             var panel = btn.closest(".pay-panel");
             var file = panel.querySelector(".photo-file").files[0];
             var qty = panel.querySelector(".photo-qty").value || "1";
@@ -356,7 +353,7 @@
               fetch(btn.getAttribute("data-url"), {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({method_id: parseInt(btn.getAttribute("data-method"), 10), qty: parseInt(qty, 10), target_url: targetUrl, image: b64, filename: file.name})
+                body: JSON.stringify({method_id: parseInt(btn.getAttribute("data-method"), 10), qty: parseInt(qty, 10), target_url: targetUrl, image: b64, filename: file.name, agreed: 1})
               }).then(function (r) { return r.json(); }).then(function (d) {
                 if (d.ok) { window.location.href = "/shop/orders?bought=" + d.kind + ":" + d.order_id; }
                 else { err.textContent = d.error || "تعذّر إرسال السند."; err.hidden = false; }
@@ -372,6 +369,57 @@
     <p><a class="btn" href="/shop/login">تسجيل الدخول</a></p>
     {% endif %}
   </section>
+
+    <style>
+      .buy-confirm{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(2,6,17,.72)}
+      .buy-confirm[hidden]{display:none}
+      .buy-confirm-card{width:100%;max-width:420px;max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto;border-radius:22px;padding:22px 20px;background:linear-gradient(150deg,rgba(15,35,66,.97),rgba(8,18,36,.98));border:1px solid rgba(245,197,66,.5);box-shadow:0 24px 60px rgba(0,0,0,.55);text-align:center}
+      .buy-confirm-card h3{margin:0 0 10px;color:#fde68a;font-size:1.15rem;line-height:1.7;overflow-wrap:anywhere}
+      .buy-confirm-card p{margin:0 0 18px;line-height:1.9}
+      .buy-confirm-actions{display:flex;gap:10px}
+      .buy-confirm-actions button{flex:1;min-height:52px;border-radius:14px;font-size:1rem;font-weight:900;cursor:pointer}
+      .buy-confirm-yes{border:0;background:linear-gradient(135deg,#ffe27a,#f5b921 55%,#d97706);color:#231600}
+      .buy-confirm-no{background:transparent;border:1px solid rgba(255,255,255,.35);color:inherit}
+    </style>
+    <div class="buy-confirm" id="buy-confirm" hidden role="dialog" aria-modal="true" aria-labelledby="buy-confirm-title">
+      <div class="buy-confirm-card">
+        <h3 id="buy-confirm-title">🛒 تأكيد شراء {{ item.name }}</h3>
+        <p>تأكدت من الوصف والضمان المذكور فيه؟ إتمام الشراء يعني موافقتك على الوصف وقوانين المتجر 🌹</p>
+        <p style="margin:-8px 0 14px"><a href="/shop/rules" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;min-height:44px;padding:0 14px;color:#fde68a;font-weight:800">📜 قراءة القوانين</a></p>
+        <div class="buy-confirm-actions">
+          <button type="button" class="buy-confirm-yes" id="buy-confirm-yes">✅ إتمام الشراء</button>
+          <button type="button" class="buy-confirm-no" id="buy-confirm-no">إلغاء</button>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var modal = document.getElementById("buy-confirm");
+        var yes = document.getElementById("buy-confirm-yes");
+        var no = document.getElementById("buy-confirm-no");
+        var pending = null;
+        function close() { modal.hidden = true; pending = null; }
+        function ask(action) { pending = action; modal.hidden = false; yes.focus(); }
+        yes.addEventListener("click", function () { var a = pending; close(); if (a) a(); });
+        no.addEventListener("click", close);
+        modal.addEventListener("click", function (e) { if (e.target === modal) close(); });
+        document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !modal.hidden) close(); });
+        window.__buyConfirm = ask;
+        document.querySelectorAll("form.wallet-form").forEach(function (form) {
+          form.addEventListener("submit", function (e) {
+            if (form.getAttribute("data-agreed") === "1") return;
+            e.preventDefault();
+            ask(function () {
+              form.setAttribute("data-agreed", "1");
+              var inp = document.createElement("input");
+              inp.type = "hidden"; inp.name = "agreed"; inp.value = "1";
+              form.appendChild(inp);
+              if (form.requestSubmit) form.requestSubmit(); else form.submit();
+            });
+          });
+        });
+      })();
+    </script>
   {% endif %}  <p><a class="btn" href="https://t.me/YemenSubscriptionsBot" data-mon="شراء عبر بوت التليجرام">شراء عبر بوت التليجرام</a></p>
 </article>
 {% endif %}

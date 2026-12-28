@@ -4797,6 +4797,28 @@ def _buy_redirect(url):
     """
     return RedirectResponse(url, status_code=303)
 
+async def _record_buy_agreement(kind, order_id, tid, product_name):
+    """v234: internal snapshot that the buyer confirmed the light buy
+    popup (description + warranty as written + store rules) on the site.
+    Fail-open: never breaks a completed purchase."""
+    try:
+        async with Database().session() as session:
+            await session.execute(text(
+                "CREATE TABLE IF NOT EXISTS site_order_agreements ("
+                "id BIGSERIAL PRIMARY KEY, kind TEXT NOT NULL, "
+                "order_id BIGINT NOT NULL, user_id BIGINT NOT NULL, "
+                "product_name TEXT NOT NULL DEFAULT '', "
+                "agreed_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+            await session.execute(text(
+                "INSERT INTO site_order_agreements (kind, order_id, user_id, product_name) "
+                "VALUES (:k, :o, :u, :n)"),
+                {"k": str(kind), "o": int(order_id), "u": int(tid),
+                 "n": str(product_name or "")[:300]})
+            await session.commit()
+    except Exception:
+        logger.warning("record buy agreement failed", exc_info=True)
+
+
 async def shop_buy_local(request: Request):
     _maint = await _maintenance_block(request)
     if _maint is not None:
@@ -4817,6 +4839,7 @@ async def shop_buy_local(request: Request):
         body = await request.body()
         data = parse_qs(body.decode("utf-8", "replace"))
         qty = int((data.get("qty") or ["1"])[0])
+        agreed = (data.get("agreed") or [""])[0] == "1"
     except (TypeError, ValueError):
         qty = 0
     rates = await get_currency_rates()
@@ -4926,6 +4949,8 @@ async def shop_buy_local(request: Request):
         ]), keyboard=_instr_keyboard(order_id) if (delivery_type == "manual" or invite_field == "text") else None)
     if delivery_type == "codes":
         await _post_site_local_purchase(sub_name, qty, total, "رصيد الموقع", tid, order_id)
+    if agreed:
+        await _record_buy_agreement("local", order_id, tid, sub_name)
     _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {sub_name} ×{qty} — ${total:.2f} (رصيد)")
     return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 
@@ -4955,6 +4980,7 @@ async def shop_buy_supplier(request: Request):
         body = await request.body()
         data = parse_qs(body.decode("utf-8", "replace"))
         qty = int((data.get("qty") or ["1"])[0])
+        agreed = (data.get("agreed") or [""])[0] == "1"
         target_url = _clean_target_url((data.get("target_url") or [""])[0])
     except (TypeError, ValueError):
         qty = 0
@@ -5079,6 +5105,8 @@ async def shop_buy_supplier(request: Request):
     except Exception:
         logger.warning("shop buy supplier: keyboard build failed", exc_info=True)
     await _notify_buy_admins(admin_text, keyboard)
+    if agreed:
+        await _record_buy_agreement("supplier", order_id, tid, product_name)
     _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {product_name} ×{qty} — ${total:.2f} (رصيد)")
     return _buy_redirect(f"/shop/orders?bought=supplier:{order_id}")
 
@@ -5151,6 +5179,7 @@ async def shop_buy_local_txid(request: Request):
         body = await request.body()
         data = parse_qs(body.decode("utf-8", "replace"))
         qty = int((data.get("qty") or ["1"])[0])
+        agreed = (data.get("agreed") or [""])[0] == "1"
         method_id = int((data.get("method_id") or ["0"])[0])
         txid = (data.get("txid") or [""])[0].strip()
     except (TypeError, ValueError):
@@ -5322,6 +5351,8 @@ async def shop_buy_local_txid(request: Request):
         ]), keyboard=_instr_keyboard(order_id) if (delivery_type == "manual" or invite_field == "text") else None)
     if delivery_type == "codes":
         await _post_site_local_purchase(sub_name, qty, total, pm_name, tid, order_id)
+    if agreed:
+        await _record_buy_agreement("local", order_id, tid, sub_name)
     _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {sub_name} ×{qty} — ${total:.2f} ({pm_name})")
     return _buy_redirect(f"/shop/orders?bought=local:{order_id}")
 
@@ -5355,6 +5386,7 @@ async def shop_buy_supplier_txid(request: Request):
         body = await request.body()
         data = parse_qs(body.decode("utf-8", "replace"))
         qty = int((data.get("qty") or ["1"])[0])
+        agreed = (data.get("agreed") or [""])[0] == "1"
         method_id = int((data.get("method_id") or ["0"])[0])
         txid = (data.get("txid") or [""])[0].strip()
         target_url = _clean_target_url((data.get("target_url") or [""])[0])
@@ -5542,6 +5574,8 @@ async def shop_buy_supplier_txid(request: Request):
     except Exception:
         logger.warning("shop buy supplier txid: keyboard build failed", exc_info=True)
     await _notify_buy_admins(admin_text, keyboard)
+    if agreed:
+        await _record_buy_agreement("supplier", order_id, tid, product_name)
     _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {product_name} ×{qty} — ${total:.2f} ({pm_name})")
     return _buy_redirect(f"/shop/orders?bought=supplier:{order_id}")
 
@@ -5574,6 +5608,7 @@ async def shop_buy_local_photo(request: Request):
         payload = await request.json()
         method_id = int(payload.get("method_id") or 0)
         qty = int(payload.get("qty") or 1)
+        agreed = payload.get("agreed") in (1, True, "1")
         image_b64 = str(payload.get("image") or "")
         filename = str(payload.get("filename") or "receipt.jpg")[:80]
     except Exception:
@@ -5711,6 +5746,8 @@ async def shop_buy_local_photo(request: Request):
         f"الدفع: <b>{pm_name}</b>",
     ])
     await _notify_buy_admins(summary, _buy_photo_keyboard("local", order_id))
+    if agreed:
+        await _record_buy_agreement("local", order_id, tid, sub_name)
     _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {sub_name} ×{qty} — ${total:.2f} ({pm_name})")
     return JSONResponse({"ok": True, "order_id": order_id, "kind": "local"})
 
@@ -5745,6 +5782,7 @@ async def shop_buy_supplier_photo(request: Request):
         payload = await request.json()
         method_id = int(payload.get("method_id") or 0)
         qty = int(payload.get("qty") or 1)
+        agreed = payload.get("agreed") in (1, True, "1")
         target_url = _clean_target_url(payload.get("target_url"))
         image_b64 = str(payload.get("image") or "")
         filename = str(payload.get("filename") or "receipt.jpg")[:80]
@@ -5979,6 +6017,8 @@ async def shop_buy_supplier_photo(request: Request):
             )
         except Exception:
             logger.warning("shop buy supplier photo: buyer confirmation failed", exc_info=True)
+    if agreed:
+        await _record_buy_agreement("supplier", order_id, tid, product_name)
     _monitor_site(auth, "أنشأ طلب شراء في الموقع", target=f"طلب #{order_id} — {product_name} ×{qty} — ${total:.2f} ({pm_name})")
     return JSONResponse({"ok": True, "order_id": order_id, "kind": "supplier"})
 
