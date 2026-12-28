@@ -1,7 +1,7 @@
 {% extends "shop/base.html" %}
 {% block content %}
 <style>
-/* v228: no جامع frame; every offer is a full frame of its own. Mobile first, no pink. */
+/* v229: small offer cards in a grid; tap opens the full offer sheet. Mobile first, no pink. */
 .of-wrap { max-width:780px; margin:0 auto; width:100%; }
 .of { position:relative; height:min(80vh,740px); height:min(80dvh,740px); min-height:480px; --of-bg:#0b141a; --of-head:#16263f; --of-tx:#e9edef; --of-mut:#9db2c8; --of-in:#1d2f4d; --of-out:#005c4b; --of-bar:#0a1424; --of-pill:#1d2f4d; --of-accent:#00a884; --of-line:rgba(245,197,66,.28); --of-doodle:rgba(245,197,66,.05); --of-red:#e5484d; --of-amber:#f5c542; display:flex; flex-direction:column; border:0; background:transparent; color:var(--of-tx); box-shadow:none; font-family:Cairo,system-ui,"Segoe UI",Tahoma,Arial,sans-serif; }
 [data-theme="light"] .of { --of-bg:#efeae2; --of-head:#ffffff; --of-tx:#111b21; --of-mut:#667781; --of-in:#ffffff; --of-out:#d9fdd3; --of-bar:#f0f2f5; --of-pill:#ffffff; --of-line:rgba(184,134,11,.35); --of-doodle:rgba(0,0,0,.05); }
@@ -65,7 +65,29 @@
 .of-adminbar a { flex:0 0 auto; min-height:48px; display:grid; place-items:center; padding:4px 14px; border-radius:12px; border:1.5px solid var(--of-line); color:var(--of-amber); font-weight:900; text-decoration:none; font-size:13.5px; }
 .of-down { display:none; position:absolute; inset-inline-end:14px; bottom:86px; z-index:25; width:48px; height:48px; border-radius:50%; border:1px solid var(--of-line); background:var(--of-head); color:var(--of-tx); font-size:20px; font-weight:900; cursor:pointer; box-shadow:0 6px 18px rgba(0,0,0,.45); }
 .of-down.show { display:block; }
-.of-composer { display:none; position:absolute; inset-inline:0; bottom:0; z-index:30; background:var(--of-bar); border:2px solid var(--of-line); border-radius:20px; padding:12px 12px 16px; max-height:calc(100% - 58px); overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; box-shadow:0 -14px 36px rgba(0,0,0,.5); }
+
+/* v229: grid of small cards, full offer opens as a sheet. */
+.of-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:2px 0 6px; }
+@media (min-width:640px) { .of-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; } }
+.of-mini { display:flex; flex-direction:column; min-width:0; background:var(--of-in); border:1px solid var(--of-line); border-radius:16px; overflow:hidden; box-shadow:0 10px 26px rgba(0,0,0,.35); cursor:pointer; }
+.of-mini:focus-visible { outline:3px solid var(--of-amber); outline-offset:2px; }
+.of-mini.hidden-state { border:1.5px dashed var(--of-amber); }
+.of-mini.hl { outline:3px solid var(--of-amber); outline-offset:2px; }
+.of-mini-img { width:100%; height:104px; object-fit:contain; background:rgba(255,255,255,.06); display:block; }
+.of-mini-emoji { height:104px; display:grid; place-items:center; font-size:44px; background:linear-gradient(145deg,rgba(245,197,66,.16),rgba(0,168,132,.16)); }
+.of-mini-body { display:flex; flex-direction:column; gap:5px; padding:9px 10px 10px; flex:1; }
+.of-mini-badges { display:flex; gap:4px; flex-wrap:wrap; }
+.of-mini-badge { font-size:11px; font-weight:900; color:#231a00; background:#f5c542; border-radius:999px; padding:1px 9px; white-space:nowrap; }
+.of-mini-name { font-weight:900; font-size:14px; line-height:1.55; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.of-mini-prices { display:flex; flex-direction:column; gap:1px; font-weight:900; font-size:12px; line-height:1.55; }
+.of-mini-prices .usd { color:var(--of-amber); font-size:13.5px; }
+.of-mini-meta { font-size:11.5px; color:var(--of-mut); line-height:1.6; }
+.of-mini-count { font-size:11.5px; font-weight:900; color:var(--of-amber); }
+.of-watch { margin-top:auto; width:100%; min-height:44px; border:0; border-radius:11px; background:linear-gradient(135deg,#f5c542,#e0a800); color:#231a00; font:inherit; font-size:14px; font-weight:900; cursor:pointer; padding:4px; }
+.of-sheet { display:none; position:absolute; inset:0; z-index:40; overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; margin:0; }
+.of-sheet.open { display:block; }
+.of-sheet-close { flex:0 0 46px; width:46px; height:46px; margin-inline-start:auto; border-radius:12px; border:1.5px solid var(--of-line); background:transparent; color:var(--of-tx); font:inherit; font-size:18px; font-weight:900; cursor:pointer; }
+.of-composer { display:none; position:absolute; inset-inline:0; bottom:0; z-index:50; background:var(--of-bar); border:2px solid var(--of-line); border-radius:20px; padding:12px 12px 16px; max-height:calc(100% - 58px); overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; box-shadow:0 -14px 36px rgba(0,0,0,.5); }
 .of-composer.open { display:block; }
 .of-form-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
 .of-composer h3 { flex:1; margin:0; color:var(--of-amber); font-size:15px; }
@@ -110,6 +132,8 @@
   .of-card-body { padding:12px 8px 14px; }
   .of-composer { max-height:calc(100% - 54px); }
   .of-down { bottom:82px; }
+  .of-sheet { border-radius:0; }
+  .of-mini-img, .of-mini-emoji { height:96px; }
 }
 @media (prefers-reduced-motion:reduce) { .of * { transition:none !important; animation:none !important; } }
 </style>
@@ -131,8 +155,43 @@
       <div class="of-card-body"><div class="of-empty">لا عروض منشورة بعد 📣<br>تابعنا هنا، أول عرض بيوصلك في هذه القناة.</div></div>
     </section>
     {% endif %}
+    {% if offers %}
+    <div class="of-grid" id="ofGrid">
     {% for o in offers %}
-    <section class="of-row of-frame{% if not o.visible %} hidden-state{% endif %}{% if highlight == o.id %} hl{% endif %}" id="offer-{{ o.id }}" data-offer="{{ o.id }}">
+      <article class="of-mini{% if not o.visible %} hidden-state{% endif %}{% if highlight == o.id %} hl{% endif %}" data-open="{{ o.id }}" tabindex="0" role="button" aria-label="شاهد العرض">
+        {% if o.has_image %}<img class="of-mini-img" src="/shop/offers/img/{{ o.id }}" alt="" loading="lazy" onerror="this.style.display='none'">
+        {% elif o.product and o.product.image_url %}<img class="of-mini-img" src="{{ o.product.image_url }}" alt="" loading="lazy" onerror="this.style.display='none'">
+        {% else %}<div class="of-mini-emoji">📣</div>{% endif %}
+        <div class="of-mini-body">
+          <div class="of-mini-badges">
+            <span class="of-mini-badge">📣 عرض جديد</span>
+            {% if o.is_pinned %}<span class="of-state pin">📌 مثبت</span>{% endif %}
+            {% if admin_mode and o.status == "draft" %}<span class="of-state">📝 مسودة</span>{% endif %}
+            {% if admin_mode and o.scheduled %}<span class="of-state">⏰ مجدول</span>{% endif %}
+            {% if admin_mode and o.expired %}<span class="of-state">⌛ منتهي</span>{% endif %}
+          </div>
+          <div class="of-mini-name">{% if o.product %}{{ o.product.name }}{% elif o.body %}{{ o.body | truncate(70, true) }}{% else %}عرض من منصة اليمن{% endif %}</div>
+          {% if o.product %}
+          <div class="of-mini-prices">
+            {% if o.product.prices.usd %}<span class="usd">💵 {{ o.product.prices.usd }}</span>{% endif %}
+            {% if o.product.prices.yer %}<span>🇾🇪 {{ o.product.prices.yer }}</span>{% endif %}
+            {% if o.product.prices.sar %}<span>🇸🇦 {{ o.product.prices.sar }}</span>{% endif %}
+          </div>
+          {% if not o.product.available %}<div class="of-mini-count">⛔ نفدت الكمية حالياً</div>{% endif %}
+          {% endif %}
+          {% if o.coupon and o.coupon_enabled %}<div class="of-mini-count">🎟️ فيه كوبون خصم</div>{% endif %}
+          {% if o.expires_epoch and o.visible %}<div class="of-mini-count">⏳ عرض لفترة محدودة</div>{% endif %}
+          <div class="of-mini-meta">{% if o.time %}{{ o.time }} · {% endif %}❤️ {{ o.hearts }} · 🔥 {{ o.fires }}</div>
+          <button type="button" class="of-watch" data-open="{{ o.id }}">👀 شاهد العرض</button>
+        </div>
+      </article>
+    {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+
+    {% for o in offers %}
+    <section class="of-row of-frame of-sheet{% if not o.visible %} hidden-state{% endif %}{% if highlight == o.id %} hl{% endif %}" id="offer-{{ o.id }}" data-offer="{{ o.id }}">
         <div class="of-card-head">
           <div class="of-ava">📣</div>
           <div style="min-width:0;flex:1">
@@ -143,6 +202,7 @@
           {% if admin_mode and o.expired %}<span class="of-state">⌛ منتهي — مخفي عن العملاء</span>{% endif %}
           {% if o.time %}<div class="of-card-time">{{ o.time }}</div>{% endif %}
           </div>
+          <button type="button" class="of-sheet-close" data-close="{{ o.id }}" aria-label="إغلاق العرض">✕</button>
         </div>
         <div class="of-card-body"><div class="of-msg">
         {% if o.has_image %}<img class="of-img" src="/shop/offers/img/{{ o.id }}" alt="صورة العرض" loading="lazy" onerror="this.style.display='none'">{% endif %}
@@ -212,7 +272,6 @@
         </div></div>
     </section>
     {% endfor %}
-  </div>
 
   <button type="button" class="of-down" id="ofDown" aria-label="النزول لأحدث عرض">⬇</button>
 
@@ -330,7 +389,7 @@
   }
   function scrollToNewest() {
     if (!chat) return;
-    var rows = chat.querySelectorAll(".of-row");
+    var rows = chat.querySelectorAll(".of-mini");
     var last = rows.length ? rows[rows.length - 1] : null;
     if (last && last.offsetHeight > chat.clientHeight - 24) {
       // Taller than the viewport: show its top, never clip the head.
@@ -341,12 +400,63 @@
     stickBottom = true;
     syncDownBtn();
   }
+
+  // v229: tap a small card (or its «شاهد العرض» button) to open the
+  // full offer as a sheet; ✕ / Escape / browser back closes it.
+  function openOffer(id, push) {
+    var sheet = document.getElementById("offer-" + id);
+    if (!sheet) return;
+    document.querySelectorAll(".of-sheet.open").forEach(function (s) {
+      s.classList.remove("open");
+    });
+    sheet.style.display = "";
+    sheet.classList.add("open");
+    sheet.scrollTop = 0;
+    if (push !== false && window.history && history.pushState) {
+      try {
+        history.pushState({offer: id}, "",
+                          "/shop/offers?offer=" + id);
+      } catch (e) {}
+    }
+  }
+  function closeOffer(push) {
+    document.querySelectorAll(".of-sheet.open").forEach(function (s) {
+      s.classList.remove("open");
+    });
+    if (push !== false && window.history && history.pushState) {
+      try { history.pushState({}, "", "/shop/offers"); } catch (e) {}
+    }
+  }
+  document.querySelectorAll("[data-open]").forEach(function (el) {
+    el.addEventListener("click", function () {
+      openOffer(el.getAttribute("data-open"), true);
+    });
+    el.addEventListener("keydown", function (ev) {
+      if ((ev.key === "Enter" || ev.key === " ") &&
+          el.classList.contains("of-mini")) {
+        ev.preventDefault();
+        openOffer(el.getAttribute("data-open"), true);
+      }
+    });
+  });
+  document.querySelectorAll("[data-close]").forEach(function (btn) {
+    btn.addEventListener("click", function () { closeOffer(true); });
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" &&
+        document.querySelector(".of-sheet.open")) {
+      closeOffer(true);
+    }
+  });
+  window.addEventListener("popstate", function () {
+    var m = location.search.match(/[?&]offer=(\d+)/);
+    if (m) { openOffer(m[1], false); } else { closeOffer(false); }
+  });
+
   pinFrame();
-  var hl = document.querySelector(".of-frame.hl");
-  if (hl && chat) {
-    var hlRow = hl.closest(".of-row");
-    chat.scrollTop = Math.max(0, (hlRow ? hlRow.offsetTop : hl.offsetTop) - chat.offsetTop - 70);
-    syncDownBtn();
+  var hl = document.querySelector(".of-sheet.hl");
+  if (hl) {
+    openOffer(hl.getAttribute("data-offer"), false);
   } else {
     scrollToNewest();
     if (window.requestAnimationFrame) {
@@ -385,7 +495,13 @@
       var left = parseInt(el.getAttribute("data-countdown"), 10) - now;
       if (left <= 0) {
         var row = el.closest(".of-row");
-        if (row && !ADMIN) row.style.display = "none";
+        if (row && !ADMIN) {
+          row.classList.remove("open");
+          row.style.display = "none";
+          var mini = document.querySelector(
+            '.of-mini[data-open="' + row.getAttribute("data-offer") + '"]');
+          if (mini) mini.style.display = "none";
+        }
         el.textContent = "⌛ انتهى العرض";
         return;
       }
