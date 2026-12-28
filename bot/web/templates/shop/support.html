@@ -116,7 +116,7 @@
 .wa-err.show{display:block}
 .wa-overlay{display:none;position:fixed;inset:0;height:100vh;height:100dvh;background:rgba(0,0,0,.58);z-index:90;align-items:flex-end;justify-content:center;box-sizing:border-box;padding-top:10px}
 .wa-overlay.open{display:flex}
-.wa-sheet{box-sizing:border-box;background:var(--card);color:var(--text);width:100%;max-width:min(560px,100vw);max-height:calc(100vh - 10px);max-height:calc(100dvh - 10px);overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;border-radius:24px 24px 0 0;padding:21px 19px calc(19px + env(safe-area-inset-bottom,0px));font-family:Cairo,system-ui,Tahoma,Arial,sans-serif}
+.wa-sheet{box-sizing:border-box;background:var(--card);color:var(--text);width:100%;max-width:min(560px,100vw);max-height:calc(100vh - 10px);max-height:calc(100dvh - 10px);overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;border-radius:24px 24px 0 0;padding:21px 19px;padding:21px 19px calc(19px + env(safe-area-inset-bottom,0px));font-family:Cairo,system-ui,Tahoma,Arial,sans-serif}
 .wa-sheet h3{margin:0 0 5px;font-size:19px;position:sticky;top:-21px;background:var(--card);padding:21px 0 6px;margin-top:-21px;z-index:2}
 .wa-sheet p{margin:0 0 14px;color:var(--muted);font-size:13.5px;line-height:1.7}
 .wa-opt{display:flex;gap:11px;width:100%;text-align:right;border:2px solid var(--card-border);background:transparent;color:var(--text);border-radius:15px;padding:14px;margin-bottom:10px;cursor:pointer;font:inherit;min-height:56px}
@@ -159,7 +159,7 @@
   .wa{border-radius:18px}
   /* v211: reserve the fixed store bottom-nav (~60px + safe area)
      below the frame so it never covers the composer on phones. */
-  .wa{height:calc(100vh - 186px - env(safe-area-inset-bottom,0px));height:calc(100dvh - 186px - env(safe-area-inset-bottom,0px));min-height:0}
+  .wa{height:calc(100vh - 186px);height:calc(100vh - 186px - env(safe-area-inset-bottom,0px));height:calc(100dvh - 186px - env(safe-area-inset-bottom,0px));min-height:0}
   .wa-head{padding:7px 8px}
   .wa-tagstrip{padding:6px 10px}
   .wa-tagstrip .add{min-height:38px}
@@ -179,7 +179,7 @@
   .wa-grid{grid-template-columns:repeat(8,1fr);padding:3px 6px 10px}
   .wa-grid button{height:40px;font-size:24px}
   .wa-hname{max-width:38vw}
-  .wa-composer{padding-bottom:calc(11px + env(safe-area-inset-bottom,0px))}
+  .wa-composer{padding-bottom:11px;padding-bottom:calc(11px + env(safe-area-inset-bottom,0px))}
 }
 @media (prefers-reduced-motion:reduce){.wa *{transition:none!important;animation:none!important}}
 </style>
