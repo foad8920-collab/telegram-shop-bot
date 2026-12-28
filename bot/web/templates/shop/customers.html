@@ -1,0 +1,369 @@
+{% extends "shop/base.html" %}
+{% block content %}
+<script>var _m=document.querySelector('link[rel=manifest]');if(_m)_m.href='/shop/manifest.webmanifest?app=settings';</script>
+<style>
+.cu-tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.cu-tab{min-height:44px;padding:10px 18px;border-radius:10px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:15px;text-decoration:none;display:inline-flex;align-items:center}
+.cu-tab.active{background:#f5c542;color:#1a1405;font-weight:700;border-color:#f5c542}
+.cu-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.cu-stat{background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:12px}
+.cu-stat .k{color:var(--muted);font-size:13px}
+.cu-stat .v{font-size:20px;font-weight:700;margin-top:2px}
+.cu-stat .sub{font-size:13px;color:var(--muted);margin-top:2px;line-height:1.7}
+.cu-search{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.cu-search input[type=search],.cu-search select{min-height:48px;padding:10px 12px;border-radius:10px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:15px}
+[data-theme="light"] .cu-search input[type=search],[data-theme="light"] .cu-search select{background:#fff}
+.cu-search input[type=search]{flex:1;min-width:160px}
+.cu-check{display:inline-flex;align-items:center;gap:6px;min-height:48px;padding:0 10px;border:1px solid var(--card-border);border-radius:10px;background:var(--card);font-size:14px;cursor:pointer}
+.cu-search .btn{min-height:48px}
+.cu-shown{color:var(--muted);font-size:13px;margin:0 0 12px}
+.cu-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+@media (max-width:600px){.cu-grid{grid-template-columns:1fr}}
+.cu-card{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.cu-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cu-name{font-size:17px;font-weight:700;word-break:break-word}
+.cu-badge{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--card-border);color:var(--muted)}
+.cu-badge.stop{background:#3a1414;border-color:#a33;color:#ffc9c9;font-weight:700}
+.cu-badge.chat{background:#3a2a14;border-color:#b54708;color:#ffd9a8}
+.cu-sub{color:var(--muted);font-size:13px;word-break:break-all}
+.cu-bal{background:rgba(245,197,66,.08);border:1px solid rgba(245,197,66,.35);border-radius:10px;padding:10px 12px;line-height:1.9;font-size:15px}
+.cu-bal .t{color:var(--muted);font-size:12px}
+.cu-meta{color:var(--muted);font-size:13px;line-height:1.9}
+.cu-labels{display:flex;gap:6px;flex-wrap:wrap}
+.cu-label{font-size:12px;padding:3px 9px;border-radius:999px;color:#fff}
+.cu-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto}
+.cu-actions .btn,.cu-actions a.btn{min-height:48px;flex:1;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;white-space:nowrap}
+.cu-actions .cu-stop{flex:1}
+.cu-empty{background:var(--card);border:1px dashed var(--card-border);border-radius:14px;padding:26px;text-align:center;color:var(--muted)}
+.cu-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:200;align-items:flex-end;justify-content:center}
+.cu-overlay.open{display:flex}
+.cu-sheet{background:var(--card);color:var(--text);width:100%;max-width:520px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px;border:1px solid var(--card-border)}
+@media (min-width:601px){.cu-overlay{align-items:center}.cu-sheet{border-radius:18px}}
+.cu-sheet h2{margin:0 0 4px;font-size:18px}
+.cu-sheet .who{color:var(--muted);font-size:14px;margin-bottom:12px;word-break:break-word}
+.cu-seg{display:flex;gap:8px;margin-bottom:12px}
+.cu-seg button{flex:1;min-height:48px;border-radius:10px;border:1px solid var(--card-border);background:transparent;color:var(--text);font-size:15px;cursor:pointer}
+.cu-seg button.active{background:#f5c542;color:#1a1405;font-weight:700;border-color:#f5c542}
+.cu-row{display:flex;gap:8px;margin-bottom:10px}
+.cu-row input,.cu-row select,.cu-sheet input[type=text]{min-height:48px;padding:10px 12px;border-radius:10px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:16px}
+[data-theme="light"] .cu-row input,[data-theme="light"] .cu-row select,[data-theme="light"] .cu-sheet input[type=text]{background:#fff}
+.cu-row input{flex:1;min-width:0}
+.cu-sheet input[type=text]{width:100%;margin-bottom:10px}
+.cu-ba{border:1px solid var(--card-border);border-radius:10px;padding:10px 12px;line-height:1.9;font-size:14px;margin-bottom:10px}
+.cu-ba .t{color:var(--muted);font-size:12px}
+.cu-err{display:none;background:#3a1414;border:1px solid #a33;color:#ffc9c9;padding:10px 12px;border-radius:10px;margin-bottom:10px;font-size:14px}
+.cu-err.show{display:block}
+.cu-foot{display:flex;gap:8px}
+.cu-foot .btn{flex:1;min-height:52px}
+.cu-foot .btn:disabled{opacity:.45}
+.cu-toast{display:none;position:fixed;bottom:86px;left:50%;transform:translateX(-50%);background:#12351f;border:1px solid #1d7a3d;color:#b7f0c9;padding:12px 18px;border-radius:12px;z-index:300;font-size:15px;max-width:92vw;text-align:center}
+.cu-toast.show{display:block}
+</style>
+<p><button type="button" class="btn ghost" onclick="history.back()">← رجوع للصفحة السابقة</button> <a class="btn ghost" href="/shop">المتجر</a></p>
+<h1>👥 العملاء</h1>
+<div class="cu-tabs">
+<a class="cu-tab" href="/shop/settings">الإعدادات العامة</a>
+<a class="cu-tab" href="/shop/settings/support">💬 محادثات الدعم</a>
+<a class="cu-tab active" href="/shop/settings/customers">👥 العملاء</a>
+</div>
+<div class="cu-summary">
+<div class="cu-stat"><div class="k">عدد العملاء المسجلين</div><div class="v">{{ summary.count }}</div><div class="sub">منهم {{ summary.with_balance }} عندهم رصيد</div></div>
+<div class="cu-stat"><div class="k">مجموع الأرصدة المتبقية</div><div class="v" id="cuTotalUsd">💵 {{ summary.balance.usd }}</div><div class="sub"><span id="cuTotalYer">🇾🇪 {{ summary.balance.yer }}</span><br><span id="cuTotalSar">🇸🇦 {{ summary.balance.sar }}</span></div></div>
+</div>
+<form class="cu-search" method="get" action="/shop/settings/customers">
+<input type="search" name="q" value="{{ q }}" placeholder="ابحث بالاسم أو الإيميل أو المعرف" aria-label="بحث العملاء">
+<select name="sort" aria-label="ترتيب العملاء">
+<option value="recent"{% if sort == "recent" %} selected{% endif %}>الأحدث نشاطاً</option>
+<option value="balance"{% if sort == "balance" %} selected{% endif %}>الأعلى رصيداً</option>
+<option value="purchases"{% if sort == "purchases" %} selected{% endif %}>الأكثر شراءً</option>
+</select>
+<label class="cu-check"><input type="checkbox" name="balance" value="1"{% if only_balance %} checked{% endif %}> عنده رصيد فقط</label>
+<button class="btn" type="submit">بحث</button>
+</form>
+<p class="cu-shown">عرض {{ summary.shown }} عميل{% if summary.shown >= 200 %} (الحد الأقصى للعرض — ضيّق البحث لتصل للباقين){% endif %}</p>
+<div class="cu-grid" id="cuGrid" data-rates='{{ rates | tojson }}' data-total-raw="{{ summary.balance.raw_usd }}">
+{% for c in customers %}
+<article class="cu-card" data-uid="{{ c.user_id }}" data-name="{{ c.name }}" data-balance-raw="{{ c.balance.raw_usd }}">
+<div class="cu-head"><span class="cu-name">{{ c.name }}</span><span class="cu-badge">{{ c.method }}</span><span class="cu-badge stop cu-stop-badge"{% if not c.stopped %} hidden{% endif %}>🚫 موقوف</span>{% if c.block and c.block.kind == "chat" %}<span class="cu-badge chat">محظور دعم</span>{% endif %}</div>
+<div class="cu-sub">{% if c.email %}{{ c.email }} · {% endif %}المعرف: {{ c.user_id }}</div>
+<div class="cu-bal"><div class="t">الرصيد المتبقي</div><div>💵 <b class="cu-bal-usd">{{ c.balance.usd }}</b></div><div>🇾🇪 <span class="cu-bal-yer">{{ c.balance.yer }}</span></div><div>🇸🇦 <span class="cu-bal-sar">{{ c.balance.sar }}</span></div></div>
+<div class="cu-meta">🧾 {{ c.orders_count }} طلب · مجموع المشتريات {{ c.purchases_usd }}<br>🕐 آخر نشاط: {{ c.last_activity }}<br>📅 التسجيل: {{ c.registered }}</div>
+{% if c.labels %}<div class="cu-labels">{% for lb in c.labels %}<span class="cu-label" style="background:{{ lb.color }}">{{ lb.icon }} {{ lb.name }}</span>{% endfor %}</div>{% endif %}
+<div class="cu-actions">
+<a class="btn ghost" href="/shop/settings/support/chat/{{ c.user_id }}">💬 الدعم</a>
+<button type="button" class="btn cu-edit">💰 تعديل الرصيد</button>
+<button type="button" class="btn ghost cu-stop" data-stopped="{{ 1 if c.stopped else 0 }}">{% if c.stopped %}✅ إلغاء الإيقاف{% else %}🚫 إيقاف العميل{% endif %}</button>
+</div>
+</article>
+{% else %}
+<div class="cu-empty">لا عملاء يطابقون البحث الحالي.</div>
+{% endfor %}
+</div>
+
+<div class="cu-overlay" id="cuBalOverlay" role="dialog" aria-modal="true" aria-labelledby="cuBalTitle">
+<div class="cu-sheet">
+<h2 id="cuBalTitle">💰 تعديل الرصيد</h2>
+<div class="who" id="cuBalWho"></div>
+<div class="cu-seg" id="cuBalSeg">
+<button type="button" data-action="add" class="active">➕ إضافة</button>
+<button type="button" data-action="subtract">➖ إنقاص</button>
+<button type="button" data-action="zero">🧹 تصفير</button>
+</div>
+<div class="cu-row" id="cuBalAmountRow">
+<input type="text" id="cuBalAmount" inputmode="decimal" placeholder="المبلغ" aria-label="المبلغ">
+<select id="cuBalCurrency" aria-label="العملة">
+<option value="YER">🇾🇪 ريال يمني</option>
+<option value="SAR">🇸🇦 ريال سعودي</option>
+<option value="USD">💵 دولار</option>
+</select>
+</div>
+<input type="text" id="cuBalReason" placeholder="سبب التعديل (إلزامي — يتسجل في المراقبة)" maxlength="200">
+<div class="cu-ba"><div class="t">قبل التعديل</div><div id="cuBalBefore"></div><div class="t" style="margin-top:6px">بعد التعديل</div><div id="cuBalAfter"></div></div>
+<div class="cu-err" id="cuBalErr"></div>
+<div class="cu-foot">
+<button type="button" class="btn ghost" id="cuBalCancel">إلغاء</button>
+<button type="button" class="btn" id="cuBalConfirm" disabled>تأكيد التعديل</button>
+</div>
+</div>
+</div>
+
+<div class="cu-overlay" id="cuBlockOverlay" role="dialog" aria-modal="true" aria-labelledby="cuBlockTitle">
+<div class="cu-sheet">
+<h2 id="cuBlockTitle">🚫 إيقاف العميل</h2>
+<div class="who" id="cuBlockWho"></div>
+<p id="cuBlockText" style="line-height:1.9;margin:0 0 12px"></p>
+<input type="text" id="cuBlockReason" placeholder="سبب الإيقاف (اختياري — يتسجل في المراقبة)" maxlength="200">
+<div class="cu-err" id="cuBlockErr"></div>
+<div class="cu-foot">
+<button type="button" class="btn ghost" id="cuBlockCancel">إلغاء</button>
+<button type="button" class="btn" id="cuBlockConfirm">تأكيد</button>
+</div>
+</div>
+</div>
+<div class="cu-toast" id="cuToast"></div>
+<noscript><p class="cu-empty">تعديل الرصيد والإيقاف يحتاجان تفعيل الجافاسكربت.</p></noscript>
+<script>
+(function(){
+var grid=document.getElementById('cuGrid');
+var rates={usd_to_yer:535,sar_to_yer:140};
+try{rates=JSON.parse(grid.getAttribute('data-rates')||'{}');}catch(e){}
+var USD_YER=parseFloat(rates.usd_to_yer)||535;
+var SAR_YER=parseFloat(rates.sar_to_yer)||140;
+function fmt(usd){
+  var yer=Math.round(usd*USD_YER);
+  var sar=(yer/SAR_YER).toFixed(2);
+  return {usd:'$'+usd.toFixed(2),
+          yer:yer.toLocaleString('en-US')+' ريال يمني',
+          sar:sar+' ريال سعودي'};
+}
+function fmtLine(usd){var f=fmt(usd);return '💵 '+f.usd+' · 🇾🇪 '+f.yer+' · 🇸🇦 '+f.sar;}
+function normDigits(s){
+  return String(s||'').replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d);})
+    .replace(/[۰-۹]/g,function(d){return '۰۱۲۳۴۵۶۷۸۹'.indexOf(d);})
+    .replace(/,/g,'').trim();
+}
+function toUsd(amount,cur){
+  if(cur==='USD')return amount;
+  if(cur==='SAR')return amount*SAR_YER/USD_YER;
+  return amount/USD_YER;
+}
+var toast=document.getElementById('cuToast'),toastTimer=null;
+function showToast(msg){
+  toast.textContent=msg;toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){toast.classList.remove('show');},3600);
+}
+function newKey(){
+  var s='';
+  try{
+    var a=new Uint8Array(12);window.crypto.getRandomValues(a);
+    for(var i=0;i<a.length;i++)s+=('0'+a[i].toString(16)).slice(-2);
+  }catch(e){s=String(Date.now())+String(Math.floor(Math.random()*1e9));}
+  return 'cu-'+s;
+}
+function updateCardBalance(card,rawUsd){
+  var usd=parseFloat(rawUsd)||0;
+  var f=fmt(usd);
+  card.setAttribute('data-balance-raw',String(rawUsd));
+  card.querySelector('.cu-bal-usd').textContent=f.usd;
+  card.querySelector('.cu-bal-yer').textContent=f.yer;
+  card.querySelector('.cu-bal-sar').textContent=f.sar;
+}
+function updateTotals(deltaUsd){
+  var total=(parseFloat(grid.getAttribute('data-total-raw'))||0)+deltaUsd;
+  grid.setAttribute('data-total-raw',String(total));
+  var f=fmt(total);
+  document.getElementById('cuTotalUsd').textContent='💵 '+f.usd;
+  document.getElementById('cuTotalYer').textContent='🇾🇪 '+f.yer;
+  document.getElementById('cuTotalSar').textContent='🇸🇦 '+f.sar;
+}
+
+/* --- balance modal --- */
+var balOverlay=document.getElementById('cuBalOverlay');
+var balCard=null,balAction='add',balKey='',balSending=false;
+var balAmount=document.getElementById('cuBalAmount');
+var balCurrency=document.getElementById('cuBalCurrency');
+var balReason=document.getElementById('cuBalReason');
+var balErr=document.getElementById('cuBalErr');
+var balConfirm=document.getElementById('cuBalConfirm');
+function balCurrent(){return parseFloat(balCard.getAttribute('data-balance-raw'))||0;}
+function balDelta(){
+  var current=balCurrent();
+  if(balAction==='zero')return -current;
+  var amount=parseFloat(normDigits(balAmount.value));
+  if(!isFinite(amount)||amount<=0)return null;
+  var usd=toUsd(amount,balCurrency.value);
+  return balAction==='add'?usd:-usd;
+}
+function balPreview(){
+  var current=balCurrent();
+  document.getElementById('cuBalBefore').textContent=fmtLine(current);
+  var delta=balDelta();
+  var err='';
+  if(balAction==='zero'&&current<=0)err='رصيد العميل صفر أصلاً.';
+  else if(delta===null)err='اكتب مبلغاً صحيحاً أكبر من صفر.';
+  else if(balAction==='subtract'&&-delta>current+1e-9)err='لا يمكن إنقاص أكثر من رصيد العميل الحالي.';
+  else if(!balReason.value.trim())err='اكتب سبب التعديل أولاً.';
+  document.getElementById('cuBalAfter').textContent=
+    delta===null?'—':fmtLine(Math.max(0,current+delta));
+  balErr.textContent=err;
+  balErr.classList.toggle('show',!!err);
+  balConfirm.disabled=!!err||balSending;
+  document.getElementById('cuBalAmountRow').style.display=
+    balAction==='zero'?'none':'flex';
+}
+function openBalance(card){
+  balCard=card;balAction='add';balKey=newKey();balSending=false;
+  document.getElementById('cuBalWho').textContent=
+    card.getAttribute('data-name')+' · المعرف: '+card.getAttribute('data-uid');
+  balAmount.value='';balReason.value='';
+  var seg=document.querySelectorAll('#cuBalSeg button');
+  for(var i=0;i<seg.length;i++)seg[i].classList.toggle('active',seg[i].getAttribute('data-action')==='add');
+  balOverlay.classList.add('open');
+  balPreview();
+}
+function closeBalance(){if(!balSending)balOverlay.classList.remove('open');}
+document.querySelectorAll('.cu-edit').forEach(function(btn){
+  btn.addEventListener('click',function(){openBalance(btn.closest('.cu-card'));});
+});
+document.querySelectorAll('#cuBalSeg button').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    balAction=btn.getAttribute('data-action');
+    document.querySelectorAll('#cuBalSeg button').forEach(function(b){
+      b.classList.toggle('active',b===btn);});
+    balPreview();
+  });
+});
+[balAmount,balCurrency,balReason].forEach(function(el){
+  el.addEventListener('input',balPreview);
+  el.addEventListener('change',balPreview);
+});
+document.getElementById('cuBalCancel').addEventListener('click',closeBalance);
+balOverlay.addEventListener('click',function(e){if(e.target===balOverlay)closeBalance();});
+balConfirm.addEventListener('click',function(){
+  if(balSending||balConfirm.disabled)return;
+  var beforeRaw=balCard.getAttribute('data-balance-raw');
+  var before=parseFloat(beforeRaw)||0;
+  balSending=true;balConfirm.disabled=true;
+  balConfirm.textContent='جارٍ التنفيذ...';
+  fetch('/shop/settings/customers/balance',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+      user_id:parseInt(balCard.getAttribute('data-uid'),10),
+      action:balAction,
+      amount:normDigits(balAmount.value),
+      currency:balCurrency.value,
+      reason:balReason.value.trim(),
+      client_key:balKey,
+      expected_balance:beforeRaw
+    })
+  }).then(function(r){return r.json();}).then(function(out){
+    balSending=false;balConfirm.textContent='تأكيد التعديل';
+    if(out&&out.ok){
+      var newRaw=out.balance?rawUsdOf(out.balance):beforeRaw;
+      updateCardBalance(balCard,newRaw);
+      if(!out.duplicate)updateTotals((parseFloat(newRaw)||0)-before);
+      balOverlay.classList.remove('open');
+      showToast(out.duplicate?'تم تنفيذ هذا التعديل من قبل ✓':'تم تعديل الرصيد ✓');
+    }else{
+      if(out&&out.balance)updateCardBalance(balCard,rawUsdOf(out.balance));
+      balPreview();
+      balErr.textContent=(out&&out.error)||'تعذّر تعديل الرصيد — حاول مجدداً.';
+      balErr.classList.add('show');
+    }
+  }).catch(function(){
+    balSending=false;balConfirm.textContent='تأكيد التعديل';
+    balPreview();
+    balErr.textContent='تعذّر الاتصال — اضغط تأكيد مجدداً، ولن يتكرر التعديل.';
+    balErr.classList.add('show');
+  });
+});
+function rawUsdOf(balance){return balance.raw_usd;}
+
+/* --- block modal --- */
+var blockOverlay=document.getElementById('cuBlockOverlay');
+var blockCard=null,blockSending=false;
+var blockReason=document.getElementById('cuBlockReason');
+var blockErr=document.getElementById('cuBlockErr');
+var blockConfirm=document.getElementById('cuBlockConfirm');
+function openBlock(card){
+  blockCard=card;blockSending=false;
+  var stopped=card.querySelector('.cu-stop').getAttribute('data-stopped')==='1';
+  document.getElementById('cuBlockTitle').textContent=
+    stopped?'✅ إلغاء إيقاف العميل':'🚫 إيقاف العميل';
+  document.getElementById('cuBlockWho').textContent=
+    card.getAttribute('data-name')+' · المعرف: '+card.getAttribute('data-uid');
+  document.getElementById('cuBlockText').textContent=stopped
+    ?'يرجع العميل يقدر يدخل الموقع ويشتري ويشحن من جديد.'
+    :'لن يقدر العميل يدخل الموقع أو يشتري أو يشحن أو يراسل الدعم. رصيده وطلباته المدفوعة محفوظة ولا تُحذف.';
+  blockReason.value='';
+  blockReason.style.display=stopped?'none':'block';
+  blockErr.classList.remove('show');
+  blockConfirm.disabled=false;
+  blockConfirm.textContent=stopped?'تأكيد إلغاء الإيقاف':'تأكيد الإيقاف';
+  blockOverlay.classList.add('open');
+}
+function closeBlock(){if(!blockSending)blockOverlay.classList.remove('open');}
+document.querySelectorAll('.cu-stop').forEach(function(btn){
+  btn.addEventListener('click',function(){openBlock(btn.closest('.cu-card'));});
+});
+document.getElementById('cuBlockCancel').addEventListener('click',closeBlock);
+blockOverlay.addEventListener('click',function(e){if(e.target===blockOverlay)closeBlock();});
+blockConfirm.addEventListener('click',function(){
+  if(blockSending)return;
+  var btn=blockCard.querySelector('.cu-stop');
+  var stopped=btn.getAttribute('data-stopped')==='1';
+  blockSending=true;blockConfirm.disabled=true;
+  fetch('/shop/settings/customers/block',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+      user_id:parseInt(blockCard.getAttribute('data-uid'),10),
+      action:stopped?'unstop':'stop',
+      reason:blockReason.value.trim()
+    })
+  }).then(function(r){return r.json();}).then(function(out){
+    blockSending=false;blockConfirm.disabled=false;
+    if(out&&out.ok){
+      var nowStopped=!!out.stopped;
+      btn.setAttribute('data-stopped',nowStopped?'1':'0');
+      btn.textContent=nowStopped?'✅ إلغاء الإيقاف':'🚫 إيقاف العميل';
+      var badge=blockCard.querySelector('.cu-stop-badge');
+      if(badge)badge.hidden=!nowStopped;
+      blockOverlay.classList.remove('open');
+      showToast(nowStopped?'تم إيقاف العميل ✓':'تم إلغاء إيقاف العميل ✓');
+    }else{
+      blockErr.textContent=(out&&out.error)||'تعذّر التنفيذ — حاول مجدداً.';
+      blockErr.classList.add('show');
+    }
+  }).catch(function(){
+    blockSending=false;blockConfirm.disabled=false;
+    blockErr.textContent='تعذّر الاتصال — حاول مجدداً.';
+    blockErr.classList.add('show');
+  });
+});
+document.addEventListener('keydown',function(e){
+  if(e.key==='Escape'){closeBalance();closeBlock();}
+});
+})();
+</script>
+{% endblock %}

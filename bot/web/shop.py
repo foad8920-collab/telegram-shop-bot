@@ -2814,6 +2814,15 @@ async def _ensure_site_tables(session):
                 "INSERT INTO site_settings (name, value) "
                 "VALUES ('support_canned_seeded', '1') "
                 "ON CONFLICT (name) DO NOTHING"))
+        # v240: admin balance-edit idempotency claims. One row per
+        # confirmed edit; a double tap / retry with the same
+        # client_key collapses to a single balance movement.
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_admin_balance_ops "
+            "(client_key TEXT PRIMARY KEY, user_id BIGINT NOT NULL, "
+            "delta_usd NUMERIC(20, 10) NOT NULL, "
+            "reason TEXT NOT NULL DEFAULT '', "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
         # v215: customer reply notifications. Additive only:
         # push subscriptions per customer device + one throttle
         # row per customer. VAPID keys live in site_settings
@@ -8202,6 +8211,425 @@ async def _support_customer_context(session, uid, labels,
         return None
 
 
+# --- v240: customers page in settings (admin only) ---------------------
+# Registered customers as cards: login method, balance in the three
+# currencies, last activity, order count, purchase total and support
+# labels, with search / sort / has-balance filter. The admin can add,
+# subtract or zero a balance (amount + currency + reason, confirmed
+# before/after in the UI) through the bot's own admin_balance_change,
+# so the Operations record and the insufficient-funds guard are the
+# exact same ones every other money path uses; nothing in the payment
+# logic changes. A client_key claim row makes a double tap / retry
+# collapse to one movement. Stop / unstop reuses the v207 site-wide
+# block (site_support_blocks kind='site'); balance and paid orders
+# are never touched by a block. Every movement and block is logged
+# to the monitoring channel with its reason. Customers and guests
+# never see any of this: every handler re-checks _is_shop_admin_async.
+_CUSTOMERS_SORTS = {
+    "recent": "last_activity DESC NULLS LAST, telegram_id DESC",
+    "balance": "balance DESC, telegram_id DESC",
+    "purchases": "purchases_usd DESC, orders_count DESC, telegram_id DESC",
+}
+_CUSTOMER_BALANCE_CAP_USD = Decimal("100000")
+
+
+def _customer_login_method(user_id, email):
+    """How the account signs in, from what the DB actually knows.
+
+    Positive id = Telegram. Negative id + email = an email account
+    (magic link or Google; both land on the same email row, so the
+    two cannot be told apart and are labelled together honestly).
+    """
+    if int(user_id or 0) > 0:
+        return "✈️ تيليجرام"
+    if email:
+        return "✉️ بريد / Google"
+    return "حساب موقع"
+
+
+def _customer_balance_view(usd_value, rates):
+    prices = _profile_balance(usd_value or 0, rates)
+    return {
+        "usd": "$" + str(prices["usd"]),
+        "yer": f"{prices['yer']:,} ريال يمني",
+        "sar": str(prices["sar"]) + " ريال سعودي",
+        "raw_usd": str(Decimal(str(usd_value or 0)).quantize(
+            Decimal("0.0000000001"), rounding=ROUND_HALF_UP)),
+    }
+
+
+def _customer_balance_delta(action, amount_raw, currency, rates,
+                            current_usd):
+    """Pure balance-edit math: (signed USD delta, error or None).
+
+    add/subtract convert the entered amount with convert_to_usd (the
+    same conversion top-ups use, exact to 10dp); zero ignores the
+    amount and removes the whole current balance. Never negative:
+    subtracting more than the balance, or zeroing an empty balance,
+    is refused here and again atomically by admin_balance_change.
+    """
+    current = Decimal(str(current_usd or 0)).quantize(
+        Decimal("0.0000000001"), rounding=ROUND_HALF_UP)
+    if action == "zero":
+        if current <= 0:
+            return None, "رصيد العميل صفر أصلاً."
+        return -current, None
+    if action not in ("add", "subtract"):
+        return None, "اختر إضافة أو إنقاص أو تصفير."
+    cur = str(currency or "").strip().upper()
+    if cur not in ("USD", "SAR", "YER"):
+        return None, "اختر عملة صحيحة."
+    try:
+        amount = Decimal(str(amount_raw).strip().replace(",", ""))
+    except (InvalidOperation, AttributeError, ValueError):
+        return None, "اكتب مبلغاً صحيحاً أكبر من صفر."
+    if not amount.is_finite() or amount <= 0:
+        return None, "اكتب مبلغاً صحيحاً أكبر من صفر."
+    if amount > Decimal("10000000"):
+        return None, "المبلغ كبير جداً — راجعه قبل التنفيذ."
+    usd = convert_to_usd(amount, cur, rates)
+    if usd <= 0:
+        return None, "المبلغ صغير جداً بعد التحويل."
+    if usd > _CUSTOMER_BALANCE_CAP_USD:
+        return None, "المبلغ كبير جداً — راجعه قبل التنفيذ."
+    if action == "subtract" and usd > current:
+        return None, "لا يمكن إنقاص أكثر من رصيد العميل الحالي."
+    return (usd if action == "add" else -usd), None
+
+
+async def _customers_rows(session, rates, query="", sort="recent",
+                          only_balance=False, limit=200):
+    """Customer cards + overall totals (admin-only data).
+
+    Name comes from the customer's own support messages (the users
+    table stores no name), else the email prefix, else the id.
+    Last activity is the newest real signal: support message,
+    presence heartbeat, latest order, or registration.
+    """
+    await _ensure_site_tables(session)
+    order_sql = _CUSTOMERS_SORTS.get(sort) or _CUSTOMERS_SORTS["recent"]
+    rows = (await session.execute(text(
+        "WITH base AS ("
+        " SELECT u.telegram_id, u.email, u.balance, "
+        " u.registration_date, "
+        " (SELECT MAX(m.user_name) FROM site_support_messages m "
+        "   WHERE m.user_id = u.telegram_id "
+        "   AND m.sender = 'customer' AND m.user_name <> '') "
+        "   AS support_name, "
+        " (SELECT MAX(m.created_at) FROM site_support_messages m "
+        "   WHERE m.user_id = u.telegram_id "
+        "   AND m.sender = 'customer') AS last_msg_at, "
+        " (SELECT MAX(p.last_seen) FROM site_support_presence p "
+        "   WHERE p.user_id = u.telegram_id "
+        "   AND p.actor = 'customer') AS last_seen_at, "
+        " (SELECT COUNT(*) FROM local_subscription_orders o "
+        "   WHERE o.user_id = u.telegram_id) "
+        " + (SELECT COUNT(*) FROM supplier_orders o "
+        "   WHERE o.user_id = u.telegram_id) AS orders_count, "
+        " COALESCE((SELECT SUM(o.total_price) "
+        "   FROM local_subscription_orders o "
+        "   WHERE o.user_id = u.telegram_id "
+        "   AND o.status NOT IN ('rejected', 'failed', 'cancelled')), 0) "
+        " + COALESCE((SELECT SUM(COALESCE(o.selling_price, 0) "
+        "   * COALESCE(o.quantity, 1)) FROM supplier_orders o "
+        "   WHERE o.user_id = u.telegram_id "
+        "   AND COALESCE(o.status, 'pending') "
+        "   NOT IN ('failed', 'cancelled')), 0) AS purchases_usd, "
+        " GREATEST(u.registration_date, "
+        "   (SELECT MAX(o.created_at) "
+        "    FROM local_subscription_orders o "
+        "    WHERE o.user_id = u.telegram_id), "
+        "   (SELECT MAX(o.created_at) FROM supplier_orders o "
+        "    WHERE o.user_id = u.telegram_id)) AS last_order_at "
+        " FROM users u) "
+        "SELECT telegram_id, email, balance, registration_date, "
+        "support_name, orders_count, purchases_usd, "
+        "GREATEST(last_msg_at, last_seen_at, last_order_at) "
+        "AS last_activity "
+        "FROM base "
+        "WHERE (:only_balance = 0 OR balance > 0) "
+        "AND (:q = '' OR support_name ILIKE :like "
+        " OR email ILIKE :like "
+        " OR CAST(telegram_id AS TEXT) LIKE :like) "
+        f"ORDER BY {order_sql} LIMIT :n"),
+        {"only_balance": 1 if only_balance else 0,
+         "q": query, "like": "%" + query + "%",
+         "n": int(limit)})).all()
+    totals = (await session.execute(text(
+        "SELECT COUNT(*), COALESCE(SUM(balance), 0), "
+        "SUM(CASE WHEN balance > 0 THEN 1 ELSE 0 END) FROM users"))).first()
+    labels = await _support_labels(session)
+    label_by_id = {lb["id"]: lb for lb in labels}
+    label_rows = (await session.execute(text(
+        "SELECT user_id, label_id FROM site_support_user_labels"))).all()
+    labels_by_user = {}
+    for uid, lid in label_rows:
+        if lid in label_by_id:
+            labels_by_user.setdefault(int(uid), []).append(label_by_id[lid])
+    block_rows = (await session.execute(text(
+        "SELECT user_id, kind, reason, until "
+        "FROM site_support_blocks"))).all()
+    blocks = {}
+    for uid, kind, reason, until in block_rows:
+        if _support_block_active(kind, until):
+            blocks[int(uid)] = {"kind": kind, "reason": reason or ""}
+    customers = []
+    for r in rows:
+        uid = int(r[0])
+        email = r[1] or ""
+        name = (r[4] or "").strip() or (
+            email.split("@")[0] if email else str(uid))
+        customers.append({
+            "user_id": uid,
+            "name": name,
+            "email": email,
+            "method": _customer_login_method(uid, email),
+            "balance": _customer_balance_view(r[2], rates),
+            "registered": _fmt_dt(r[3]) or "",
+            "orders_count": int(r[5] or 0),
+            "purchases_usd": f"${Decimal(str(r[6] or 0)):.2f}",
+            "last_activity": _fmt_dt(r[8]) or "لا نشاط مسجل",
+            "labels": labels_by_user.get(uid, []),
+            "block": blocks.get(uid),
+            "stopped": bool(blocks.get(uid)
+                            and blocks[uid]["kind"] == "site"),
+        })
+    summary = {
+        "count": int(totals[0] or 0) if totals else 0,
+        "with_balance": int(totals[2] or 0) if totals else 0,
+        "balance": _customer_balance_view(
+            totals[1] if totals else 0, rates),
+        "shown": len(customers),
+    }
+    return customers, summary
+
+
+async def shop_settings_customers(request: Request):
+    """Admin customers page: balances, orders, labels, block state."""
+    if not await _is_shop_admin_async(request):
+        return RedirectResponse("/shop/settings/login", status_code=302)
+    query = (request.query_params.get("q") or "").strip()[:80]
+    sort = request.query_params.get("sort") or "recent"
+    if sort not in _CUSTOMERS_SORTS:
+        sort = "recent"
+    only_balance = request.query_params.get("balance") == "1"
+    async with Database().session() as session:
+        ui = await _site_ui_ctx(session)
+        rates = await get_currency_rates()
+        customers, summary = await _customers_rows(
+            session, rates, query=query, sort=sort,
+            only_balance=only_balance)
+    return templates.TemplateResponse(request, "shop/customers.html", {
+        "title": "العملاء", "auth": _shop_auth(request),
+        "customers": customers, "summary": summary,
+        "q": query, "sort": sort, "only_balance": only_balance,
+        "rates": {
+            "usd_to_yer": str(rates.get("usd_to_yer") or 535),
+            "sar_to_yer": str(rates.get("sar_to_yer") or 140),
+        }, **ui})
+
+
+async def _customer_name(session, uid, user=None):
+    row = (await session.execute(text(
+        "SELECT MAX(user_name) FROM site_support_messages "
+        "WHERE user_id = :u AND sender = 'customer' "
+        "AND user_name <> ''"), {"u": int(uid)})).first()
+    name = (row[0] if row else "") or ""
+    if name.strip():
+        return name.strip()
+    email = (getattr(user, "email", None) or "") if user else ""
+    return email.split("@")[0] if email else str(uid)
+
+
+async def shop_settings_customers_balance(request: Request):
+    """POST admin-only balance edit: add / subtract / zero.
+
+    Confirmed in the UI with before/after in the three currencies;
+    re-validated here (reason required, expected balance must still
+    match, never negative). The client_key claim row collapses a
+    double tap or network retry to exactly one movement, and the
+    movement itself goes through admin_balance_change, which locks
+    the user row, refuses an overdraft and records the Operation.
+    """
+    if not await _is_shop_admin_async(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    uid = _admin_uid(data)
+    action = str(data.get("action") or "")
+    reason = str(data.get("reason") or "").strip()[:200]
+    client_key = _support_client_key(data.get("client_key"))
+    if not uid or action not in ("add", "subtract", "zero"):
+        return JSONResponse(
+            {"ok": False, "error": "بيانات ناقصة."}, status_code=400)
+    if not reason:
+        return JSONResponse(
+            {"ok": False, "error": "اكتب سبب التعديل أولاً."},
+            status_code=400)
+    if not client_key:
+        return JSONResponse(
+            {"ok": False, "error": "حدّث الصفحة وحاول مجدداً."},
+            status_code=400)
+    rates = await get_currency_rates()
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        user = await session.get(User, uid)
+        if user is None:
+            return JSONResponse(
+                {"ok": False, "error": "العميل غير موجود."},
+                status_code=404)
+        current = Decimal(str(user.balance or 0)).quantize(
+            Decimal("0.0000000001"), rounding=ROUND_HALF_UP)
+        # Idempotency first: a retry of an already-applied edit
+        # succeeds quietly with the current balance, even though
+        # its expected_balance is now stale.
+        existing = (await session.execute(text(
+            "SELECT user_id, delta_usd FROM site_admin_balance_ops "
+            "WHERE client_key = :k"), {"k": client_key})).first()
+        if existing is not None:
+            if int(existing[0]) != uid:
+                return JSONResponse(
+                    {"ok": False,
+                     "error": "حدّث الصفحة وحاول مجدداً."},
+                    status_code=409)
+            return JSONResponse({
+                "ok": True, "duplicate": True,
+                "balance": _customer_balance_view(current, rates)})
+        try:
+            expected = Decimal(str(data.get("expected_balance"))).quantize(
+                Decimal("0.0000000001"), rounding=ROUND_HALF_UP)
+        except (InvalidOperation, ValueError):
+            expected = None
+        if expected is None or expected != current:
+            return JSONResponse({
+                "ok": False,
+                "error": "تغيّر رصيد العميل قبل التنفيذ — "
+                         "حدّث الصفحة وراجع الرقم الجديد.",
+                "balance": _customer_balance_view(current, rates)},
+                status_code=409)
+        delta, error = _customer_balance_delta(
+            action, data.get("amount"), data.get("currency"),
+            rates, current)
+        if error:
+            return JSONResponse({"ok": False, "error": error},
+                                status_code=400)
+        claim = (await session.execute(text(
+            "INSERT INTO site_admin_balance_ops "
+            "(client_key, user_id, delta_usd, reason) "
+            "VALUES (:k, :u, :d, :r) "
+            "ON CONFLICT (client_key) DO NOTHING RETURNING client_key"),
+            {"k": client_key, "u": uid, "d": delta,
+             "r": reason})).first()
+        await session.commit()
+        if claim is None:
+            # A concurrent twin claimed it first; never apply twice.
+            return JSONResponse({
+                "ok": True, "duplicate": True,
+                "balance": _customer_balance_view(current, rates)})
+        name = await _customer_name(session, uid, user)
+    ok, code = await admin_balance_change(uid, delta)
+    if not ok:
+        # Release the claim so the admin can fix and retry; nothing
+        # was applied (admin_balance_change is atomic).
+        try:
+            async with Database().session() as session:
+                await session.execute(text(
+                    "DELETE FROM site_admin_balance_ops "
+                    "WHERE client_key = :k"), {"k": client_key})
+                await session.commit()
+        except Exception:
+            logger.exception("balance op claim release failed")
+        errors = {
+            "insufficient_funds":
+                "لا يمكن إنقاص أكثر من رصيد العميل الحالي.",
+            "user_not_found": "العميل غير موجود.",
+        }
+        return JSONResponse(
+            {"ok": False,
+             "error": errors.get(code, "تعذّر تعديل الرصيد — حاول مجدداً.")},
+            status_code=409 if code == "insufficient_funds" else 400)
+    async with Database().session() as session:
+        user = await session.get(User, uid)
+        new_balance = Decimal(str(
+            (user.balance if user is not None else 0) or 0))
+    before = _customer_balance_view(current, rates)
+    after = _customer_balance_view(new_balance, rates)
+    action_ar = {"add": "➕ إضافة رصيد لعميل من الإعدادات",
+                 "subtract": "➖ إنقاص رصيد عميل من الإعدادات",
+                 "zero": "🧹 تصفير رصيد عميل من الإعدادات"}[action]
+    if action == "zero":
+        amount_ar = "تصفير كامل"
+    else:
+        amount_ar = (f"{data.get('amount')} "
+                     f"{str(data.get('currency') or '').upper()}")
+    _monitor_send(
+        uid, name, action_ar,
+        target=(f"{amount_ar} (${delta:+.2f}) · السبب: {reason} · "
+                f"قبل: {before['usd']} / {before['yer']} / "
+                f"{before['sar']} · بعد: {after['usd']} / "
+                f"{after['yer']} / {after['sar']}"))
+    return JSONResponse({"ok": True, "duplicate": False,
+                         "balance": after})
+
+
+async def shop_settings_customers_block(request: Request):
+    """POST admin-only stop / unstop = the v207 site-wide block.
+
+    Stopping never touches balance or paid orders; unstopping
+    deletes the block row. Admin accounts can never be stopped
+    from here, so the owner cannot lock himself out by mistake.
+    """
+    if not await _is_shop_admin_async(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    uid = _admin_uid(data)
+    action = str(data.get("action") or "")
+    reason = str(data.get("reason") or "").strip()[:200] or "أخرى"
+    if not uid or action not in ("stop", "unstop"):
+        return JSONResponse(
+            {"ok": False, "error": "بيانات ناقصة."}, status_code=400)
+    try:
+        if uid in _topup_admin_ids():
+            return JSONResponse(
+                {"ok": False,
+                 "error": "لا يمكن إيقاف حساب مشرف من هنا."},
+                status_code=400)
+    except Exception:
+        pass
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        user = await session.get(User, uid)
+        if user is None:
+            return JSONResponse(
+                {"ok": False, "error": "العميل غير موجود."},
+                status_code=404)
+        name = await _customer_name(session, uid, user)
+        if action == "stop":
+            await session.execute(text(
+                "INSERT INTO site_support_blocks "
+                "(user_id, kind, reason, until) "
+                "VALUES (:u, 'site', :r, NULL) "
+                "ON CONFLICT (user_id) DO UPDATE SET "
+                "kind = 'site', reason = EXCLUDED.reason, "
+                "until = NULL, updated_at = now()"),
+                {"u": uid, "r": reason})
+            await session.execute(text(
+                "DELETE FROM site_support_presence "
+                "WHERE user_id = :u"), {"u": uid})
+        else:
+            await session.execute(text(
+                "DELETE FROM site_support_blocks "
+                "WHERE user_id = :u AND kind = 'site'"),
+                {"u": uid})
+        await session.commit()
+    if action == "stop":
+        _monitor_send(uid, name, "🚫 إيقاف العميل من الموقع كاملاً",
+                      target=f"السبب: {reason} · الرصيد والطلبات "
+                             "المدفوعة محفوظة")
+    else:
+        _monitor_send(uid, name, "✅ إلغاء إيقاف العميل من الموقع")
+    return JSONResponse({"ok": True, "stopped": action == "stop"})
+
+
 async def shop_settings_support_delete_conversation(request: Request):
     """POST admin-only: delete one support conversation for good.
 
@@ -10953,6 +11381,9 @@ shop_routes = [
     Route("/shop/settings/support/send-product", shop_settings_support_send_product, methods=["POST"]),
     Route("/shop/settings/support/autoreplies", shop_settings_support_autoreplies, methods=["POST"]),
     Route("/shop/settings/support/canned", shop_settings_support_canned, methods=["POST"]),
+    Route("/shop/settings/customers", shop_settings_customers, methods=["GET"]),
+    Route("/shop/settings/customers/balance", shop_settings_customers_balance, methods=["POST"]),
+    Route("/shop/settings/customers/block", shop_settings_customers_block, methods=["POST"]),
     Route("/shop/settings/support/delete-conversation", shop_settings_support_delete_conversation, methods=["POST"]),
     Route("/shop/track/{token}", shop_track, methods=["GET", "HEAD"]),
     Route("/shop/buy/local/{sub_id:int}", shop_buy_local, methods=["POST"]),
