@@ -71,6 +71,40 @@
   var BOT = "YemenSubscriptionsBot";
   var AUTH_URL = "https://yemen-subscriptions-bot.onrender.com/shop/auth/telegram";
   var attempt = 0, timer = null, poll = null, done = false, phase = "direct";
+  var directFrame = null, authSent = false;
+  // v223: the official widget sets return_to to the login page itself and
+  // receives the signed result via postMessage (event "auth_user"), then
+  // redirects to data-auth-url with the fields as query params. v220 set
+  // return_to to the auth endpoint and had no listener, so the result
+  // arrived as a #tgAuthResult fragment the server never sees.
+  function goAuth(user) {
+    if (authSent || !user || !user.id || !user.hash) return;
+    authSent = true;
+    var params = [];
+    for (var key in user) {
+      if (Object.prototype.hasOwnProperty.call(user, key)) {
+        params.push(key + "=" + encodeURIComponent(user[key]));
+      }
+    }
+    window.location.href = AUTH_URL + "?" + params.join("&");
+  }
+  window.addEventListener("message", function (event) {
+    if (!directFrame || event.source !== directFrame.contentWindow) return;
+    if (event.origin !== "https://oauth.telegram.org") return;
+    var data;
+    try { data = JSON.parse(event.data); } catch (e) { return; }
+    if (data && data.event === "auth_user" && !data.init) goAuth(data.auth_data);
+  });
+  (function () {
+    var m = window.location.hash.match(/[#?&]tgAuthResult=([A-Za-z0-9\-_=]*)$/);
+    if (!m) return;
+    try {
+      var b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+      var pad = b64.length % 4;
+      if (pad > 1) b64 += new Array(5 - pad).join("=");
+      goAuth(JSON.parse(window.atob(b64)));
+    } catch (e) {}
+  })();
   function clearTimers() {
     if (timer) { clearTimeout(timer); timer = null; }
     if (poll) { clearInterval(poll); poll = null; }
@@ -110,8 +144,9 @@
     f.setAttribute("scrolling", "no");
     f.src = "https://oauth.telegram.org/embed/" + BOT +
       "?origin=" + encodeURIComponent(window.location.origin) +
-      "&return_to=" + encodeURIComponent(AUTH_URL) +
+      "&return_to=" + encodeURIComponent(window.location.href) +
       "&size=large&userpic=false&request_access=write";
+    directFrame = f;
     f.onload = succeed;
     f.onerror = fail;
     box.appendChild(f);
