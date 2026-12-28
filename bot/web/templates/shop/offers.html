@@ -10,15 +10,24 @@
 .of-ava { width:46px; height:46px; border-radius:50%; flex:0 0 46px; display:grid; place-items:center; background:linear-gradient(135deg,#f6c453,#7a8b3d); font-size:23px; }
 .of-hname { font-weight:900; font-size:16.5px; line-height:1.3; }
 .of-hstatus { font-size:12.5px; color:var(--of-mut); line-height:1.4; }
-.of-chat { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; scrollbar-width:thin; padding:14px 10px 18px; background-color:var(--of-bg); background-image:radial-gradient(circle at 18px 18px,var(--of-doodle) 2px,transparent 2.6px),radial-gradient(circle at 54px 48px,var(--of-doodle) 1.6px,transparent 2.2px); background-size:104px 72px; }
+.of-chat { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; scrollbar-width:thin; padding:16px 12px 22px; background-color:var(--of-bg); background-image:radial-gradient(circle at 18px 18px,var(--of-doodle) 2px,transparent 2.6px),radial-gradient(circle at 54px 48px,var(--of-doodle) 1.6px,transparent 2.2px); background-size:104px 72px; }
 .of-notice { width:fit-content; max-width:96%; margin:0 auto 12px; text-align:center; border-radius:9px; padding:6px 13px; font-size:12.5px; background:rgba(245,197,66,.14); color:var(--of-amber); line-height:1.7; border:1px solid rgba(245,197,66,.3); }
 [data-theme="light"] .of-notice { background:#fdf3c6; color:#7a5b00; }
-.of-row { display:flex; margin:3px 0 16px; }
-.of-bub { max-width:88%; min-width:230px; padding:10px 12px 7px; border-radius:12px; border-start-start-radius:0; font-size:15px; line-height:1.7; box-shadow:0 1px 2px rgba(0,0,0,.28); background:var(--of-out); word-break:break-word; }
-.of-bub.hidden-state { background:var(--of-in); outline:1.5px dashed var(--of-amber); }
+/* v227: every offer is its own separate card, never merged. */
+.of-row { display:flex; margin:0 0 28px; }
+.of-row:last-child { margin-bottom:6px; }
+.of-bub { width:100%; max-width:100%; min-width:0; padding:0; overflow:hidden; border-radius:18px; border:1.5px solid var(--of-line); font-size:15px; line-height:1.7; box-shadow:0 10px 26px rgba(0,0,0,.42); background:var(--of-out); word-break:break-word; }
+.of-card-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 13px; background:linear-gradient(145deg,rgba(0,0,0,.34),rgba(245,197,66,.16)); border-bottom:1.5px solid var(--of-line); }
+[data-theme="light"] .of-card-head { background:linear-gradient(145deg,rgba(184,134,11,.14),rgba(0,168,132,.10)); }
+.of-card-title { font-weight:900; font-size:15.5px; line-height:1.4; color:var(--of-amber); white-space:nowrap; }
+[data-theme="light"] .of-card-title { color:#7a5b00; }
+.of-card-time { margin-inline-start:auto; font-size:11.5px; font-weight:700; color:var(--of-mut); white-space:nowrap; }
+.of-card-body { padding:12px 12px 11px; }
+.of-bub.hidden-state { background:var(--of-in); border:1.5px dashed var(--of-amber); }
 .of-bub.hl { outline:3px solid var(--of-amber); outline-offset:2px; }
 .of-img { width:100%; max-height:320px; object-fit:contain; background:rgba(255,255,255,.06); border-radius:10px; margin-bottom:8px; display:block; }
-.of-state { display:inline-block; font-size:11.5px; font-weight:900; color:var(--of-amber); border:1px solid rgba(245,197,66,.5); border-radius:999px; padding:1px 10px; margin-bottom:6px; }
+.of-state { display:inline-block; font-size:11.5px; font-weight:900; color:var(--of-amber); border:1px solid rgba(245,197,66,.5); border-radius:999px; padding:1px 10px; margin:0; white-space:nowrap; }
+.of-state.pin { background:#f5c542; border-color:#f5c542; color:#231a00; }
 .of-text { white-space:pre-line; overflow-wrap:anywhere; }
 .of-prod { margin-top:8px; background:rgba(0,0,0,.18); border:1px solid var(--of-line); border-radius:12px; padding:10px; }
 .of-prod-img { width:100%; max-height:150px; object-fit:contain; background:rgba(255,255,255,.06); border-radius:9px; margin-bottom:7px; display:block; }
@@ -37,7 +46,7 @@
 .of-coupon.off { border-color:var(--of-mut); color:var(--of-mut); background:transparent; cursor:default; text-align:center; padding:10px; }
 .of-coupon { margin-top:9px; width:100%; min-height:46px; border:1.5px dashed var(--of-amber); background:rgba(245,197,66,.10); color:var(--of-amber); border-radius:11px; font:inherit; font-weight:900; cursor:pointer; }
 .of-count { margin-top:8px; font-size:13px; font-weight:900; color:var(--of-amber); }
-.of-foot { display:flex; align-items:center; gap:6px; margin-top:9px; flex-wrap:wrap; }
+.of-foot { display:flex; align-items:center; gap:6px; margin-top:12px; padding-top:10px; border-top:1px solid var(--of-line); flex-wrap:wrap; }
 .of-react, .of-share { min-height:44px; min-width:52px; border:1px solid var(--of-line); background:rgba(0,0,0,.15); color:var(--of-tx); border-radius:999px; font:inherit; font-size:13.5px; font-weight:800; cursor:pointer; padding:4px 12px; }
 .of-react.on { background:rgba(245,197,66,.22); border-color:var(--of-amber); }
 .of-meta { margin-inline-start:auto; font-size:11px; color:var(--of-mut); white-space:nowrap; }
@@ -86,12 +95,14 @@
 .of-preview { display:none; max-width:100%; margin:0 0 9px; }
 .of-preview.show { display:block; }
 .of-preview-label { font-size:12.5px; font-weight:900; color:var(--of-amber); margin-bottom:5px; line-height:1.7; }
-.of-preview-bub { max-width:100%; background:var(--of-out); border-radius:12px; border-start-start-radius:0; padding:10px 12px; box-shadow:0 1px 2px rgba(0,0,0,.28); overflow-wrap:anywhere; }
+.of-preview-bub { max-width:100%; background:var(--of-out); border-radius:18px; border:1.5px solid var(--of-line); padding:0; overflow:hidden; box-shadow:0 10px 26px rgba(0,0,0,.42); overflow-wrap:anywhere; }
 .of-preview .of-prod { margin-top:0; max-width:100%; }
 .of-preview .of-btns a { min-width:0; overflow-wrap:anywhere; }
 @media (max-width:600px) {
   .of { border-radius:18px; height:calc(100vh - 186px) !important; max-height:calc(100vh - 186px); min-height:0 !important; }
-  .of-bub { max-width:94%; min-width:0; }
+  .of-bub { width:100%; max-width:100%; min-width:0; }
+  .of-row { margin-bottom:24px; }
+  .of-card-time { white-space:normal; text-align:left; }
   .of-chat { padding:12px 8px 16px; }
   .of-composer { max-height:calc(100% - 54px); }
   .of-down { bottom:82px; }
@@ -117,10 +128,15 @@
     {% for o in offers %}
     <div class="of-row" id="offer-{{ o.id }}">
       <div class="of-bub{% if not o.visible %} hidden-state{% endif %}{% if highlight == o.id %} hl{% endif %}" data-offer="{{ o.id }}">
-        {% if o.is_pinned %}<span class="of-state">📌 عرض مثبت</span><br>{% endif %}
-        {% if admin_mode and o.status == "draft" %}<span class="of-state">📝 مسودة — لا يراها العملاء</span><br>{% endif %}
-        {% if admin_mode and o.scheduled %}<span class="of-state">⏰ مجدول — لم يحن وقته</span><br>{% endif %}
-        {% if admin_mode and o.expired %}<span class="of-state">⌛ منتهي — مخفي عن العملاء</span><br>{% endif %}
+        <div class="of-card-head">
+          <span class="of-card-title">📣 عرض جديد</span>
+          {% if o.is_pinned %}<span class="of-state pin">📌 مثبت</span>{% endif %}
+          {% if admin_mode and o.status == "draft" %}<span class="of-state">📝 مسودة — لا يراها العملاء</span>{% endif %}
+          {% if admin_mode and o.scheduled %}<span class="of-state">⏰ مجدول — لم يحن وقته</span>{% endif %}
+          {% if admin_mode and o.expired %}<span class="of-state">⌛ منتهي — مخفي عن العملاء</span>{% endif %}
+          {% if o.time %}<span class="of-card-time">{{ o.time }}</span>{% endif %}
+        </div>
+        <div class="of-card-body">
         {% if o.has_image %}<img class="of-img" src="/shop/offers/img/{{ o.id }}" alt="صورة العرض" loading="lazy" onerror="this.style.display='none'">{% endif %}
         {% if o.body %}<div class="of-text" data-of-body>{{ o.body }}</div>{% endif %}
         {% if o.product_ref %}
@@ -168,7 +184,6 @@
           <button type="button" class="of-react{% if o.my_heart %} on{% endif %}" data-react="heart" data-id="{{ o.id }}" aria-label="أعجبني">❤️ <span>{{ o.hearts }}</span></button>
           <button type="button" class="of-react{% if o.my_fire %} on{% endif %}" data-react="fire" data-id="{{ o.id }}" aria-label="عرض ناري">🔥 <span>{{ o.fires }}</span></button>
           <button type="button" class="of-share" data-share="{{ o.id }}">↗️ مشاركة</button>
-          <span class="of-meta">{{ o.time or "" }}</span>
         </div>
         {% if admin_mode %}
         <div class="of-stats">👁️ {{ o.views }} مشاهدة · 🛒 {{ o.buy_clicks }} ضغطة شراء</div>
@@ -186,6 +201,7 @@
         </div>
         <script type="application/json" data-offer-json="{{ o.id }}">{{ {"id": o.id, "body": o.body, "product_ref": o.product_ref, "product_name": o.product_name, "product_supplier": o.product_supplier, "product_category": o.product_category, "product_price": o.product_price, "product_available": o.product_available, "coupon": o.coupon, "coupon_enabled": o.coupon_enabled, "status": o.status, "is_pinned": o.is_pinned, "publish_local": o.publish_local, "expires_local": o.expires_local} | tojson }}</script>
         {% endif %}
+        </div>
       </div>
     </div>
     {% endfor %}
@@ -621,7 +637,10 @@
     }
     box.innerHTML =
       '<div class="of-preview-label">👁️ معاينة — هكذا سيظهر العرض للعملاء</div>' +
-      '<div class="of-preview-bub"><div class="of-prod">' +
+      '<div class="of-preview-bub">' +
+      '<div class="of-card-head"><span class="of-card-title">📣 عرض جديد</span>' +
+      '<span class="of-card-time">الآن</span></div>' +
+      '<div class="of-card-body"><div class="of-prod">' +
       (img ? '<img class="of-prod-img" src="' + esc(img) +
         '" alt="" loading="lazy" onerror="this.style.display=\'none\'">' : "") +
       '<div class="of-prod-name">🛒 ' + esc(prod.name || "") +
@@ -636,7 +655,7 @@
       "</div>" +
       (avail ? "" : '<div class="of-out">نفدت الكمية حالياً</div>') +
       (btns ? '<div class="of-btns">' + btns + "</div>" : "") +
-      "</div></div>";
+      "</div></div></div>";
     box.className = "of-preview show";
   }
   function setPicked(ref, name, meta, desc, keepText, prod) {
