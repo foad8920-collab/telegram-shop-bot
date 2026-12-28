@@ -15,6 +15,10 @@
 .login-msg.err{background:rgba(239,68,68,.15);color:#f87171}
 .login-note{color:var(--muted);font-size:13px;margin:10px 0 0}
 .login-help{color:var(--muted);font-size:14px;text-align:center}
+.tg-login-box{min-height:52px;display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.tg-login-wait{color:var(--muted);font-size:14px}
+.tg-login-retry{min-height:44px;padding:10px 16px;border-radius:10px;border:1px solid var(--card-border);background:transparent;color:var(--text);font:inherit;font-weight:700;cursor:pointer}
+.login-note a{display:inline-flex;align-items:center;min-height:44px;padding:2px 4px}
 </style>
 <div class="login-card">
   <h1>تسجيل الدخول</h1>
@@ -28,8 +32,11 @@
   <div class="card login-opt">
     <h2>💬 تليجرام</h2>
     <p>الأسرع إن كان لديك تليجرام — ضغطة واحدة.</p>
-    <script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="YemenSubscriptionsBot" data-size="large" data-auth-url="https://yemen-subscriptions-bot.onrender.com/shop/auth/telegram" data-request-access="write" data-userpic="false"></script>
-    <p class="login-note">تريد الدخول بحساب تليجرام آخر؟ <a href="https://web.telegram.org/" target="_blank" rel="noopener">بدّل الحساب في تليجرام ويب</a> ثم حدّث هذه الصفحة.</p>
+    <div class="tg-login-box" id="tgLoginBox">
+      <span class="tg-login-wait" id="tgLoginWait">جارٍ تحميل زر تليجرام...</span>
+      <button class="tg-login-retry" id="tgLoginRetry" type="button" hidden>🔄 إعادة تحميل الزر</button>
+    </div>
+    <p class="login-note">تريد الدخول بحساب تليجرام آخر؟ بدّل الحساب من <a href="tg://">تطبيق تليجرام</a> ثم حدّث هذه الصفحة، أو بدّله من <a href="https://web.telegram.org/" target="_blank" rel="noopener">تليجرام ويب</a>.</p>
   </div>
   {% if google_ok %}
   <div class="card login-opt">
@@ -54,4 +61,59 @@
   {% endif %}
   <p class="login-help">تحتاج مساعدة في الدخول؟ <a href="https://t.me/YemenSubscriptionsBot" target="_blank" rel="noopener">اتصل بالدعم</a></p>
 </div>
+<script>
+(function () {
+  var box = document.getElementById("tgLoginBox");
+  var wait = document.getElementById("tgLoginWait");
+  var retry = document.getElementById("tgLoginRetry");
+  if (!box || !wait || !retry) return;
+  var attempt = 0, timer = null, poll = null, done = false;
+  function clearTimers() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (poll) { clearInterval(poll); poll = null; }
+  }
+  function succeed() {
+    done = true; clearTimers();
+    wait.hidden = true; retry.hidden = true;
+  }
+  function fail() {
+    clearTimers();
+    var old = box.querySelectorAll("script, iframe");
+    for (var i = 0; i < old.length; i++) old[i].parentNode.removeChild(old[i]);
+    if (attempt < 3) {
+      wait.textContent = "جارٍ تحميل زر تليجرام...";
+      timer = setTimeout(load, 1500);
+    } else {
+      wait.textContent = "تأخر تحميل زر تليجرام، جرّب إعادة التحميل أو ادخل عبر Google أو البريد.";
+      retry.hidden = false;
+    }
+  }
+  function load() {
+    if (done) return;
+    attempt += 1;
+    wait.hidden = false; retry.hidden = true;
+    wait.textContent = "جارٍ تحميل زر تليجرام...";
+    var s = document.createElement("script");
+    s.async = true;
+    s.src = "https://telegram.org/js/telegram-widget.js?22";
+    s.setAttribute("data-telegram-login", "YemenSubscriptionsBot");
+    s.setAttribute("data-size", "large");
+    s.setAttribute("data-auth-url", "https://yemen-subscriptions-bot.onrender.com/shop/auth/telegram");
+    s.setAttribute("data-request-access", "write");
+    s.setAttribute("data-userpic", "false");
+    s.onerror = fail;
+    box.appendChild(s);
+    var waited = 0;
+    poll = setInterval(function () {
+      if (box.querySelector("iframe")) { succeed(); return; }
+      waited += 500;
+      if (waited >= 6000) fail();
+    }, 500);
+  }
+  retry.addEventListener("click", function () {
+    attempt = 0; done = false; load();
+  });
+  load();
+})();
+</script>
 {% endblock %}
