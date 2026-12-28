@@ -51,12 +51,15 @@
     <a class="btn sticky-btn" href="#buySection">🛒 شراء الآن</a>
   </div>
   <style>
-  .sticky-buy{display:none}
+  .sticky-buy{display:flex;position:fixed;bottom:18px;left:0;right:0;margin-inline:auto;width:min(860px,calc(100% - 32px));z-index:40;gap:12px;align-items:center;background:var(--card);border:1px solid var(--gold,#f5c542);border-radius:16px;padding:10px 14px;box-shadow:0 8px 28px rgba(0,0,0,.45);box-sizing:border-box}
+  .sticky-price{font-weight:800;font-size:18px;flex:1;min-width:0}
+  .sticky-btn{min-height:52px;display:inline-flex;align-items:center;justify-content:center;padding:0 28px;white-space:nowrap}
+  body{padding-bottom:104px}.to-top{bottom:112px!important}
   @media(max-width:900px){
-    .sticky-buy{display:flex;position:fixed;bottom:64px;inset-inline:10px;z-index:40;gap:10px;align-items:center;background:var(--card);border:1px solid var(--gold,#f5c542);border-radius:14px;padding:8px 12px;box-shadow:0 6px 24px rgba(0,0,0,.45)}
-    .sticky-price{font-weight:800;font-size:17px;flex:1}
-    .sticky-btn{min-height:48px;display:inline-flex;align-items:center;padding:0 22px}
-    body{padding-bottom:76px}.to-top{bottom:150px!important}
+    .sticky-buy{bottom:64px;width:calc(100% - 20px);border-radius:14px;padding:8px 12px}
+    .sticky-price{font-size:17px}
+    .sticky-btn{min-height:48px;padding:0 22px}
+    body{padding-bottom:150px}.to-top{bottom:150px!important}
   }
   </style>
   {% endif %}
@@ -405,19 +408,49 @@
         modal.addEventListener("click", function (e) { if (e.target === modal) close(); });
         document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !modal.hidden) close(); });
         window.__buyConfirm = ask;
+        function markFormAgreed(form) {
+          form.setAttribute("data-agreed", "1");
+          if (!form.querySelector('input[name="agreed"]')) {
+            var inp = document.createElement("input");
+            inp.type = "hidden"; inp.name = "agreed"; inp.value = "1";
+            form.appendChild(inp);
+          }
+        }
+        function markAllAgreed() {
+          document.querySelectorAll("form.wallet-form").forEach(markFormAgreed);
+          document.querySelectorAll(".photo-submit").forEach(function (btn) {
+            btn.setAttribute("data-agreed", "1");
+          });
+        }
         document.querySelectorAll("form.wallet-form").forEach(function (form) {
           form.addEventListener("submit", function (e) {
             if (form.getAttribute("data-agreed") === "1") return;
             e.preventDefault();
             ask(function () {
-              form.setAttribute("data-agreed", "1");
-              var inp = document.createElement("input");
-              inp.type = "hidden"; inp.name = "agreed"; inp.value = "1";
-              form.appendChild(inp);
+              markFormAgreed(form);
               if (form.requestSubmit) form.requestSubmit(); else form.submit();
             });
           });
         });
+        var stickyBtn = document.querySelector(".sticky-btn");
+        if (stickyBtn) {
+          stickyBtn.addEventListener("click", function (e) {
+            e.preventDefault();
+            function goToBuy() {
+              var sec = document.getElementById("buySection");
+              if (sec && sec.scrollIntoView) {
+                try { sec.scrollIntoView({behavior: "smooth", block: "start"}); }
+                catch (err) { sec.scrollIntoView(); }
+              }
+            }
+            if (stickyBtn.getAttribute("data-agreed") === "1") { goToBuy(); return; }
+            ask(function () {
+              stickyBtn.setAttribute("data-agreed", "1");
+              markAllAgreed();
+              goToBuy();
+            });
+          });
+        }
       })();
     </script>
   {% endif %}  <p><a class="btn" href="https://t.me/YemenSubscriptionsBot" data-mon="شراء عبر بوت التليجرام">شراء عبر بوت التليجرام</a></p>
