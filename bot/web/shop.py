@@ -8388,7 +8388,7 @@ async def _customers_rows(session, rates, query="", sort="recent",
             "registered": _fmt_dt(r[3]) or "",
             "orders_count": int(r[5] or 0),
             "purchases_usd": f"${Decimal(str(r[6] or 0)):.2f}",
-            "last_activity": _fmt_dt(r[8]) or "لا نشاط مسجل",
+            "last_activity": _fmt_dt(r[7]) or "لا نشاط مسجل",
             "labels": labels_by_user.get(uid, []),
             "block": blocks.get(uid),
             "stopped": bool(blocks.get(uid)
