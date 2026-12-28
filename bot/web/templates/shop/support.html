@@ -220,6 +220,32 @@ button.wa-copy{display:inline-block;background:none;border:0;padding:3px 2px;mar
   .wa-hname{max-width:38vw}
   .wa-composer{padding-bottom:11px;padding-bottom:calc(11px + env(safe-area-inset-bottom,0px))}
 }
+/* v237: admin customer-context card + canned replies panel */
+.wa-ctx{flex:0 0 auto;background:var(--wa-head);border-top:1px solid var(--wa-line);font-size:13px}
+.wa-ctx summary{min-height:44px;display:flex;align-items:center;gap:7px;padding:5px 12px;cursor:pointer;font-weight:800;list-style:none;flex-wrap:wrap}
+.wa-ctx summary::-webkit-details-marker{display:none}
+.wa-ctx summary .gold{color:var(--wa-amber)}
+.wa-ctx-body{padding:2px 12px 11px;display:flex;flex-direction:column;gap:5px;line-height:1.65}
+.wa-ctx-bal{display:flex;flex-wrap:wrap;gap:5px 14px;font-weight:900}
+.wa-ctx-bal .usd{color:var(--wa-amber)}
+.wa-ctx-last{color:var(--wa-mut)}
+.wa-ctx-last b{color:var(--wa-tx)}
+.wa-canned{display:none;position:absolute;inset-inline-start:8px;bottom:84px;z-index:32;width:min(430px,calc(100% - 16px));background:var(--wa-bar);border:1px solid var(--wa-line);border-radius:18px;box-shadow:0 18px 45px rgba(0,0,0,.5);overflow:hidden;color:var(--wa-tx)}
+.wa-canned.open{display:flex;flex-direction:column;height:min(420px,62vh);height:min(420px,62dvh);max-height:calc(100% - 150px);min-height:260px}
+.wa-canned-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px 8px;display:flex;flex-direction:column;gap:6px}
+.wa-canned-item{display:flex;gap:4px;align-items:stretch;background:var(--wa-pill);border:1px solid var(--wa-line);border-radius:13px;padding:4px}
+.wa-canned-use{flex:1;min-width:0;text-align:right;background:transparent;border:0;color:var(--wa-tx);font:inherit;cursor:pointer;min-height:48px;padding:6px 8px;border-radius:10px}
+.wa-canned-use b{display:block;font-size:13.5px;color:var(--wa-amber)}
+.wa-canned-use span{display:block;font-size:12.5px;color:var(--wa-mut);line-height:1.55;overflow-wrap:anywhere}
+.wa-canned-mini{width:44px;flex:0 0 44px;min-height:44px;border:0;background:transparent;font-size:16px;cursor:pointer;border-radius:10px;color:var(--wa-tx)}
+.wa-canned-form{flex:0 0 auto;border-top:1px solid var(--wa-line);padding:9px 10px 11px;display:flex;flex-direction:column;gap:7px}
+.wa-canned-form input,.wa-canned-form textarea{box-sizing:border-box;width:100%;border:1.5px solid var(--wa-line);outline:0;border-radius:12px;background:var(--wa-pill);color:var(--wa-tx);font:inherit;font-size:14px;padding:10px 12px;resize:vertical}
+.wa-canned-form input{min-height:44px}
+.wa-canned-form textarea{min-height:52px;max-height:110px}
+.wa-canned-save{min-height:48px;border:0;border-radius:13px;background:#00a884;color:#fff;font:inherit;font-weight:900;cursor:pointer}
+.wa-canned-err{display:none;color:#ff9a9e;font-size:12.5px;font-weight:800}
+[data-theme="light"] .wa-canned-err{color:#b42318}
+@media (max-width:600px){.wa-pill button,.wa-pill label{width:40px;flex-basis:40px}}
 @media (prefers-reduced-motion:reduce){.wa *{transition:none!important;animation:none!important}}
 </style>
 
@@ -257,6 +283,23 @@ button.wa-copy{display:inline-block;background:none;border:0;padding:3px 2px;mar
 
   {% if admin_mode %}
   <div class="wa-tagstrip" id="waTagStrip"></div>
+  {% if customer_ctx %}
+  <details class="wa-ctx" id="waCtx">
+    <summary>👤 سياق العميل · <span class="gold">{{ customer_ctx.balance.usd }}</span> · 🧾 {{ customer_ctx.orders_count }} طلب{% if customer_ctx.latest_order %} · آخر طلب: {{ customer_ctx.latest_order.status_ar }}{% endif %}</summary>
+    <div class="wa-ctx-body">
+      <div class="wa-ctx-bal"><span class="usd">💵 {{ customer_ctx.balance.usd }}</span><span>🇾🇪 {{ customer_ctx.balance.yer }}</span><span>🇸🇦 {{ customer_ctx.balance.sar }}</span></div>
+      <div>🧾 عدد طلباته: <b>{{ customer_ctx.orders_count }}</b></div>
+      {% if customer_ctx.latest_order %}
+      <div class="wa-ctx-last">آخر طلب: <b>{{ customer_ctx.latest_order.name }}</b> · {{ customer_ctx.latest_order.total }} · <b>{{ customer_ctx.latest_order.status_ar }}</b> · {{ customer_ctx.latest_order.time }}</div>
+      {% else %}
+      <div class="wa-ctx-last">لا طلبات سابقة لهذا العميل بعد.</div>
+      {% endif %}
+      {% if customer_ctx.labels %}
+      <div>{% for lb in customer_ctx.labels %}<span class="wa-tag" style="color:{{ lb.color }};border-color:{{ lb.color }}">{{ lb.icon }} {{ lb.name }}</span> {% endfor %}</div>
+      {% endif %}
+    </div>
+  </details>
+  {% endif %}
   {% endif %}
 
   <div class="wa-chat" id="waChat">
@@ -279,6 +322,7 @@ button.wa-copy{display:inline-block;background:none;border:0;padding:3px 2px;mar
       </button>
       {% if admin_mode %}
       <button type="button" id="waShortBtn" aria-label="اختصارات المنتجات" aria-expanded="false" title="اختصارات المنتجات" style="font-size:21px">⚡</button>
+      <button type="button" id="waCannedBtn" aria-label="ردود جاهزة" aria-expanded="false" title="ردود جاهزة" style="font-size:20px">📝</button>
       {% endif %}
       <textarea id="waInput" rows="1" maxlength="2000" placeholder="اكتب رسالة"></textarea>
       <label for="waImage" title="إرفاق صورة" aria-label="إرفاق صورة">
@@ -306,6 +350,16 @@ button.wa-copy{display:inline-block;background:none;border:0;padding:3px 2px;mar
     <div class="wa-short-actions" id="waShortActions">
       <button type="button" class="wa-short-card" id="waShortCard">🛒 بطاقة كاملة</button>
       <button type="button" class="wa-short-link" id="waShortLink">🔗 رابط فقط</button>
+    </div>
+  </div>
+  <div class="wa-canned" id="waCanned">
+    <div class="wa-short-head">📝 ردود جاهزة <span style="color:var(--wa-mut);font-size:11.5px">اضغط الرد فيمتلئ مكان الكتابة وتعدّله قبل الإرسال · {name} = اسم العميل</span></div>
+    <div class="wa-canned-list" id="waCannedList"></div>
+    <div class="wa-canned-form">
+      <input id="waCannedTitle" type="text" maxlength="60" placeholder="عنوان الرد… مثال: شكراً لثقتك">
+      <textarea id="waCannedBody" maxlength="1000" placeholder="نص الرد… تقدر تكتب {name} ويتبدل باسم العميل"></textarea>
+      <p class="wa-canned-err" id="waCannedErr"></p>
+      <button type="button" class="wa-canned-save" id="waCannedSave">➕ إضافة رد جاهز</button>
     </div>
   </div>
   {% endif %}
@@ -1327,6 +1381,7 @@ button.wa-copy{display:inline-block;background:none;border:0;padding:3px 2px;mar
       .setAttribute("aria-expanded", open ? "true" : "false");
     if (open) {
       setPicker(false);
+      if (typeof setCanned === "function") setCanned(false);
       positionShortcuts();
       if (!shortResults.innerHTML) searchShortcuts();
       setTimeout(function () { shortQ.focus(); }, 60);
@@ -1430,6 +1485,171 @@ button.wa-copy{display:inline-block;background:none;border:0;padding:3px 2px;mar
     if (shortPanel.classList.contains("open")) setShortcuts(false);
   });
   window.addEventListener("resize", positionShortcuts);
+{% endif %}
+
+
+  // --- v237 admin only: canned replies floating panel ---
+{% if admin_mode %}
+  var cannedPanel = document.getElementById("waCanned");
+  var cannedList = document.getElementById("waCannedList");
+  var cannedTitle = document.getElementById("waCannedTitle");
+  var cannedBody = document.getElementById("waCannedBody");
+  var cannedSave = document.getElementById("waCannedSave");
+  var cannedErr = document.getElementById("waCannedErr");
+  var cannedItems = null, cannedEditId = 0, cannedBusy = false;
+  function cannedError(msg) {
+    cannedErr.textContent = msg || "";
+    cannedErr.style.display = msg ? "block" : "none";
+  }
+  function positionCanned() {
+    if (!cannedPanel.classList.contains("open")) return;
+    var root = document.getElementById("waRoot");
+    var anchorTop = form.offsetTop;
+    if (attachChip.classList.contains("show")) {
+      anchorTop = Math.min(anchorTop, attachChip.offsetTop);
+    }
+    cannedPanel.style.bottom =
+      Math.max(8, root.clientHeight - anchorTop + 8) + "px";
+  }
+  function setCanned(open) {
+    cannedPanel.className = "wa-canned" + (open ? " open" : "");
+    document.getElementById("waCannedBtn")
+      .setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      setPicker(false);
+      if (typeof setShortcuts === "function") setShortcuts(false);
+      positionCanned();
+      if (cannedItems === null) loadCanned();
+    }
+  }
+  function renderCanned() {
+    if (!cannedItems || !cannedItems.length) {
+      cannedList.innerHTML = '<div class="wa-short-none">' +
+        "لا ردود جاهزة بعد<br>أضف أول رد من تحت 👇</div>";
+      return;
+    }
+    cannedList.innerHTML = cannedItems.map(function (it) {
+      return '<div class="wa-canned-item">' +
+        '<button type="button" class="wa-canned-use" data-use="' +
+        it.id + '"><b>' + esc(it.title) + "</b><span>" +
+        esc(it.body) + "</span></button>" +
+        '<button type="button" class="wa-canned-mini" data-edit="' +
+        it.id + '" aria-label="تعديل الرد">✏️</button>' +
+        '<button type="button" class="wa-canned-mini" data-del="' +
+        it.id + '" aria-label="حذف الرد">🗑️</button></div>';
+    }).join("");
+    cannedList.querySelectorAll("[data-use]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        useCanned(parseInt(b.dataset.use, 10));
+      });
+    });
+    cannedList.querySelectorAll("[data-edit]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        editCanned(parseInt(b.dataset.edit, 10));
+      });
+    });
+    cannedList.querySelectorAll("[data-del]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        deleteCanned(parseInt(b.dataset.del, 10));
+      });
+    });
+  }
+  function cannedById(id) {
+    return (cannedItems || []).filter(function (x) {
+      return x.id === id;
+    })[0] || null;
+  }
+  function useCanned(id) {
+    var it = cannedById(id);
+    if (!it) return;
+    var name = String(CUSTOMER_NAME || "").trim();
+    var text = String(it.body || "").split("{name}")
+      .join(name || "يا غالي");
+    var cur = input.value.trim();
+    input.value = cur ? cur + "\n" + text : text;
+    setCanned(false);
+    input.focus();
+    input.dispatchEvent(new Event("input", {bubbles: true}));
+  }
+  function editCanned(id) {
+    var it = cannedById(id);
+    if (!it) return;
+    cannedEditId = id;
+    cannedTitle.value = it.title;
+    cannedBody.value = it.body;
+    cannedSave.textContent = "💾 حفظ التعديل";
+    cannedError("");
+    cannedTitle.focus();
+  }
+  function resetCannedForm() {
+    cannedEditId = 0;
+    cannedTitle.value = "";
+    cannedBody.value = "";
+    cannedSave.textContent = "➕ إضافة رد جاهز";
+  }
+  function cannedPost(payload, after) {
+    if (cannedBusy) return;
+    cannedBusy = true;
+    cannedSave.disabled = true;
+    postJson("/shop/settings/support/canned", payload)
+      .then(function (d) {
+        if (d.ok) {
+          cannedItems = d.canned || [];
+          renderCanned();
+          cannedError("");
+          if (after) after();
+        } else {
+          cannedError(d.error || "تعذّر الحفظ، أعد المحاولة.");
+        }
+      }).catch(function () {
+        cannedError("تعذّر الاتصال، أعد المحاولة.");
+      }).then(function () {
+        cannedBusy = false;
+        cannedSave.disabled = false;
+      });
+  }
+  function loadCanned() {
+    cannedList.innerHTML =
+      '<div class="wa-short-none">جارٍ التحميل…</div>';
+    cannedPost({action: "list"});
+  }
+  function deleteCanned(id) {
+    var it = cannedById(id);
+    if (!it) return;
+    if (!window.confirm("حذف الرد الجاهز «" + it.title + "»؟")) return;
+    if (cannedEditId === id) resetCannedForm();
+    cannedPost({action: "delete", id: id});
+  }
+  cannedSave.addEventListener("click", function () {
+    var title = cannedTitle.value.trim();
+    var body = cannedBody.value.trim();
+    if (!title || !body) {
+      cannedError("اكتب عنوان الرد ونصه أولاً.");
+      return;
+    }
+    cannedPost({
+      action: cannedEditId ? "edit" : "create",
+      id: cannedEditId, title: title, body: body
+    }, resetCannedForm);
+  });
+  document.getElementById("waCannedBtn").addEventListener("click",
+    function () {
+      setCanned(!cannedPanel.classList.contains("open"));
+    });
+  document.addEventListener("click", function (ev) {
+    if (!cannedPanel.classList.contains("open")) return;
+    var path = ev.composedPath ? ev.composedPath() : [];
+    if (path.indexOf(cannedPanel) > -1) return;
+    if (cannedPanel.contains(ev.target)) return;
+    if (ev.target.closest && ev.target.closest("#waCannedBtn")) return;
+    setCanned(false);
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && cannedPanel.classList.contains("open")) {
+      setCanned(false);
+    }
+  });
+  window.addEventListener("resize", positionCanned);
 {% endif %}
 
   // --- Admin only: menu, two-level block, free labels, pin ---

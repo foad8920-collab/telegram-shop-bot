@@ -2505,6 +2505,41 @@ async def _ensure_site_tables(session):
             "end_time TEXT NOT NULL DEFAULT '08:30', "
             "sort_order INTEGER NOT NULL DEFAULT 0, "
             "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+        # v237: admin canned replies (ready-made answers the admin
+        # inserts into the composer and edits before sending).
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS site_support_canned "
+            "(id SERIAL PRIMARY KEY, title TEXT NOT NULL, "
+            "body TEXT NOT NULL, "
+            "sort_order INTEGER NOT NULL DEFAULT 0, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+        _canned_seeded = (await session.execute(text(
+            "SELECT value FROM site_settings "
+            "WHERE name = 'support_canned_seeded'"))).first()
+        if not _canned_seeded:
+            for _i, (_t, _b) in enumerate([
+                    ("ترحيب",
+                     "أهلاً {name} 🌹 كيف أقدر أخدمك اليوم؟"),
+                    ("اطلب صورة السند",
+                     "تمام {name}، ارفع صورة السند هنا عشان نراجع "
+                     "التحويل ونكمل طلبك 🌹"),
+                    ("جارٍ التفعيل",
+                     "طلبك قيد التفعيل الآن {name}، بنرسل لك "
+                     "البيانات فور ما تجهز إن شاء الله ⏳"),
+                    ("تم التسليم",
+                     "تم تسليم طلبك {name} ✅ جرّبه وقل لنا إذا "
+                     "واجهت أي مشكلة، شكراً لثقتك 🌹"),
+                    ("اعتذار عن التأخير",
+                     "نعتذر عن التأخير {name} 🙏 رسالتك عندنا "
+                     "وبنرد عليك فور توفر المشرف.")]):
+                await session.execute(text(
+                    "INSERT INTO site_support_canned "
+                    "(title, body, sort_order) VALUES (:t, :b, :so)"),
+                    {"t": _t, "b": _b, "so": _i})
+            await session.execute(text(
+                "INSERT INTO site_settings (name, value) "
+                "VALUES ('support_canned_seeded', '1') "
+                "ON CONFLICT (name) DO NOTHING"))
         # v215: customer reply notifications. Additive only:
         # push subscriptions per customer device + one throttle
         # row per customer. VAPID keys live in site_settings
@@ -7748,6 +7783,140 @@ async def shop_settings_support_autoreplies(request: Request):
     return JSONResponse({"ok": True, "autoreplies": rules})
 
 
+
+async def _canned_replies(session):
+    rows = (await session.execute(text(
+        "SELECT id, title, body FROM site_support_canned "
+        "ORDER BY sort_order, id"))).all()
+    return [{"id": r[0], "title": r[1], "body": r[2]} for r in rows]
+
+
+async def shop_settings_support_canned(request: Request):
+    """POST admin-only canned replies: list / create / edit / delete.
+
+    Inserting one only fills the admin composer (client side); the
+    admin edits and sends it as a normal reply, so nothing here can
+    message a customer by itself. Customers never see the list.
+    """
+    if not await _is_shop_admin_async(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    data = await _admin_json_body(request)
+    action = str(data.get("action") or "list")
+    try:
+        reply_id = int(data.get("id") or 0)
+    except (TypeError, ValueError):
+        reply_id = 0
+    title = str(data.get("title") or "").strip()[:60]
+    body = str(data.get("body") or "").strip()[:1000]
+    async with Database().session() as session:
+        await _ensure_site_tables(session)
+        if action == "create":
+            if not title or not body:
+                return JSONResponse(
+                    {"ok": False, "error": "اكتب عنوان الرد ونصه."},
+                    status_code=400)
+            await session.execute(text(
+                "INSERT INTO site_support_canned "
+                "(title, body, sort_order) VALUES (:t, :b, "
+                "(SELECT COALESCE(MAX(sort_order), -1) + 1 "
+                "FROM site_support_canned))"),
+                {"t": title, "b": body})
+        elif action == "edit":
+            if not reply_id or not title or not body:
+                return JSONResponse(
+                    {"ok": False, "error": "اكتب عنوان الرد ونصه."},
+                    status_code=400)
+            row = (await session.execute(text(
+                "UPDATE site_support_canned SET title = :t, "
+                "body = :b WHERE id = :i RETURNING id"),
+                {"t": title, "b": body, "i": reply_id})).first()
+            if row is None:
+                return JSONResponse({"ok": False}, status_code=404)
+        elif action == "delete":
+            if not reply_id:
+                return JSONResponse({"ok": False}, status_code=400)
+            await session.execute(text(
+                "DELETE FROM site_support_canned WHERE id = :i"),
+                {"i": reply_id})
+        elif action != "list":
+            return JSONResponse({"ok": False}, status_code=400)
+        await session.commit()
+        replies = await _canned_replies(session)
+    return JSONResponse({"ok": True, "canned": replies})
+
+
+async def _support_customer_context(session, uid, labels,
+                                    user_label_ids):
+    """Admin-only context card data for one customer (v237).
+
+    Balance in the three currencies, order count, latest order and
+    the customer's labels. Fail-open: any surprise returns None so
+    the chat itself never breaks. Never sent to the customer.
+    """
+    try:
+        rates = await get_currency_rates()
+        user = await session.get(User, uid)
+        prices = _profile_balance(
+            (user.balance if user is not None else 0) or 0, rates)
+        balance = {
+            "usd": "$" + str(prices["usd"]),
+            "yer": f"{prices['yer']:,} ريال يمني",
+            "sar": str(prices["sar"]) + " ريال سعودي",
+        }
+        local_count = int((await session.execute(
+            select(sa_func.count()).select_from(LocalSubscriptionOrder)
+            .where(LocalSubscriptionOrder.user_id == uid))).scalar() or 0)
+        sup_count = int((await session.execute(
+            select(sa_func.count()).select_from(SupplierOrder)
+            .where(SupplierOrder.user_id == uid))).scalar() or 0)
+        latest = None
+        lo = (await session.execute(
+            select(LocalSubscriptionOrder)
+            .where(LocalSubscriptionOrder.user_id == uid)
+            .order_by(desc(LocalSubscriptionOrder.created_at))
+            .limit(1))).scalars().first()
+        if lo is not None:
+            sub = await session.get(LocalSubscription,
+                                    lo.subscription_id)
+            status_ar, _nd, _fl = _local_order_display(
+                lo, ((sub.delivery_type or "codes").lower()
+                     if sub is not None else "codes"))
+            latest = {
+                "name": sub.name if sub is not None else "اشتراك محلي",
+                "status_ar": status_ar,
+                "total": f"${lo.total_price:.2f}",
+                "time": _fmt_dt(lo.created_at),
+                "ts": lo.created_at,
+            }
+        so = (await session.execute(
+            select(SupplierOrder).where(SupplierOrder.user_id == uid)
+            .order_by(desc(SupplierOrder.created_at))
+            .limit(1))).scalars().first()
+        if so is not None and (latest is None or (
+                so.created_at and latest["ts"]
+                and so.created_at > latest["ts"])):
+            prod = await session.get(SupplierProduct, so.product_id)
+            latest = {
+                "name": (_display_product_name(prod.name)
+                         if prod is not None else "منتج مورد"),
+                "status_ar": _SUPPLIER_STATUS_AR.get(
+                    so.status or "pending", so.status or "pending"),
+                "total": f"${(so.selling_price or 0) * (so.quantity or 1):.2f}",
+                "time": _fmt_dt(so.created_at),
+                "ts": so.created_at,
+            }
+        if latest is not None:
+            latest.pop("ts", None)
+        my_labels = [lb for lb in labels
+                     if lb.get("id") in set(user_label_ids or [])]
+        return {"balance": balance,
+                "orders_count": local_count + sup_count,
+                "latest_order": latest, "labels": my_labels}
+    except Exception:
+        logger.exception("support customer context failed")
+        return None
+
+
 async def shop_settings_support_delete_conversation(request: Request):
     """POST admin-only: delete one support conversation for good.
 
@@ -7821,7 +7990,7 @@ async def shop_support(request: Request):
     return templates.TemplateResponse(request, "shop/support.html", {
         "title": "الدعم الفني", "auth": auth, "messages": messages,
         "admin_mode": False, "open_uid": None, "customer_name": "",
-        "chat_blocked": chat_blocked, "block": None,
+        "customer_ctx": None, "chat_blocked": chat_blocked, "block": None,
         "presence": presence,
         "labels": [], "user_label_ids": [], "pinned": False, **ui})
 
@@ -7959,13 +8128,15 @@ async def shop_settings_support_chat(request: Request):
                         session, "customer", open_uid,
                         await _support_last_activity(
                             session, open_uid, "customer")))
+        customer_ctx = await _support_customer_context(
+            session, open_uid, labels, user_label_ids)
     return templates.TemplateResponse(request, "shop/support.html", {
         "title": "محادثة الدعم", "auth": _shop_auth(request),
         "messages": messages, "admin_mode": True, "open_uid": open_uid,
         "customer_name": (name_row[0] if name_row else "") or str(open_uid),
         "chat_blocked": False, "block": block, "labels": labels,
         "user_label_ids": user_label_ids, "pinned": bool(pin_row),
-        "presence": presence, **ui})
+        "presence": presence, "customer_ctx": customer_ctx, **ui})
 
 
 async def shop_settings_support_reply(request: Request):
@@ -10496,6 +10667,7 @@ shop_routes = [
     Route("/shop/settings/support/products", shop_settings_support_products, methods=["GET"]),
     Route("/shop/settings/support/send-product", shop_settings_support_send_product, methods=["POST"]),
     Route("/shop/settings/support/autoreplies", shop_settings_support_autoreplies, methods=["POST"]),
+    Route("/shop/settings/support/canned", shop_settings_support_canned, methods=["POST"]),
     Route("/shop/settings/support/delete-conversation", shop_settings_support_delete_conversation, methods=["POST"]),
     Route("/shop/track/{token}", shop_track, methods=["GET", "HEAD"]),
     Route("/shop/buy/local/{sub_id:int}", shop_buy_local, methods=["POST"]),
