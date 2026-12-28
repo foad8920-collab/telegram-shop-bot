@@ -2293,6 +2293,29 @@ def _shop_admin_cookie_value():
 
 
 def _is_shop_admin(request):
+    # v218: the owner signed in as a customer with his own Telegram
+    # account IS the admin — no second settings password. Customer
+    # logout (v217) clears both cookies, so signing back in with
+    # Telegram must restore admin on its own. Ordinary customers,
+    # guests and email customers (negative id) are never admins.
+    # _topup_admin_ids is defined later in this module; the name is
+    # resolved at call time, after the module has fully loaded.
+    try:
+        auth = _shop_auth(request)
+    except Exception:
+        auth = None
+    if auth:
+        try:
+            tid = int(auth.get("telegram_id"))
+        except (TypeError, ValueError, AttributeError):
+            tid = 0
+        if tid > 0:
+            try:
+                if tid in _topup_admin_ids():
+                    return True
+            except Exception:
+                pass
+    # Second path, unchanged: the settings username/password cookie.
     pw = _shop_admin_password()
     if not pw:
         return False
@@ -2304,6 +2327,35 @@ def _is_shop_admin(request):
         return False
     expected = hmac.new(pw.encode(), user.encode(), hashlib.sha256).hexdigest()
     return hmac.compare_digest(sig.encode("utf-8"), expected.encode("utf-8"))
+
+
+async def _is_shop_admin_async(request):
+    """Sync fast paths (env admin ids, settings cookie) plus the panel
+    role: a Telegram-signed-in user whose DB role (users.role_id ->
+    roles.permissions, managed in the control panel under
+    "الأدوار والصلاحيات") carries any admin permission beyond USE is a
+    shop admin, mirroring the bot's own has_any_admin_perm. Role reads
+    go through the bot middleware cache (5 min TTL; panel edits call
+    invalidate_auth_caches/flush_all_role_caches, so appointing or
+    revoking a role in the panel takes effect at once in-process and
+    within the cache TTL at worst). All call sites are async handlers.
+    """
+    if _is_shop_admin(request):
+        return True
+    try:
+        auth = _shop_auth(request)
+        tid = int(auth.get("telegram_id")) if auth else 0
+    except Exception:
+        return False
+    if tid <= 0:
+        return False
+    try:
+        from bot.middleware.security import get_role_cached
+        from bot.database.models.main import Permission
+        perms = await get_role_cached(tid)
+        return Permission.has_any_admin_perm(int(perms or 0))
+    except Exception:
+        return False
 
 
 _SITE_TABLES_ENSURED = False
@@ -2828,7 +2880,7 @@ def _maintenance_text(settings):
 async def _maintenance_response(request, session):
     # v207: a site-blocked customer cannot enter the site pages.
     # Balance and paid orders stay untouched in the database.
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         _auth = _shop_auth(request)
         if _auth is not None:
             try:
@@ -2842,7 +2894,7 @@ async def _maintenance_response(request, session):
         settings = await _site_settings_dict(session)
     except Exception:
         return None  # fail-open: a settings read error never stops the shop
-    if settings.get("maintenance_mode") == "1" and not _is_shop_admin(request):
+    if settings.get("maintenance_mode") == "1" and not await _is_shop_admin_async(request):
         return templates.TemplateResponse(request, "shop/maintenance.html", {
             "message": _maintenance_text(settings),
         })
@@ -2851,7 +2903,7 @@ async def _maintenance_response(request, session):
 
 async def _maintenance_block(request):
     """v86: hard block for buy/topup POSTs during maintenance (fail-open)."""
-    if _is_shop_admin(request):
+    if await _is_shop_admin_async(request):
         return None
     try:
         async with Database().session() as session:
@@ -2869,7 +2921,7 @@ async def _maintenance_block(request):
 
 
 async def shop_settings(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     async with Database().session() as session:
         settings = await _site_settings_dict(session)
@@ -2900,7 +2952,7 @@ async def shop_settings(request: Request):
 
 
 async def shop_settings_login(request: Request):
-    if _is_shop_admin(request):
+    if await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings", status_code=303)
     return templates.TemplateResponse(request, "shop/settings_login.html", {
         "auth": _shop_auth(request),
@@ -2952,7 +3004,7 @@ async def shop_settings_logout(request: Request):
 
 
 async def shop_settings_save(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     form = await request.form()
     maintenance_mode = "1" if "maintenance_enabled" in form else "0"
@@ -3003,7 +3055,7 @@ def _hero_redirect(error=""):
 
 
 async def shop_hero_add(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     form = await request.form()
     upload = form.get("image")
@@ -3054,7 +3106,7 @@ async def shop_hero_add(request: Request):
 
 
 async def shop_hero_update(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     form = await request.form()
     m_upload = form.get("image")
@@ -3093,7 +3145,7 @@ async def shop_hero_update(request: Request):
 
 
 async def shop_hero_delete(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     async with Database().session() as session:
         await _ensure_site_tables(session)
@@ -3105,7 +3157,7 @@ async def shop_hero_delete(request: Request):
 
 
 async def shop_hero_toggle(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     async with Database().session() as session:
         await _ensure_site_tables(session)
@@ -3124,7 +3176,7 @@ async def shop_hero_toggle(request: Request):
 
 
 async def shop_hero_move(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     form = await request.form()
     direction = -1 if (form.get("dir") or "") == "up" else 1
@@ -3148,7 +3200,7 @@ async def shop_hero_move(request: Request):
 
 
 async def shop_hero_interval(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     form = await request.form()
     interval = _clamp_hero_duration(form.get("hero_interval"), allow_zero=False)
@@ -6846,7 +6898,7 @@ async def _guard_site_block(request):
     Balance and paid orders are never touched. Fail-open on a DB
     surprise, exactly like the maintenance guard, so the shop and
     the purchase path can never break because of this check."""
-    if _is_shop_admin(request):
+    if await _is_shop_admin_async(request):
         return None
     auth = _shop_auth(request)
     if auth is None:
@@ -7250,7 +7302,7 @@ async def _support_product_search(session, query, limit=20):
 
 async def shop_settings_support_products(request: Request):
     """GET admin-only product search for the ⚡ shortcut panel."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     query = (request.query_params.get("q") or "").strip()[:50]
     async with Database().session() as session:
@@ -7262,7 +7314,7 @@ async def shop_settings_support_products(request: Request):
 async def shop_settings_support_send_product(request: Request):
     """POST admin-only: send a product card/link into a chat as a
     real admin message (time + ticks like any admin message)."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     data = await _admin_json_body(request)
     uid = _admin_uid(data)
@@ -7494,7 +7546,7 @@ def _autoreply_clean(data):
 async def shop_settings_support_autoreplies(request: Request):
     """POST admin-only auto-reply settings: create / edit / toggle /
     delete, always returning the fresh list for the settings sheet."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     data = await _admin_json_body(request)
     action = str(data.get("action") or "")
@@ -7571,7 +7623,7 @@ async def shop_settings_support_delete_conversation(request: Request):
     customer's account, balance, orders and block are never
     touched; if they write again a clean new conversation starts.
     Logged to the monitoring channel (nothing there is deleted)."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     data = await _admin_json_body(request)
     uid = _admin_uid(data)
@@ -7729,7 +7781,7 @@ async def shop_settings_support(request: Request):
     Legacy ?u=<id> links (old support alerts) redirect to the
     standalone chat page for that customer.
     """
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=302)
     legacy_uid = _parse_support_uid(request.query_params.get("u"))
     if legacy_uid:
@@ -7749,7 +7801,7 @@ async def shop_settings_support(request: Request):
 
 async def shop_settings_support_chat(request: Request):
     """Admin standalone full-page chat with one customer (v207)."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=302)
     open_uid = _parse_support_uid(request.path_params.get("user_id"))
     if open_uid is None:
@@ -7784,7 +7836,7 @@ async def shop_settings_support_chat(request: Request):
 
 
 async def shop_settings_support_reply(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     try:
         data = await request.json()
@@ -7816,7 +7868,7 @@ async def shop_settings_support_reply(request: Request):
 
 
 async def shop_settings_support_messages(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     uid = _parse_support_uid(request.query_params.get("u"))
     if uid is None:
@@ -7896,7 +7948,7 @@ async def shop_support_presence(request: Request):
 async def shop_settings_support_presence(request: Request):
     """v208 admin presence for one chat: POST heartbeat/typing
     (scoped to that customer), GET that customer's state."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     if request.method == "POST":
         data = await _admin_json_body(request)
@@ -7934,7 +7986,7 @@ async def shop_settings_support_presence(request: Request):
 async def shop_settings_support_presence_list(request: Request):
     """v208 lightweight presence map for the admin inbox poll.
     Blocked customers are always reported offline."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     # v209 audit fix: ?full=1 also returns the inbox rows so a new
     # customer / message / unread badge appears without a manual
@@ -7968,7 +8020,7 @@ async def shop_settings_support_presence_list(request: Request):
 
 async def shop_settings_support_block(request: Request):
     """Block a customer: chat-only (reason + duration) or site-wide."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     data = await _admin_json_body(request)
     uid = _admin_uid(data)
@@ -8011,7 +8063,7 @@ async def shop_settings_support_block(request: Request):
 
 
 async def shop_settings_support_unblock(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     data = await _admin_json_body(request)
     uid = _admin_uid(data)
@@ -8032,7 +8084,7 @@ async def shop_settings_support_unblock(request: Request):
 
 
 async def shop_settings_support_pin(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     data = await _admin_json_body(request)
     uid = _admin_uid(data)
@@ -8054,7 +8106,7 @@ async def shop_settings_support_pin(request: Request):
 
 
 async def shop_settings_support_label_create(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     data = await _admin_json_body(request)
     clean = _support_label_clean(data.get("name"), data.get("icon"),
@@ -8086,7 +8138,7 @@ async def shop_settings_support_label_create(request: Request):
 async def shop_settings_support_label_edit(request: Request):
     """v208: edit a label name/icon/colour (admin only, same
     validation as create: allowlisted colours, never pink)."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     data = await _admin_json_body(request)
     try:
@@ -8124,7 +8176,7 @@ async def shop_settings_support_label_edit(request: Request):
 
 
 async def shop_settings_support_label_delete(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     data = await _admin_json_body(request)
     try:
@@ -8147,7 +8199,7 @@ async def shop_settings_support_label_delete(request: Request):
 
 
 async def shop_settings_support_label_toggle(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     data = await _admin_json_body(request)
     uid = _admin_uid(data)
@@ -8305,7 +8357,7 @@ async def shop_support_send_image(request: Request):
 
 
 async def shop_settings_support_reply_image(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     if _support_upload_too_big(request):
         return JSONResponse(
@@ -8365,7 +8417,7 @@ async def shop_support_image(request: Request):
         return Response("Not found", status_code=404)
     auth = _shop_auth(request)
     owner = auth is not None and int(auth["telegram_id"]) == int(row[0])
-    if not owner and not _is_shop_admin(request):
+    if not owner and not await _is_shop_admin_async(request):
         return Response("Forbidden", status_code=403)
     return Response(bytes(row[1]),
                     media_type=row[2] or "image/jpeg",
@@ -8749,7 +8801,7 @@ _SUPPORT_REACTIONS = frozenset(
 async def shop_support_react(request: Request):
     """React to a chat bubble (customer own chat, or admin any chat)."""
     _maint = await _maintenance_block(request)
-    if _maint is not None and not _is_shop_admin(request):
+    if _maint is not None and not await _is_shop_admin_async(request):
         return _maint
     try:
         data = await request.json()
@@ -8773,9 +8825,9 @@ async def shop_support_react(request: Request):
         if row is None:
             return JSONResponse({"ok": False}, status_code=404)
         owner = auth is not None and int(auth["telegram_id"]) == int(row[0])
-        if not owner and not _is_shop_admin(request):
+        if not owner and not await _is_shop_admin_async(request):
             return JSONResponse({"ok": False}, status_code=403)
-        if owner and not _is_shop_admin(request):
+        if owner and not await _is_shop_admin_async(request):
             blocked = await _customer_blocked_response(session, auth)
             if blocked is not None:
                 return blocked
@@ -8908,14 +8960,14 @@ async def _visibility_apply(session, overrides, node_key):
 
 async def shop_settings_visibility(request: Request):
     """«التحكم بالظهور»: section/category/product on-off switches."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     return templates.TemplateResponse(request, "shop/visibility.html", {
         "auth": _shop_auth(request)})
 
 
 async def shop_settings_visibility_tree(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=403)
     async with Database().session() as session:
         tree = await _visibility_tree(session)
@@ -8930,7 +8982,7 @@ async def shop_settings_visibility_tree(request: Request):
 
 async def shop_settings_visibility_products(request: Request):
     """Lazy product list for one node, or name search (capped)."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=403)
     from bot.misc.services.visibility import (
         load_overrides, local_node_keys, split_category,
@@ -9007,7 +9059,7 @@ async def shop_settings_visibility_products(request: Request):
 
 async def shop_settings_visibility_bulk(request: Request):
     """Set every product override under a node on/off at once."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=403)
     from bot.misc.services.visibility import (
         CREATE_SQL, load_overrides, local_node_keys, supplier_node_keys)
@@ -9048,7 +9100,7 @@ async def shop_settings_visibility_bulk(request: Request):
 
 
 async def shop_settings_visibility_toggle(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=403)
     from bot.misc.services.visibility import CREATE_SQL, load_overrides
     try:
@@ -9075,7 +9127,7 @@ async def shop_settings_visibility_toggle(request: Request):
 
 
 async def shop_settings_sync_supplier(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     sid = request.path_params["supplier_id"]
     import asyncio as _aio
@@ -9085,7 +9137,7 @@ async def shop_settings_sync_supplier(request: Request):
 
 
 async def shop_settings_render_log(request: Request):
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     import html as _html
     body = ""
@@ -9136,7 +9188,7 @@ async def shop_settings_render_log(request: Request):
 
 async def shop_settings_sms_diag(request: Request):
     """Admin-only light sync diagnostic (no key exposure)."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     from sqlalchemy import text as _text
     out = {"db_supplier8": {}}
@@ -9559,7 +9611,7 @@ async def _offers_rows(session, admin, visitor_key):
 async def shop_offers(request: Request):
     """GET /shop/offers — public offers channel, guest friendly."""
     auth = _shop_auth(request)
-    admin = _is_shop_admin(request)
+    admin = await _is_shop_admin_async(request)
     visitor = _offer_visitor_key(request, auth)
     guest_id = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
     guest_new = guest_id is None and auth is None
@@ -9652,7 +9704,7 @@ async def shop_offer_image(request: Request):
     if row is None or row[0] is None:
         return Response("Not found", status_code=404)
     if not _offer_visible(row[2], row[3], row[4]) \
-            and not _is_shop_admin(request):
+            and not await _is_shop_admin_async(request):
         return Response("Not found", status_code=404)
     return Response(bytes(row[0]),
                     media_type=row[1] or "image/jpeg",
@@ -9728,7 +9780,7 @@ async def shop_offer_click(request: Request):
 
 async def shop_offers_admin_save(request: Request):
     """POST admin-only create/edit offer (multipart, image ok)."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     if _support_upload_too_big(request):
         return JSONResponse(
@@ -9838,7 +9890,7 @@ async def shop_offers_admin_save(request: Request):
 
 async def shop_offers_admin_action(request: Request):
     """POST admin-only delete/pin/duplicate/publish/draft/coupon."""
-    if not _is_shop_admin(request):
+    if not await _is_shop_admin_async(request):
         return JSONResponse({"ok": False}, status_code=401)
     data = await _admin_json_body(request)
     action = str(data.get("action") or "")
