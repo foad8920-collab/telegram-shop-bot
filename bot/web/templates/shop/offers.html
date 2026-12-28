@@ -1,30 +1,33 @@
 {% extends "shop/base.html" %}
 {% block content %}
 <style>
-/* v217 offers channel: inner scroll + folded admin composer. Mobile first, no pink. */
+/* v228: no جامع frame; every offer is a full frame of its own. Mobile first, no pink. */
 .of-wrap { max-width:780px; margin:0 auto; width:100%; }
-.of { position:relative; height:min(80vh,740px); height:min(80dvh,740px); min-height:480px; --of-bg:#0b141a; --of-head:#16263f; --of-tx:#e9edef; --of-mut:#9db2c8; --of-in:#1d2f4d; --of-out:#005c4b; --of-bar:#0a1424; --of-pill:#1d2f4d; --of-accent:#00a884; --of-line:rgba(245,197,66,.28); --of-doodle:rgba(245,197,66,.05); --of-red:#e5484d; --of-amber:#f5c542; display:flex; flex-direction:column; border-radius:22px; overflow:hidden; border:1px solid var(--of-line); background:var(--of-bg); color:var(--of-tx); box-shadow:0 18px 45px rgba(0,0,0,.38); font-family:Cairo,system-ui,"Segoe UI",Tahoma,Arial,sans-serif; }
+.of { position:relative; height:min(80vh,740px); height:min(80dvh,740px); min-height:480px; --of-bg:#0b141a; --of-head:#16263f; --of-tx:#e9edef; --of-mut:#9db2c8; --of-in:#1d2f4d; --of-out:#005c4b; --of-bar:#0a1424; --of-pill:#1d2f4d; --of-accent:#00a884; --of-line:rgba(245,197,66,.28); --of-doodle:rgba(245,197,66,.05); --of-red:#e5484d; --of-amber:#f5c542; display:flex; flex-direction:column; border:0; background:transparent; color:var(--of-tx); box-shadow:none; font-family:Cairo,system-ui,"Segoe UI",Tahoma,Arial,sans-serif; }
 [data-theme="light"] .of { --of-bg:#efeae2; --of-head:#ffffff; --of-tx:#111b21; --of-mut:#667781; --of-in:#ffffff; --of-out:#d9fdd3; --of-bar:#f0f2f5; --of-pill:#ffffff; --of-line:rgba(184,134,11,.35); --of-doodle:rgba(0,0,0,.05); }
 .of * { box-sizing:border-box; }
-.of-head { background:linear-gradient(145deg,var(--of-head),rgba(245,197,66,.10)); display:flex; align-items:center; gap:10px; padding:9px 12px; flex:0 0 auto; }
+.of-head { background:transparent; display:flex; align-items:center; gap:10px; padding:2px 4px 10px; flex:0 0 auto; }
 .of-ava { width:46px; height:46px; border-radius:50%; flex:0 0 46px; display:grid; place-items:center; background:linear-gradient(135deg,#f6c453,#7a8b3d); font-size:23px; }
 .of-hname { font-weight:900; font-size:16.5px; line-height:1.3; }
 .of-hstatus { font-size:12.5px; color:var(--of-mut); line-height:1.4; }
-.of-chat { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; scrollbar-width:thin; padding:16px 12px 22px; background-color:var(--of-bg); background-image:radial-gradient(circle at 18px 18px,var(--of-doodle) 2px,transparent 2.6px),radial-gradient(circle at 54px 48px,var(--of-doodle) 1.6px,transparent 2.2px); background-size:104px 72px; }
+.of-chat { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; scrollbar-width:thin; padding:4px 2px 22px; background:transparent; }
 .of-notice { width:fit-content; max-width:96%; margin:0 auto 12px; text-align:center; border-radius:9px; padding:6px 13px; font-size:12.5px; background:rgba(245,197,66,.14); color:var(--of-amber); line-height:1.7; border:1px solid rgba(245,197,66,.3); }
 [data-theme="light"] .of-notice { background:#fdf3c6; color:#7a5b00; }
-/* v227: every offer is its own separate card, never merged. */
-.of-row { display:flex; margin:0 0 28px; }
+/* v228: every offer is a full independent frame, like the old channel frame. */
+.of-row { display:block; margin:0 0 28px; }
 .of-row:last-child { margin-bottom:6px; }
-.of-bub { width:100%; max-width:100%; min-width:0; padding:0; overflow:hidden; border-radius:18px; border:1.5px solid var(--of-line); font-size:15px; line-height:1.7; box-shadow:0 10px 26px rgba(0,0,0,.42); background:var(--of-out); word-break:break-word; }
-.of-card-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 13px; background:linear-gradient(145deg,rgba(0,0,0,.34),rgba(245,197,66,.16)); border-bottom:1.5px solid var(--of-line); }
-[data-theme="light"] .of-card-head { background:linear-gradient(145deg,rgba(184,134,11,.14),rgba(0,168,132,.10)); }
-.of-card-title { font-weight:900; font-size:15.5px; line-height:1.4; color:var(--of-amber); white-space:nowrap; }
+.of-frame { width:100%; max-width:100%; min-width:0; padding:0; overflow:hidden; border-radius:22px; border:1px solid var(--of-line); font-size:15px; line-height:1.7; box-shadow:0 18px 45px rgba(0,0,0,.38); background:var(--of-bg); color:var(--of-tx); word-break:break-word; }
+.of-card-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:9px 12px; background:linear-gradient(145deg,var(--of-head),rgba(245,197,66,.10)); border-bottom:1px solid var(--of-line); }
+[data-theme="light"] .of-card-head { background:linear-gradient(145deg,#ffffff,rgba(184,134,11,.10)); }
+.of-card-title { font-weight:900; font-size:16.5px; line-height:1.3; color:var(--of-amber); white-space:nowrap; }
+.of-card-sub { font-size:12.5px; color:var(--of-mut); line-height:1.4; }
 [data-theme="light"] .of-card-title { color:#7a5b00; }
-.of-card-time { margin-inline-start:auto; font-size:11.5px; font-weight:700; color:var(--of-mut); white-space:nowrap; }
-.of-card-body { padding:12px 12px 11px; }
-.of-bub.hidden-state { background:var(--of-in); border:1.5px dashed var(--of-amber); }
-.of-bub.hl { outline:3px solid var(--of-amber); outline-offset:2px; }
+.of-card-time { font-size:12.5px; color:var(--of-mut); line-height:1.4; }
+.of-card-body { padding:14px 12px 16px; background-color:var(--of-bg); background-image:radial-gradient(circle at 18px 18px,var(--of-doodle) 2px,transparent 2.6px),radial-gradient(circle at 54px 48px,var(--of-doodle) 1.6px,transparent 2.2px); background-size:104px 72px; }
+.of-msg { background:var(--of-out); border:1.5px solid var(--of-line); border-radius:18px; padding:12px 12px 11px; box-shadow:0 10px 26px rgba(0,0,0,.42); }
+.of-frame.hidden-state { border:1.5px dashed var(--of-amber); }
+.of-frame.hidden-state .of-msg { background:var(--of-in); }
+.of-frame.hl { outline:3px solid var(--of-amber); outline-offset:2px; }
 .of-img { width:100%; max-height:320px; object-fit:contain; background:rgba(255,255,255,.06); border-radius:10px; margin-bottom:8px; display:block; }
 .of-state { display:inline-block; font-size:11.5px; font-weight:900; color:var(--of-amber); border:1px solid rgba(245,197,66,.5); border-radius:999px; padding:1px 10px; margin:0; white-space:nowrap; }
 .of-state.pin { background:#f5c542; border-color:#f5c542; color:#231a00; }
@@ -55,14 +58,14 @@
 .of-admin-tools button.danger { color:var(--of-red); }
 .of-stats { font-size:12px; color:var(--of-mut); margin-top:7px; }
 .of-empty { text-align:center; color:var(--of-mut); padding:44px 16px; line-height:2; font-size:15px; }
-.of-lock { flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:10px 12px; background:var(--of-bar); border-top:1px solid var(--of-line); font-size:12.5px; color:var(--of-mut); line-height:1.6; }
+.of-lock { flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:10px 12px; margin-top:8px; background:var(--of-bar); border:1px solid var(--of-line); border-radius:18px; box-shadow:0 12px 30px rgba(0,0,0,.35); font-size:12.5px; color:var(--of-mut); line-height:1.6; }
 .of-lock a { flex:0 0 auto; min-height:46px; display:grid; place-items:center; padding:4px 16px; border-radius:12px; background:#00a884; color:#fff; font-weight:900; text-decoration:none; font-size:13.5px; }
-.of-adminbar { flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:10px 12px; background:var(--of-bar); border-top:1px solid var(--of-line); }
+.of-adminbar { flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:10px 12px; margin-top:8px; background:var(--of-bar); border:1px solid var(--of-line); border-radius:18px; box-shadow:0 12px 30px rgba(0,0,0,.35); }
 .of-adminbar button { flex:1 1 auto; min-height:48px; border:0; border-radius:12px; background:#00a884; color:#fff; font:inherit; font-size:14.5px; font-weight:900; cursor:pointer; }
 .of-adminbar a { flex:0 0 auto; min-height:48px; display:grid; place-items:center; padding:4px 14px; border-radius:12px; border:1.5px solid var(--of-line); color:var(--of-amber); font-weight:900; text-decoration:none; font-size:13.5px; }
 .of-down { display:none; position:absolute; inset-inline-end:14px; bottom:86px; z-index:25; width:48px; height:48px; border-radius:50%; border:1px solid var(--of-line); background:var(--of-head); color:var(--of-tx); font-size:20px; font-weight:900; cursor:pointer; box-shadow:0 6px 18px rgba(0,0,0,.45); }
 .of-down.show { display:block; }
-.of-composer { display:none; position:absolute; inset-inline:0; bottom:0; z-index:30; background:var(--of-bar); border-top:2px solid var(--of-line); border-radius:20px 20px 0 0; padding:12px 12px 16px; max-height:calc(100% - 58px); overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; box-shadow:0 -14px 36px rgba(0,0,0,.5); }
+.of-composer { display:none; position:absolute; inset-inline:0; bottom:0; z-index:30; background:var(--of-bar); border:2px solid var(--of-line); border-radius:20px; padding:12px 12px 16px; max-height:calc(100% - 58px); overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; box-shadow:0 -14px 36px rgba(0,0,0,.5); }
 .of-composer.open { display:block; }
 .of-form-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
 .of-composer h3 { flex:1; margin:0; color:var(--of-amber); font-size:15px; }
@@ -91,19 +94,20 @@
 .of-short-item .pr { color:var(--of-amber); font-weight:900; font-size:13px; white-space:nowrap; }
 .of-picked { display:none; font-size:13px; font-weight:800; color:var(--of-accent); margin-bottom:7px; line-height:1.7; cursor:pointer; min-height:44px; }
 .of-picked .meta { display:block; color:var(--of-mut); font-size:12px; font-weight:800; }
-/* v226: live preview inside the composer, same card as published. */
+/* v228: live preview inside the composer, same full frame as published. */
 .of-preview { display:none; max-width:100%; margin:0 0 9px; }
 .of-preview.show { display:block; }
 .of-preview-label { font-size:12.5px; font-weight:900; color:var(--of-amber); margin-bottom:5px; line-height:1.7; }
-.of-preview-bub { max-width:100%; background:var(--of-out); border-radius:18px; border:1.5px solid var(--of-line); padding:0; overflow:hidden; box-shadow:0 10px 26px rgba(0,0,0,.42); overflow-wrap:anywhere; }
+.of-preview-bub { max-width:100%; background:var(--of-bg); border-radius:22px; border:1px solid var(--of-line); padding:0; overflow:hidden; box-shadow:0 18px 45px rgba(0,0,0,.38); overflow-wrap:anywhere; }
 .of-preview .of-prod { margin-top:0; max-width:100%; }
 .of-preview .of-btns a { min-width:0; overflow-wrap:anywhere; }
 @media (max-width:600px) {
-  .of { border-radius:18px; height:calc(100vh - 186px) !important; max-height:calc(100vh - 186px); min-height:0 !important; }
-  .of-bub { width:100%; max-width:100%; min-width:0; }
+  .of { height:calc(100vh - 186px) !important; max-height:calc(100vh - 186px); min-height:0 !important; }
+  .of-frame { width:100%; max-width:100%; min-width:0; border-radius:18px; }
   .of-row { margin-bottom:24px; }
-  .of-card-time { white-space:normal; text-align:left; }
-  .of-chat { padding:12px 8px 16px; }
+  .of-card-time { white-space:normal; }
+  .of-chat { padding:2px 0 16px; }
+  .of-card-body { padding:12px 8px 14px; }
   .of-composer { max-height:calc(100% - 54px); }
   .of-down { bottom:82px; }
 }
@@ -113,9 +117,8 @@
 <div class="of-wrap">
 <div class="of" id="ofRoot">
   <div class="of-head">
-    <div class="of-ava">📣</div>
     <div style="min-width:0;flex:1">
-      <div class="of-hname">عروض منصة اليمن</div>
+      <div class="of-hname">📣 عروض منصة اليمن</div>
       <div class="of-hstatus">قناة العروض · للجميع بلا تسجيل دخول</div>
     </div>
   </div>
@@ -123,20 +126,25 @@
   <div class="of-chat" id="ofChat">
     <div class="of-notice">📣 هنا تنشر منصة اليمن الإلكترونية عروضها وأخبارها، والشراء من زر كل عرض مباشرة</div>
     {% if not offers %}
-    <div class="of-empty">لا عروض منشورة بعد 📣<br>تابعنا هنا، أول عرض بيوصلك في هذه القناة.</div>
+    <section class="of-row of-frame">
+      <div class="of-card-head"><div class="of-ava">📣</div><div style="min-width:0;flex:1"><div class="of-card-title">📣 عروض منصة اليمن</div><div class="of-card-sub">قناة العروض · للجميع بلا تسجيل دخول</div></div></div>
+      <div class="of-card-body"><div class="of-empty">لا عروض منشورة بعد 📣<br>تابعنا هنا، أول عرض بيوصلك في هذه القناة.</div></div>
+    </section>
     {% endif %}
     {% for o in offers %}
-    <div class="of-row" id="offer-{{ o.id }}">
-      <div class="of-bub{% if not o.visible %} hidden-state{% endif %}{% if highlight == o.id %} hl{% endif %}" data-offer="{{ o.id }}">
+    <section class="of-row of-frame{% if not o.visible %} hidden-state{% endif %}{% if highlight == o.id %} hl{% endif %}" id="offer-{{ o.id }}" data-offer="{{ o.id }}">
         <div class="of-card-head">
+          <div class="of-ava">📣</div>
+          <div style="min-width:0;flex:1">
           <span class="of-card-title">📣 عرض جديد</span>
           {% if o.is_pinned %}<span class="of-state pin">📌 مثبت</span>{% endif %}
           {% if admin_mode and o.status == "draft" %}<span class="of-state">📝 مسودة — لا يراها العملاء</span>{% endif %}
           {% if admin_mode and o.scheduled %}<span class="of-state">⏰ مجدول — لم يحن وقته</span>{% endif %}
           {% if admin_mode and o.expired %}<span class="of-state">⌛ منتهي — مخفي عن العملاء</span>{% endif %}
-          {% if o.time %}<span class="of-card-time">{{ o.time }}</span>{% endif %}
+          {% if o.time %}<div class="of-card-time">{{ o.time }}</div>{% endif %}
+          </div>
         </div>
-        <div class="of-card-body">
+        <div class="of-card-body"><div class="of-msg">
         {% if o.has_image %}<img class="of-img" src="/shop/offers/img/{{ o.id }}" alt="صورة العرض" loading="lazy" onerror="this.style.display='none'">{% endif %}
         {% if o.body %}<div class="of-text" data-of-body>{{ o.body }}</div>{% endif %}
         {% if o.product_ref %}
@@ -201,9 +209,8 @@
         </div>
         <script type="application/json" data-offer-json="{{ o.id }}">{{ {"id": o.id, "body": o.body, "product_ref": o.product_ref, "product_name": o.product_name, "product_supplier": o.product_supplier, "product_category": o.product_category, "product_price": o.product_price, "product_available": o.product_available, "coupon": o.coupon, "coupon_enabled": o.coupon_enabled, "status": o.status, "is_pinned": o.is_pinned, "publish_local": o.publish_local, "expires_local": o.expires_local} | tojson }}</script>
         {% endif %}
-        </div>
-      </div>
-    </div>
+        </div></div>
+    </section>
     {% endfor %}
   </div>
 
@@ -335,7 +342,7 @@
     syncDownBtn();
   }
   pinFrame();
-  var hl = document.querySelector(".of-bub.hl");
+  var hl = document.querySelector(".of-frame.hl");
   if (hl && chat) {
     var hlRow = hl.closest(".of-row");
     chat.scrollTop = Math.max(0, (hlRow ? hlRow.offsetTop : hl.offsetTop) - chat.offsetTop - 70);
@@ -491,7 +498,7 @@
   var trCache = {};
   document.querySelectorAll("[data-tr]").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      var bub = btn.closest(".of-bub");
+      var bub = btn.closest(".of-frame");
       var parts = [];
       var bodyEl = bub.querySelector("[data-of-body]");
       var descEl = bub.querySelector("[data-of-desc]");
@@ -638,9 +645,10 @@
     box.innerHTML =
       '<div class="of-preview-label">👁️ معاينة — هكذا سيظهر العرض للعملاء</div>' +
       '<div class="of-preview-bub">' +
-      '<div class="of-card-head"><span class="of-card-title">📣 عرض جديد</span>' +
-      '<span class="of-card-time">الآن</span></div>' +
-      '<div class="of-card-body"><div class="of-prod">' +
+      '<div class="of-card-head"><div class="of-ava">📣</div>' +
+      '<div style="min-width:0;flex:1"><span class="of-card-title">📣 عرض جديد</span>' +
+      '<div class="of-card-time">الآن</div></div></div>' +
+      '<div class="of-card-body"><div class="of-msg"><div class="of-prod">' +
       (img ? '<img class="of-prod-img" src="' + esc(img) +
         '" alt="" loading="lazy" onerror="this.style.display=\'none\'">' : "") +
       '<div class="of-prod-name">🛒 ' + esc(prod.name || "") +
@@ -655,7 +663,7 @@
       "</div>" +
       (avail ? "" : '<div class="of-out">نفدت الكمية حالياً</div>') +
       (btns ? '<div class="of-btns">' + btns + "</div>" : "") +
-      "</div></div></div>";
+      "</div></div></div></div>";
     box.className = "of-preview show";
   }
   function setPicked(ref, name, meta, desc, keepText, prod) {
