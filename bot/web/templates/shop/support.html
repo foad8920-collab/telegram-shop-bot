@@ -49,6 +49,12 @@
 .wa-row.them .wa-bub::before{inset-inline-end:-7px;border-top-color:var(--wa-in);border-inline-start-color:var(--wa-in)}
 .wa-bub img{max-width:100%;border-radius:8px;display:block;margin-bottom:6px}
 .wa-text{display:block;overflow-wrap:anywhere}
+.wa-link{color:#53bdeb;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere;direction:ltr;unicode-bidi:embed}
+[data-theme="light"] .wa-link{color:#027eb5}
+button.wa-copy{display:inline-block;background:none;border:0;padding:3px 2px;margin:-3px 0;font:inherit;cursor:pointer;text-align:inherit}
+.wa-copy-link{display:inline-grid;place-items:center;width:30px;height:30px;margin-inline-start:2px;vertical-align:middle;background:none;border:0;border-radius:50%;cursor:pointer;font-size:13px;padding:0}
+.wa-toast{position:fixed;inset-inline:0;bottom:96px;margin:auto;width:fit-content;max-width:90vw;background:#111b21;color:#e9edef;border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:9px 18px;font-size:14px;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .2s;z-index:90}
+.wa-toast.show{opacity:1}
 .wa-meta{display:flex;gap:4px;align-items:center;justify-content:flex-start;margin-top:3px;min-height:16px;line-height:1;font-size:11px;color:var(--wa-mut);direction:ltr;white-space:nowrap}
 .wa-ticks{display:inline-flex;align-items:center;color:var(--wa-tick)}
 .wa-ticks.grey{color:var(--wa-mut)}
@@ -383,6 +389,77 @@
               '"': "&quot;", "'": "&#39;"}[c];
     });
   }
+  // v225: emails, links and long/phone numbers inside message text
+  // are coloured like WhatsApp and copyable with one tap. The raw
+  // text is tokenised first and EVERY piece is escaped, so no
+  // message content can inject markup; only http/https (and www.)
+  // become links.
+  var LINK_RE = /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+|[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}|\+?[\d٠-٩][\d٠-٩\s\-]{5,}[\d٠-٩])/g;
+  function linkify(text) {
+    var raw = String(text == null ? "" : text), out = "", last = 0, m;
+    LINK_RE.lastIndex = 0;
+    while ((m = LINK_RE.exec(raw)) !== null) {
+      var tok = m[0], trail = "";
+      var tm = tok.match(/[.,;:!?؟،؛)\]}>»'"]+$/);
+      if (tm && !/^\+?[\d٠-٩]/.test(tok)) {
+        trail = tm[0]; tok = tok.slice(0, tok.length - trail.length);
+      }
+      if (!tok) continue;
+      out += esc(raw.slice(last, m.index));
+      if (/^https?:\/\//i.test(tok) || /^www\./i.test(tok)) {
+        var href = /^www\./i.test(tok) ? "https://" + tok : tok;
+        out += '<a class="wa-link" href="' + esc(href) +
+          '" target="_blank" rel="noopener noreferrer">' + esc(tok) +
+          '</a><button type="button" class="wa-copy-link" data-copy="' +
+          esc(tok) + '" title="نسخ الرابط" aria-label="نسخ الرابط">📋</button>';
+      } else if (tok.indexOf("@") > 0) {
+        out += '<button type="button" class="wa-link wa-copy" data-copy="' +
+          esc(tok) + '" title="اضغط للنسخ">' + esc(tok) + "</button>";
+      } else {
+        var digits = tok.replace(/[^\d٠-٩]/g, "");
+        if (digits.length < 7 || digits.length > 15 ||
+            /^\d{4}-\d{2}-\d{2}$/.test(tok.trim())) {
+          out += esc(tok);
+        } else {
+          out += '<button type="button" class="wa-link wa-copy" data-copy="' +
+            esc(tok.trim()) + '" title="اضغط للنسخ">' + esc(tok) + "</button>";
+        }
+      }
+      out += esc(trail);
+      last = m.index + m[0].length;
+    }
+    out += esc(raw.slice(last));
+    return out;
+  }
+  var toastTimer = null;
+  function showToast(text) {
+    var t = document.getElementById("waToast");
+    if (!t) {
+      t = document.createElement("div");
+      t.id = "waToast"; t.className = "wa-toast";
+      document.body.appendChild(t);
+    }
+    t.textContent = text;
+    t.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove("show"); }, 1800);
+  }
+  function copyText(text) {
+    function done() { showToast("تم النسخ ✓"); }
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); }
+      catch (e) { showToast("تعذّر النسخ، انسخه يدوياً"); }
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else fallback();
+  }
   function mySender() { return ADMIN ? "admin" : "customer"; }
   function isBlocked() { return ADMIN ? !!block : chatBlocked; }
   function showErr(text) {
@@ -553,7 +630,7 @@
         }
         html += productHtml(m) +
           (m.product_ref ? "" :
-            '<span class="wa-text">' + esc(m.body) + "</span>") +
+            '<span class="wa-text">' + linkify(m.body) + "</span>") +
           '<span class="wa-meta"><span>' + esc(m.clock || m.time || "") +
           "</span>" + ticks + "</span>";
         if (m.reaction) {
@@ -878,6 +955,8 @@
     if (Date.now() < suppressClickUntil) return;
     var trBtn = ev.target.closest("[data-tr]");
     if (trBtn) { toggleTranslate(trBtn.dataset.tr); return; }
+    var cp = ev.target.closest(".wa-copy,.wa-copy-link");
+    if (cp) { ev.preventDefault(); copyText(cp.dataset.copy || ""); return; }
     var btn = ev.target.closest(".wa-react-btn");
     if (btn) { openReactMenu(btn.closest(".wa-bub")); return; }
     closeReactMenus();
