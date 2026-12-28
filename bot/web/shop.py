@@ -352,16 +352,108 @@ _SEARCH_SYNONYMS = {
     "likes": ("لايكات",),
 }
 
+# v239: common spelling/pronunciation variants customers actually type
+# (جيمني/جمني/تلقرام/وتساب/بوبجي/برميوم...), keys already normalized.
+_SEARCH_SYNONYMS.update({
+    "جيمني": ("gemini",), "جمني": ("gemini",), "جميناي": ("gemini",),
+    "جيمن": ("gemini",), "جيمين": ("gemini",), "جمن": ("gemini",),
+    "جبتي": ("chatgpt",), "جيبتي": ("chatgpt",), "شاتجبتي": ("chatgpt",),
+    "تشاتجيبيتي": ("chatgpt",), "كلودي": ("claude",),
+    "كلاودي": ("claude",), "بيربلكستي": ("perplexity",),
+    "بربلكسيتي": ("perplexity",), "ميدجورنيي": ("midjourney",),
+    "كوبايلت": ("copilot",), "ديبسيكي": ("deepseek",),
+    "غروك": ("grok",), "جروكي": ("grok",),
+    "تلقرام": ("telegram",), "تليقرام": ("telegram",),
+    "تيليقرام": ("telegram",), "تلغرام": ("telegram",),
+    "تليغرام": ("telegram",), "وتساب": ("whatsapp",),
+    "واتسابب": ("whatsapp",), "انستاقرام": ("instagram",),
+    "انستقرامي": ("instagram",), "انستاا": ("instagram",),
+    "يوتيب": ("youtube",), "يوتوب": ("youtube",),
+    "يوتيوبي": ("youtube",), "تكتوك": ("tiktok",),
+    "تيكتوكي": ("tiktok",), "فيسبوكي": ("facebook",),
+    "سنابشاتي": ("snapchat",), "دسكورد": ("discord",),
+    "ديسكوردي": ("discord",), "رديت": ("reddit",),
+    "لينكد": ("linkedin",), "بنتريست": ("pinterest",),
+    "ثريد": ("threads",), "تويتري": ("twitter",),
+    "اسبيوتيفاي": ("spotify",), "سبوتيفايي": ("spotify",),
+    "سبوتفاي": ("spotify",), "ديزير": ("deezer",),
+    "انغامى": ("anghami",), "شاهدي": ("shahid",),
+    "امزون": ("amazon",), "برايمي": ("prime",),
+    "كورسيره": ("coursera",), "يودمي": ("udemy",),
+    "دولينغو": ("duolingo",), "كانفه": ("canva",),
+    "كانفي": ("canva",), "كابكوت": ("capcut",),
+    "نوشني": ("notion",), "اوفس": ("office", "microsoft"),
+    "مايكروسوفتي": ("microsoft", "office"), "وندوز": ("windows",),
+    "ادوب": ("adobe",), "فوتشوب": ("photoshop",),
+    "بريمر": ("premiere",), "اوتوكادي": ("autocad",),
+    "قوقل": ("google",), "غوغل": ("google",), "جوجلي": ("google",),
+    "ابلي": ("apple",), "ايتونزي": ("itunes",),
+    "ايكلاودي": ("icloud",), "جمايل": ("gmail",),
+    "اوتلوكي": ("outlook",), "هوتميلي": ("hotmail",),
+    "ياهوي": ("yahoo",), "دروبوكسي": ("dropbox",),
+    "كاسبر": ("kaspersky",), "نوردي": ("nordvpn", "nord"),
+    "بوبجي": ("pubg",), "ببجيي": ("pubg",), "شداتي": ("pubg", "uc"),
+    "جواهري": ("freefire", "free fire"), "روبلو": ("roblox",),
+    "روبلوكسي": ("roblox",), "فورتنات": ("fortnite",),
+    "كلاشي": ("clash",), "قينشين": ("genshin",),
+    "بلاستيشن": ("playstation",), "ستيمي": ("steam",),
+    "ايبيكي": ("epic",), "مينكرافت": ("minecraft",),
+    "ماينكرافتي": ("minecraft",), "فيفاي": ("fifa", "fc"),
+    "فالورنت": ("valorant",), "دوتاي": ("dota",),
+    "لودوي": ("ludo",), "قراندي": ("gta",),
+    "الماسي": ("diamonds", "diamond"), "كوينزي": ("coins",),
+    "نقاطي": ("points",),
+    "نجمات": ("stars",), "نجمه": ("stars",), "نجما": ("stars",),
+    "نجومي": ("stars",), "برميوم": ("premium",),
+    "بريموم": ("premium",), "بريميومي": ("premium",),
+    "متابع": ("followers",), "متابعون": ("followers",),
+    "متابعيني": ("followers",), "مشاهده": ("views",),
+    "مشاهداتي": ("views",), "لايك": ("likes",),
+    "اعجابات": ("likes",), "تعليقي": ("comments",),
+    "مشاركه": ("shares",), "اعضاي": ("members",),
+    "مشترك": ("subscribers",), "قناتي": ("channel",),
+    "مجموعتي": ("group",), "ارقامي": ("number", "numbers"),
+    "تفعيلي": ("activation",), "حساباتي": ("accounts", "account"),
+    "اشتراكي": ("subscription",), "شهري": ("month", "months"),
+    "سنوي": ("year",), "يومي": ("days", "day"),
+    "بلاسي": ("plus",), "ماكسي": ("max",), "التراي": ("ultra",),
+    "شحني": ("topup", "recharge", "charge"),
+    "خدماتي": ("services", "service"), "زيادتي": ("boost",),
+    # English canonical keys so Latin typos fuzzy-match them too
+    "perplexity": ("بيربلكسيتي",), "midjourney": ("ميدجورني",),
+    "copilot": ("كوبايلوت",), "deepseek": ("ديبسيك",),
+    "grok": ("جروك",), "snapchat": ("سناب",), "tiktok": ("تيكتوك",),
+    "facebook": ("فيسبوك",), "discord": ("ديسكورد",),
+    "spotify": ("سبوتيفاي",), "canva": ("كانفا",),
+    "whatsapp": ("واتساب",), "instagram": ("انستقرام",),
+    "youtube": ("يوتيوب",), "capcut": ("كابكات",),
+    "notion": ("نوشن",), "windows": ("ويندوز",),
+    "adobe": ("ادوبي",), "photoshop": ("فوتوشوب",),
+    "google": ("جوجل",), "apple": ("ابل",), "gmail": ("جيميل",),
+    "minecraft": ("ماينكرافت",), "valorant": ("فالورانت",),
+    "playstation": ("بلايستيشن",), "steam": ("ستيم",),
+})
+
 # v238: multi-word Arabic phrases folded to one token before splitting,
 # longest first so "شات جي بي تي" wins over "جي بي تي".
 _SEARCH_PHRASES = (
-    ("شات جي بي تي", "chatgpt"), ("جي بي تي", "chatgpt"),
+    ("شات جي بي تي", "chatgpt"), ("شات جبتي", "chatgpt"),
+    ("شات جيبتي", "chatgpt"), ("جي بي تي", "chatgpt"),
     ("فري فاير", "freefire"), ("تيك توك", "tiktok"),
     ("اكس بوكس", "xbox"), ("موبايل ليجند", "mobile legends"),
     ("ارقام تفعيل", "activation number"),
+    ("ارقام التفعيل", "activation number"),
     ("رقم تفعيل", "activation number"),
+    ("رقم التفعيل", "activation number"),
     ("ذكاء اصطناعي", "ai"), ("في بي ان", "vpn"),
     ("انتي فايروس", "antivirus"), ("يلا لودو", "ludo"),
+    ("واتس اب", "whatsapp"), ("فيس بوك", "facebook"),
+    ("سناب شات", "snapchat"), ("ديب سيك", "deepseek"),
+    ("ميد جورني", "midjourney"), ("اي كلاود", "icloud"),
+    ("اوت لوك", "outlook"), ("هوت ميل", "hotmail"),
+    ("دروب بوكس", "dropbox"), ("لينكد ان", "linkedin"),
+    ("ديزني بلس", "disney"), ("كلاش اوف كلانس", "clash"),
+    ("شدات ببجي", "pubg"), ("جواهر فري فاير", "freefire"),
 )
 
 
@@ -379,13 +471,89 @@ def _search_tokens(query):
     return tokens
 
 
-def _token_alternatives(token):
-    """The token plus its synonyms, normalized and de-duplicated."""
+def _token_exact_alternatives(token):
+    """The token plus its exact synonyms, normalized and de-duplicated."""
     out = [token]
     for syn in _SEARCH_SYNONYMS.get(token, ()):
         syn = _normalize_ar(syn)
         if syn and syn not in out:
             out.append(syn)
+    return out
+
+
+# v239: safe fuzzy expansion. Customers drop/swap letters (جيمني، جمني،
+# تلقرام، وتساب، بوبجي، برميوم), so a token that is not an exact key is
+# matched against known keys by consonant skeleton (vowels ا/و/ي and
+# Latin aeiou removed, dialect swaps ق->ج ص->س ط->ت ذ->ز ض->د ث->س),
+# by prefix, and by small edit distance on long words only. Expansion
+# adds the near key itself plus its synonyms, so the SQL prefilter and
+# the Python matcher stay in agreement and no row is dropped early.
+_SEARCH_SKELETON_SWAPS = str.maketrans(
+    {"ق": "ج", "غ": "ج", "ص": "س", "ط": "ت", "ذ": "ز", "ض": "د",
+     "ث": "س", "ظ": "ز"})
+_SEARCH_VOWELS = set("اويaeiou")
+
+
+def _search_skeleton(word):
+    word = _normalize_ar(word).translate(_SEARCH_SKELETON_SWAPS)
+    skel = "".join(ch for ch in word if ch not in _SEARCH_VOWELS)
+    return skel[:-1] if skel.endswith("ه") and len(skel) > 3 else skel
+
+
+def _edit_distance_at_most(a, b, limit):
+    """Levenshtein distance, early-exiting above limit."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        best = i
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1,
+                           prev[j - 1] + (ca != cb)))
+            best = min(best, cur[-1])
+        if best > limit:
+            return limit + 1
+        prev = cur
+    return prev[-1]
+
+
+def _near_search_keys(token):
+    """Known synonym keys this token is a plausible misspelling of."""
+    if token in _SEARCH_SYNONYMS or len(token) < 4:
+        return []
+    skel = _search_skeleton(token)
+    near = []
+    for key in _SEARCH_SYNONYMS:
+        if abs(len(key) - len(token)) > 3:
+            continue
+        if len(skel) >= 3 and skel == _search_skeleton(key):
+            near.append(key)
+        elif (min(len(key), len(token)) >= 4
+              and (token.startswith(key) or key.startswith(token))):
+            near.append(key)
+        elif max(len(key), len(token)) >= 7 and _edit_distance_at_most(
+                token, key, 1 if max(len(key), len(token)) < 8 else 2) <= (
+                1 if max(len(key), len(token)) < 8 else 2):
+            near.append(key)
+    return near
+
+
+_TOKEN_ALT_CACHE = {}
+
+
+def _token_alternatives(token):
+    """Exact alternatives plus fuzzy expansion to near known keys."""
+    cached = _TOKEN_ALT_CACHE.get(token)
+    if cached is not None:
+        return cached
+    out = _token_exact_alternatives(token)
+    for key in _near_search_keys(token):
+        for alt in [key] + list(_SEARCH_SYNONYMS.get(key, ())):
+            alt = _normalize_ar(alt)
+            if alt and alt not in out:
+                out.append(alt)
+    _TOKEN_ALT_CACHE[token] = out
     return out
 
 
@@ -874,18 +1042,23 @@ def _rank_search_cards(cards, tokens):
     def rel_of(card):
         name = _normalize_ar(card.get("name"))
         # v238: a synonym hit in the name (جيمناي -> Gemini Pro) is a
-        # name match, not a description-only match.
-        alts = [alt for t in tokens for alt in _token_alternatives(t)]
+        # name match, not a description-only match. v239: exact hits
+        # outrank fuzzy-only name hits, which outrank description-only.
+        exact = [alt for t in tokens
+                 for alt in _token_exact_alternatives(t)]
         if name.startswith(query) or any(
-                name.startswith(alt) for alt in alts):
+                name.startswith(alt) for alt in exact):
             return 0
         if any(w.startswith(alt)
-               for w in name.split() for alt in alts):
+               for w in name.split() for alt in exact):
             return 1
-        if all(any(alt in name for alt in _token_alternatives(t))
+        if all(any(alt in name for alt in _token_exact_alternatives(t))
                for t in tokens):
             return 2
-        return 3
+        if all(any(alt in name for alt in _token_alternatives(t))
+               for t in tokens):
+            return 3
+        return 4
 
     def key(card):
         # v77: name relevance outranks availability, so a
@@ -896,8 +1069,9 @@ def _rank_search_cards(cards, tokens):
     ranked = sorted(cards, key=key)
     # v77: with enough name matches, description-only results are
     # noise (Gemini search pulling Coursera/APPLE TV); drop them.
-    if sum(1 for c in ranked if rel_of(c) < 3) >= 3:
-        ranked = [c for c in ranked if rel_of(c) < 3]
+    # v239: fuzzy name matches (rel 3) are kept, description-only is 4.
+    if sum(1 for c in ranked if rel_of(c) < 4) >= 3:
+        ranked = [c for c in ranked if rel_of(c) < 4]
     return ranked
 
 
@@ -4770,6 +4944,10 @@ _FOLDER_SEARCH_ALIASES = {
     "سناب": "snapchat",
     "تويتر": "twitter",
     "ديسكورد": "discord",
+    # v239 spelling variants
+    "وتساب": "whatsapp", "تلقرام": "telegram",
+    "تليقرام": "telegram", "انستا": "instagram",
+    "يوتيب": "youtube", "تكتوك": "tiktok", "دسكورد": "discord",
 }
 
 
