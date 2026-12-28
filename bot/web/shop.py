@@ -262,7 +262,8 @@ _DELIVERY_LABELS = {"codes": "أكواد", "invite": "دعوة", "manual": "يد
 
 # Smart Arabic search normalization: alef forms -> ا, teh-marbuta -> ه,
 # alef-maksura -> ي; diacritics (064B-0652, 0670) and tatweel (0640) stripped.
-_AR_TRANSLATE = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ة": "ه", "ى": "ي"})
+_AR_TRANSLATE = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ة": "ه", "ى": "ي",
+                              "ؤ": "و", "ئ": "ي"})
 _DIACRITICS_RE = re.compile(r"[\u064b-\u0652\u0670\u0640]")
 
 
@@ -273,36 +274,125 @@ def _normalize_ar(text):
     return " ".join(text.split()).lower()
 
 
-# v91: search synonyms both ways (Arabic query finds Latin product
-# names and vice versa).
+# v91/v238: search synonyms both ways (Arabic query finds Latin product
+# names and vice versa). Keys are stored already normalized
+# (_normalize_ar form: ة->ه, ى->ي, hamza forms -> ا).
 _SEARCH_SYNONYMS = {
-    "ببجي": ("pubg",), "pubg": ("ببجي",),
-    "شدات": ("pubg", "uc"), "جواهر": ("freefire", "free fire"),
-    "فري": ("freefire",), "روبلوكس": ("roblox",), "roblox": ("روبلوكس",),
+    # AI
+    "جيمناي": ("gemini",), "جيميناي": ("gemini",), "جيميني": ("gemini",),
+    "جمناي": ("gemini",), "جيمينى": ("gemini",), "شات": ("chatgpt",),
+    "تشات": ("chatgpt",), "شاتجيبيتي": ("chatgpt",),
+    "كلود": ("claude",), "كلاود": ("claude",), "بيربلكسيتي": ("perplexity",),
+    "ميدجورني": ("midjourney",), "كوبايلوت": ("copilot",),
+    "ديبسيك": ("deepseek",), "جروك": ("grok",),
+    # Social / messaging
+    "تيليجرام": ("telegram",), "تليجرام": ("telegram",),
+    "تلجرام": ("telegram",), "واتساب": ("whatsapp",), "واتس": ("whatsapp",),
+    "انستقرام": ("instagram",), "انستغرام": ("instagram",),
+    "انستجرام": ("instagram",), "انستا": ("instagram",),
+    "يوتيوب": ("youtube",), "تيك": ("tiktok",), "تيكتوك": ("tiktok",),
+    "فيسبوك": ("facebook",), "فيس": ("facebook",), "سناب": ("snapchat",),
+    "سنابشات": ("snapchat",), "تويتر": ("twitter",), "ديسكورد": ("discord",),
+    "ريديت": ("reddit",), "لينكدين": ("linkedin",),
+    "بنترست": ("pinterest",), "ثريدز": ("threads",),
+    # Music / video / learning
+    "سبوتيفاي": ("spotify",), "سبوتيفي": ("spotify",),
+    "ديزر": ("deezer",), "انغامي": ("anghami",), "شاهد": ("shahid",),
+    "ديزني": ("disney",), "امازون": ("amazon",), "برايم": ("prime",),
+    "كورسيرا": ("coursera",), "يوديمي": ("udemy",),
+    "دولينجو": ("duolingo",),
+    # Tools / accounts
+    "كانفا": ("canva",), "كاب": ("capcut",), "كابكات": ("capcut",),
+    "نوشن": ("notion",), "اوفيس": ("office", "microsoft"),
+    "مايكروسوفت": ("microsoft", "office"), "ويندوز": ("windows",),
+    "ادوبي": ("adobe",), "فوتوشوب": ("photoshop",),
+    "بريمير": ("premiere",), "اوتوكاد": ("autocad",),
+    "جوجل": ("google",), "ابل": ("apple",), "ايتونز": ("itunes",),
+    "ايكلاود": ("icloud",), "جيميل": ("gmail",), "ايميل": ("email", "gmail"),
+    "اوتلوك": ("outlook",), "هوتميل": ("hotmail",), "ياهو": ("yahoo",),
+    "دروبوكس": ("dropbox",), "كاسبرسكي": ("kaspersky",),
+    "نورد": ("nordvpn", "nord"), "بروكسي": ("proxy",),
+    # Games
+    "ببجي": ("pubg",), "pubg": ("ببجي",), "شدات": ("pubg", "uc"),
+    "جواهر": ("freefire", "free fire"), "فري": ("freefire", "free fire"),
+    "freefire": ("free fire",),
+    "روبلوكس": ("roblox",), "roblox": ("روبلوكس",),
     "فورتنايت": ("fortnite",), "fortnite": ("فورتنايت",),
     "كلاش": ("clash",), "جينشين": ("genshin",),
-    "شات": ("chatgpt",), "جيميني": ("gemini",), "جيمناي": ("gemini",),
-    "جيميناي": ("gemini",), "جمناي": ("gemini",), "كلود": ("claude",),
-    "شاتجيبيتي": ("chatgpt",), "تشات": ("chatgpt",), "نوشن": ("notion",),
-    "اوفيس": ("office", "microsoft"), "مايكروسوفت": ("microsoft", "office"),
-    "كانفا": ("canva",), "كاب": ("capcut",), "سبوتيفاي": ("spotify",),
-    "يوتيوب": ("youtube",), "تيك": ("tiktok",), "انستا": ("instagram",),
-    "انستجرام": ("instagram",), "فيسبوك": ("facebook",),
-    "واتساب": ("whatsapp",), "تيليجرام": ("telegram",),
-    "تليجرام": ("telegram",), "نجوم": ("stars",), "بريميوم": ("premium",),
+    "بلايستيشن": ("playstation",), "ستيم": ("steam",),
+    "ايبيك": ("epic",), "ماينكرافت": ("minecraft",),
+    "فيفا": ("fifa", "fc"), "فالورانت": ("valorant",),
+    "دوتا": ("dota",), "لودو": ("ludo",), "قراند": ("gta",),
+    "جاتا": ("gta",), "الماس": ("diamonds", "diamond"),
+    "كوينز": ("coins",), "نقاط": ("points",),
+    "العاب": ("games", "game"), "لعبه": ("game",),
+    # Store vocabulary
+    "نجوم": ("stars",), "بريميوم": ("premium",), "مميز": ("premium",),
     "متابعين": ("followers",), "مشاهدات": ("views",),
-    "ألعاب": ("games", "game"), "العاب": ("games", "game"),
-    "شحن": ("topup", "recharge", "charge"),
+    "لايكات": ("likes",), "اعجاب": ("likes",),
+    "تعليقات": ("comments",), "مشاركات": ("shares",),
+    "اعضاء": ("members",), "مشتركين": ("subscribers",),
+    "قناه": ("channel",), "قنوات": ("channels", "channel"),
+    "مجموعه": ("group",), "مجموعات": ("groups", "group"),
+    "ارقام": ("number", "numbers"), "رقم": ("number",),
+    "تفعيل": ("activation",), "حسابات": ("accounts", "account"),
+    "حساب": ("account",), "اشتراك": ("subscription",),
+    "اشتراكات": ("subscriptions", "subscription", "اشتراك"),
+    "شهر": ("month", "months"), "شهور": ("months",),
+    "سنه": ("year",), "سنوات": ("years",), "يوم": ("days", "day"),
+    "برو": ("pro",), "بلاس": ("plus",), "ماكس": ("max",),
+    "الترا": ("ultra",), "شحن": ("topup", "recharge", "charge"),
+    "خدمات": ("services", "service"), "زياده": ("boost",),
+    # English query -> Arabic names (reverse)
+    "telegram": ("تيليجرام",), "whatsapp": ("واتساب",),
+    "instagram": ("انستقرام",), "youtube": ("يوتيوب",),
+    "gemini": ("جيمناي",), "chatgpt": ("شات",), "claude": ("كلود",),
+    "stars": ("نجوم",), "premium": ("بريميوم",),
+    "followers": ("متابعين",), "views": ("مشاهدات",),
+    "likes": ("لايكات",),
 }
+
+# v238: multi-word Arabic phrases folded to one token before splitting,
+# longest first so "شات جي بي تي" wins over "جي بي تي".
+_SEARCH_PHRASES = (
+    ("شات جي بي تي", "chatgpt"), ("جي بي تي", "chatgpt"),
+    ("فري فاير", "freefire"), ("تيك توك", "tiktok"),
+    ("اكس بوكس", "xbox"), ("موبايل ليجند", "mobile legends"),
+    ("ارقام تفعيل", "activation number"),
+    ("رقم تفعيل", "activation number"),
+    ("ذكاء اصطناعي", "ai"), ("في بي ان", "vpn"),
+    ("انتي فايروس", "antivirus"), ("يلا لودو", "ludo"),
+)
+
+
+def _search_tokens(query):
+    """Normalized query tokens with phrases folded and the definite
+    article stripped (النجوم -> نجوم) so synonym lookup hits."""
+    text = " " + _normalize_ar(query) + " "
+    for phrase, repl in _SEARCH_PHRASES:
+        text = text.replace(" " + phrase + " ", " " + repl + " ")
+    tokens = []
+    for t in text.split():
+        if t.startswith("ال") and len(t) > 4:
+            t = t[2:]
+        tokens.append(t)
+    return tokens
+
+
+def _token_alternatives(token):
+    """The token plus its synonyms, normalized and de-duplicated."""
+    out = [token]
+    for syn in _SEARCH_SYNONYMS.get(token, ()):
+        syn = _normalize_ar(syn)
+        if syn and syn not in out:
+            out.append(syn)
+    return out
 
 
 def _matches_query(name, description_full, tokens):
     hay = _normalize_ar((name or "") + " " + (description_full or ""))
     for t in tokens:
-        if t in hay:
-            continue
-        if any(_normalize_ar(syn) in hay
-               for syn in _SEARCH_SYNONYMS.get(t, ())):
+        if any(alt in hay for alt in _token_alternatives(t)):
             continue
         return False
     return True
@@ -666,11 +756,16 @@ def _apply_search_prefilter(query, model, tokens):
     as _matches_query, pushed into SQL so search (incl. no-match) stops
     loading the whole catalog. Python matcher still decides after."""
     for token in tokens:
-        pattern = _search_token_regex(token)
-        query = query.where(or_(
-            model.name.op("~*")(pattern),
-            model.description.op("~*")(pattern),
-        ))
+        # v238: OR across the token AND its synonyms. Before this the
+        # prefilter searched the Arabic word alone, so "جيمناي" rows
+        # (named Gemini) were dropped in SQL before the Python
+        # synonym matcher ever saw them.
+        conds = []
+        for alt in _token_alternatives(token):
+            pattern = _search_token_regex(alt)
+            conds.append(model.name.op("~*")(pattern))
+            conds.append(model.description.op("~*")(pattern))
+        query = query.where(or_(*conds))
     return query
 
 
@@ -778,12 +873,17 @@ def _rank_search_cards(cards, tokens):
 
     def rel_of(card):
         name = _normalize_ar(card.get("name"))
-        if name.startswith(query):
+        # v238: a synonym hit in the name (جيمناي -> Gemini Pro) is a
+        # name match, not a description-only match.
+        alts = [alt for t in tokens for alt in _token_alternatives(t)]
+        if name.startswith(query) or any(
+                name.startswith(alt) for alt in alts):
             return 0
-        if any(w.startswith(t)
-               for w in name.split() for t in tokens):
+        if any(w.startswith(alt)
+               for w in name.split() for alt in alts):
             return 1
-        if all(t in name for t in tokens):
+        if all(any(alt in name for alt in _token_alternatives(t))
+               for t in tokens):
             return 2
         return 3
 
@@ -1106,7 +1206,7 @@ async def shop_catalog(request: Request):
     if q and (len(q) < MIN_SEARCH_LEN or len(q) > MAX_SEARCH_LEN):
         search_error = "كلمة البحث يجب أن تكون بين حرفين و50 حرفاً."
         q = ""
-    tokens = _normalize_ar(q).split() if q else []
+    tokens = _search_tokens(q) if q else []
     auth = _shop_auth(request)
     _guest_id = _valid_guest_id(request.cookies.get(_GUEST_COOKIE))
     _guest_new = _guest_id is None
@@ -4659,10 +4759,17 @@ def _supplier_order_total(prod, qty):
 _FOLDER_SEARCH_ALIASES = {
     "واتساب": "whatsapp",
     "تيليجرام": "telegram",
+    "تليجرام": "telegram",
     "انستجرام": "instagram",
+    "انستقرام": "instagram",
+    "انستغرام": "instagram",
     "فيسبوك": "facebook",
     "تيك توك": "tiktok",
+    "تيكتوك": "tiktok",
     "يوتيوب": "youtube",
+    "سناب": "snapchat",
+    "تويتر": "twitter",
+    "ديسكورد": "discord",
 }
 
 
@@ -7424,7 +7531,7 @@ async def _support_product_search(session, query, limit=20):
     hidden-by-owner (Netflix/free/خدمات أخرى) never included, same
     Arabic matching and ranking as the catalog search."""
     rates = await _cached_rates()
-    tokens = _normalize_ar(query).split() if query else []
+    tokens = _search_tokens(query) if query else []
     cards = []
     local_q = (select(LocalSubscription)
                .options(selectinload(LocalSubscription.codes))
