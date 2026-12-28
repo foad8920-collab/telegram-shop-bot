@@ -79,6 +79,11 @@ function maintPreset(s){for(var i=0;i<MAINT_PRESETS.length;i++){if(MAINT_PRESETS
 <p style="color:var(--muted);font-size:13px">العداد يحسب كل متصفح مرة واحدة في اليوم، وهو مخفي عن الزوار حتى تفعّل الخيار أعلاه.</p>
 </div>
 <div class="set-sec">
+<h2>كتالوج المورد 8 المنفصل</h2>
+<label><input type="checkbox" name="supplier8_catalog_enabled" value="1"{% if settings.supplier8_catalog_enabled == "1" %} checked{% endif %}> قراءة منتجات المورد 8 من قاعدته المنفصلة</label>
+<p style="color:var(--muted);font-size:13px">إلغاء التفعيل وحفظ الإعدادات يرجع فوراً لقراءة القاعدة الرئيسية. الأصل باقٍ محدّثاً للمقارنة والتراجع.</p>
+</div>
+<div class="set-sec">
 <h2>أزرار الخدمات</h2>
 <div id="btnRows">
 {% for b in buttons %}

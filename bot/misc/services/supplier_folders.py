@@ -142,6 +142,11 @@ async def load_tree(session, supplier_id: int) -> tuple:
             .group_by(SupplierProduct.folder_id)
         )).all()
         direct = {int(fid): int(cnt) for fid, cnt in rows if fid is not None}
+        if supplier_id == 8 and direct:
+            from bot.misc.services.supplier8_catalog import (
+                is_enabled, ping_catalog)
+            if await is_enabled(session) and not await ping_catalog():
+                direct = {}
 
     return folders, subtree_counts(folders, direct), direct
 
@@ -198,4 +203,10 @@ async def folder_products(session, supplier_id: int, folder_id,
         "per_page=%s offset=%s total_pages=%s total=%s first_ids=%s",
         supplier_id, folder_id, page, per_page, page * per_page,
         total_pages, total, [p.id for p in products[:2]])
+    # v232: supplier-8 values from its catalog DB when enabled;
+    # catalog down hides supplier 8 alone (empty page, no error).
+    from bot.misc.services.supplier8_catalog import overlay_products
+    products = await overlay_products(products, session)
+    if supplier_id == 8 and total and not products:
+        total, total_pages, page = 0, 1, 0
     return products, page, total_pages, total

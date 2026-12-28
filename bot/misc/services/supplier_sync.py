@@ -733,6 +733,37 @@ async def _section_status_alerts(supplier, products, bot) -> None:
                 f"(رجع فارغاً في آخر مزامنة، كان {before}). "
                 f"منتجاته المحفوظة باقية كما هي."))
 
+async def _mirror_supplier8_after_sync(bot) -> Optional[dict]:
+    """v232: mirror supplier 8 to its second database after a
+    successful sync, when that database is configured.
+
+    Failure alerts monitoring and returns the report; it never
+    breaks the sync or selling from the main database. (With the
+    second-database flag ON a failed mirror can mean stale values
+    there, or supplier 8 hidden while it is unreachable -- the
+    alert says so.) Returns None when not configured.
+    """
+    try:
+        from bot.misc.services.supplier8_catalog import (
+            is_configured as _s8_configured,
+            mirror_supplier8 as _s8_mirror,
+        )
+        if not _s8_configured():
+            return None
+        result = await _s8_mirror()
+    except Exception as e:  # mirror_supplier8 itself never raises
+        logger.warning("supplier8 catalog mirror raised: %s", e)
+        result = {"status": "failed", "error": e.__class__.__name__}
+    if result.get("status") == "failed":
+        await _send_supplier_monitoring_alert(bot, (
+            "⚠️ v232: فشلت مرآة كتالوج المورد 8 (Bot Rise) إلى "
+            f"القاعدة الثانية ({result.get('error')}). المزامنة "
+            "والبيع من القاعدة الرئيسية لم يتأثرا؛ إن كان علم "
+            "القاعدة الثانية مفعّلاً فقد تُعرض بيانات قديمة أو "
+            "تُخفى منتجات المورد 8 حتى تنجح المرآة."))
+    return result
+
+
 async def sync_supplier(supplier_id: int, *, manual: bool = False, bot=None) -> dict:
     async with _SYNC_LOCK:
         try:
@@ -829,6 +860,10 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
         report["status"] = "success"
         report["error"] = "No products returned"
         await _record_sync_success(supplier_id, report)
+        if supplier_id == 8:
+            _mirror = await _mirror_supplier8_after_sync(bot)
+            if _mirror is not None:
+                report["supplier8_mirror"] = _mirror
         return report
 
     report["total"] = len(products)
@@ -1407,6 +1442,16 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
 
     if was_failing:
         await _restore_supplier_products(supplier_id, bot)
+
+    # v232: sync data is committed above, so mirror supplier 8 to
+    # its second database now -- before the slow channel-events
+    # posting below (up to 400 posts). Failure alerts monitoring
+    # inside the helper and never breaks this sync or selling
+    # from the main database.
+    if supplier_id == 8:
+        _mirror = await _mirror_supplier8_after_sync(bot)
+        if _mirror is not None:
+            report["supplier8_mirror"] = _mirror
 
     # v84: cap channel events; a backlog sync must not post
     # (or hold) thousands of update messages.

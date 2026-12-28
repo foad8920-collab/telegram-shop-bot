@@ -44,6 +44,49 @@ from bot.handlers.user.supplier_folders import (
 _register_folder_handlers(router)
 NL = chr(10)
 
+# v232: supplier 8 reads may be overlaid from the second catalog DB
+# (bot.misc.services.supplier8_catalog). Flag off = rows as-is; flag on
+# and second DB down = supplier 8 rows hidden (overlay_one -> None).
+_SUPPLIER8_ID = 8
+
+
+async def _overlay_rows(session, rows):
+    """Overlay rows from the second catalog without touching primary.
+
+    Rows are expunged BEFORE overlaying so any field the overlay sets
+    can never be autoflushed/committed back into the primary DB.
+    show_in_local/folder_id are primary-owned (admin toggle / folder
+    tree), so their primary values are restored after overlaying.
+    """
+    rows = list(rows)
+    saved = {id(r): (getattr(r, "show_in_local", None),
+                      getattr(r, "folder_id", None)) for r in rows}
+    for row in rows:  # rows were just fetched from this session
+        session.expunge(row)
+    from bot.misc.services.supplier8_catalog import overlay_products
+    result = list(await overlay_products(rows, session))
+    for row in result:
+        if id(row) in saved:
+            row.show_in_local, row.folder_id = saved[id(row)]
+    return result
+
+
+async def _overlay_single(session, prod):
+    """overlay_one with the same detach/primary-owned guards."""
+    saved = (getattr(prod, "show_in_local", None),
+             getattr(prod, "folder_id", None))
+    session.expunge(prod)  # just fetched from this session
+    from bot.misc.services.supplier8_catalog import overlay_one
+    result = await overlay_one(prod, session)
+    if result is not None and result is prod:
+        result.show_in_local, result.folder_id = saved
+    return result
+
+
+def _price_sort_key(prod):
+    price = prod.selling_price
+    return (price is None, price if price is not None else Decimal(0))
+
 
 class SupplierSearch(StatesGroup):
     waiting_query = State()
@@ -107,6 +150,52 @@ def _product_icon(name: str, category: str = "") -> str:
 #  Category list
 # ============================================================
 
+async def _sql_category_counts(session, supplier_id, sa_func, sa_or):
+    """Primary-DB category counts (non-supplier-8 path, unchanged)."""
+    total_cats_result = await session.execute(
+        select(sa_func.count(sa_func.distinct(SupplierProduct.category)))
+        .where(
+            SupplierProduct.supplier_id == supplier_id,
+            SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+            SupplierProduct.category.isnot(None),
+            SupplierProduct.category != "",
+        )
+    )
+    total_cats = int(total_cats_result.scalar() or 0)
+
+    uncat_count_result = await session.execute(
+        select(sa_func.count(SupplierProduct.id))
+        .where(
+            SupplierProduct.supplier_id == supplier_id,
+            SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+            sa_or(
+                SupplierProduct.category.is_(None),
+                SupplierProduct.category == "",
+            ),
+        )
+    )
+    uncat_total = int(uncat_count_result.scalar() or 0)
+    # Fetch all categories (for pagination)
+    all_cats: list[tuple[str, int]] = []
+    if total_cats > 0:
+        cat_result = await session.execute(
+            select(
+                SupplierProduct.category,
+                sa_func.count(SupplierProduct.id).label("cnt"),
+            )
+            .where(
+                SupplierProduct.supplier_id == supplier_id,
+                SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                SupplierProduct.category.isnot(None),
+                SupplierProduct.category != "",
+            )
+            .group_by(SupplierProduct.category)
+            .order_by(sa_func.count(SupplierProduct.id).desc())
+        )
+        all_cats = [(r[0], r[1]) for r in cat_result if r[0]]
+    return total_cats, uncat_total, all_cats
+
+
 async def _build_categories_kb(
     supplier_id: int,
     cat_page: int = 0,
@@ -120,30 +209,36 @@ async def _build_categories_kb(
         if supplier is None:
             return (" Supplier not found." if get_current_locale() == "en" else " المورد غير موجود."), InlineKeyboardMarkup(inline_keyboard=[])
 
-        # Counts
-        total_cats_result = await session.execute(
-            select(sa_func.count(sa_func.distinct(SupplierProduct.category)))
-            .where(
-                SupplierProduct.supplier_id == supplier_id,
-                SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
-                SupplierProduct.category.isnot(None),
-                SupplierProduct.category != "",
+        # v232: for supplier 8 fetch all candidates and aggregate AFTER
+        # overlay, so categories/counts come from the second catalog
+        # (and vanish entirely while it is down). Others keep SQL counts.
+        uncat_all = None
+        if supplier_id == _SUPPLIER8_ID:
+            _all_result = await session.execute(
+                select(SupplierProduct).where(
+                    SupplierProduct.supplier_id == supplier_id,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                )
             )
-        )
-        total_cats = int(total_cats_result.scalar() or 0)
-
-        uncat_count_result = await session.execute(
-            select(sa_func.count(SupplierProduct.id))
-            .where(
-                SupplierProduct.supplier_id == supplier_id,
-                SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
-                sa_or(
-                    SupplierProduct.category.is_(None),
-                    SupplierProduct.category == "",
-                ),
+            _overlaid = await _overlay_rows(session, _all_result.scalars().all())
+            _overlaid = [pr for pr in _overlaid
+                         if pr.is_visible and not pr.show_in_local]
+            _counts: dict[str, int] = {}
+            uncat_all = []
+            for pr in _overlaid:
+                if pr.category:
+                    _counts[pr.category] = _counts.get(pr.category, 0) + 1
+                else:
+                    uncat_all.append(pr)
+            all_cats = sorted(_counts.items(), key=lambda kv: kv[1], reverse=True)
+            total_cats = len(all_cats)
+            uncat_total = len(uncat_all)
+            uncat_all.sort(
+                key=lambda pr: (bool(pr.is_available), int(pr.stock or 0), pr.id),
+                reverse=True,
             )
-        )
-        uncat_total = int(uncat_count_result.scalar() or 0)
+        else:
+            total_cats, uncat_total, all_cats = await _sql_category_counts(session, supplier_id, sa_func, sa_or)
 
         # Dynamic limits
         if total_cats == 0:
@@ -158,25 +253,6 @@ async def _build_categories_kb(
         else:
             CATS_PER_PAGE = 30
             UNCAT_PER_PAGE = 15
-
-        # Fetch all categories (for pagination)
-        all_cats: list[tuple[str, int]] = []
-        if total_cats > 0:
-            cat_result = await session.execute(
-                select(
-                    SupplierProduct.category,
-                    sa_func.count(SupplierProduct.id).label("cnt"),
-                )
-                .where(
-                    SupplierProduct.supplier_id == supplier_id,
-                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
-                    SupplierProduct.category.isnot(None),
-                    SupplierProduct.category != "",
-                )
-                .group_by(SupplierProduct.category)
-                .order_by(sa_func.count(SupplierProduct.id).desc())
-            )
-            all_cats = [(r[0], r[1]) for r in cat_result if r[0]]
 
         # Paginate categories
         total_cat_pages = max(1, (len(all_cats) + CATS_PER_PAGE - 1) // CATS_PER_PAGE) if CATS_PER_PAGE > 0 else 1
@@ -199,25 +275,28 @@ async def _build_categories_kb(
             uncat_page = total_uncat_pages - 1
 
         uncat_offset = uncat_page * UNCAT_PER_PAGE
-        uncat_result = await session.execute(
-            select(SupplierProduct)
-            .where(
-                SupplierProduct.supplier_id == supplier_id,
-                SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
-                sa_or(
-                    SupplierProduct.category.is_(None),
-                    SupplierProduct.category == "",
-                ),
+        if uncat_all is not None:
+            uncat_products = uncat_all[uncat_offset:uncat_offset + UNCAT_PER_PAGE]
+        else:
+            uncat_result = await session.execute(
+                select(SupplierProduct)
+                .where(
+                    SupplierProduct.supplier_id == supplier_id,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                    sa_or(
+                        SupplierProduct.category.is_(None),
+                        SupplierProduct.category == "",
+                    ),
+                )
+                .order_by(
+                    SupplierProduct.is_available.desc(),
+                    SupplierProduct.stock.desc(),
+                    SupplierProduct.id.desc(),
+                )
+                .offset(uncat_offset)
+                .limit(UNCAT_PER_PAGE)
             )
-            .order_by(
-                SupplierProduct.is_available.desc(),
-                SupplierProduct.stock.desc(),
-                SupplierProduct.id.desc(),
-            )
-            .offset(uncat_offset)
-            .limit(UNCAT_PER_PAGE)
-        )
-        uncat_products = list(uncat_result.scalars().all())
+            uncat_products = await _overlay_rows(session, uncat_result.scalars().all())
 
     # ---- Build keyboard ----
     rows: list[list[InlineKeyboardButton]] = []
@@ -428,16 +507,31 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
         if supplier is None:
             return (" Supplier not found." if get_current_locale() == "en" else " المورد غير موجود."), InlineKeyboardMarkup(inline_keyboard=[])
 
-        result = await session.execute(
-            select(SupplierProduct)
-            .where(
-                SupplierProduct.supplier_id == supplier_id,
-                SupplierProduct.category == category,
-                SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+        # v232: supplier 8 fetches all candidates so a category change
+        # in the second catalog moves products in/out correctly (and a
+        # down second DB yields an empty category); others as before.
+        if supplier_id == _SUPPLIER8_ID:
+            result = await session.execute(
+                select(SupplierProduct).where(
+                    SupplierProduct.supplier_id == supplier_id,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                )
             )
-            .order_by(SupplierProduct.is_available.desc(), SupplierProduct.selling_price.asc())
-        )
-        products = list(result.scalars().all())
+        else:
+            result = await session.execute(
+                select(SupplierProduct)
+                .where(
+                    SupplierProduct.supplier_id == supplier_id,
+                    SupplierProduct.category == category,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                )
+                .order_by(SupplierProduct.is_available.desc(), SupplierProduct.selling_price.asc())
+            )
+        products = await _overlay_rows(session, result.scalars().all())
+        products = [pr for pr in products
+                    if pr.is_visible and not pr.show_in_local
+                    and pr.category == category]
+        products.sort(key=lambda pr: (not pr.is_available, _price_sort_key(pr)))
 
     if not products:
         text = NL.join([
@@ -572,6 +666,12 @@ async def supplier_product_detail_handler(call: CallbackQuery, state: FSMContext
     async with Database().session() as session:
         prod = await session.get(SupplierProduct, product_id)
         if prod is None or prod.supplier_id != supplier_id:
+            await call.answer(" Product not found." if get_current_locale() == "en" else " المنتج غير موجود.", show_alert=True)
+            return
+        # v232: display fields from the second catalog for supplier 8;
+        # None (hidden / second DB down) reads as not found.
+        prod = await _overlay_single(session, prod)
+        if prod is None:
             await call.answer(" Product not found." if get_current_locale() == "en" else " المنتج غير موجود.", show_alert=True)
             return
 
@@ -728,21 +828,42 @@ async def supplier_search_message_handler(message: Message, state: FSMContext) -
     from sqlalchemy import func as sa_func
 
     async with Database().session() as session:
-        result = await session.execute(
-            select(SupplierProduct)
-            .where(
-                SupplierProduct.supplier_id == supplier_id,
-                SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
-                sa_func.lower(SupplierProduct.name).like(f"%{query.lower()}%"),
+        # v232: supplier 8 searches the overlaid (second-catalog) names;
+        # others keep the SQL name search, then overlay for display.
+        if supplier_id == _SUPPLIER8_ID:
+            result = await session.execute(
+                select(SupplierProduct).where(
+                    SupplierProduct.supplier_id == supplier_id,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                )
             )
-            .order_by(
-                SupplierProduct.is_available.desc(),
-                SupplierProduct.stock.desc(),
-                SupplierProduct.selling_price.asc(),
+            products = await _overlay_rows(session, result.scalars().all())
+            _q = query.lower()
+            products = [pr for pr in products
+                        if pr.is_visible and not pr.show_in_local
+                        and _q in (pr.name or "").lower()]
+            products.sort(key=lambda pr: (not pr.is_available,
+                                          -int(pr.stock or 0),
+                                          _price_sort_key(pr)))
+            products = products[:30]
+        else:
+            result = await session.execute(
+                select(SupplierProduct)
+                .where(
+                    SupplierProduct.supplier_id == supplier_id,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                    sa_func.lower(SupplierProduct.name).like(f"%{query.lower()}%"),
+                )
+                .order_by(
+                    SupplierProduct.is_available.desc(),
+                    SupplierProduct.stock.desc(),
+                    SupplierProduct.selling_price.asc(),
+                )
+                .limit(30)
             )
-            .limit(30)
-        )
-        products = list(result.scalars().all())
+            products = await _overlay_rows(session, result.scalars().all())
+            products = [pr for pr in products
+                        if pr.is_visible and not pr.show_in_local]
 
     if not products:
         text = NL.join([

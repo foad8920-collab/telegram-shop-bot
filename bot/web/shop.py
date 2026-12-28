@@ -88,6 +88,10 @@ from bot.misc.services.txid_verify import (
     verify_binance_pay_txid,
     verify_tron_usdt_txid,
 )
+from bot.misc.services.supplier8_catalog import (
+    overlay_one as _s8_overlay_one,
+    overlay_products as _s8_overlay_products,
+)
 from bot.misc.services.monitoring_channel import (
     format_monitoring_post,
     send_monitoring_bg,
@@ -1272,7 +1276,9 @@ async def shop_catalog(request: Request):
                     if tokens:
                         moved_q = _apply_search_prefilter(
                             moved_q, SupplierProduct, tokens)
-                    for prod in _card_rows(await session.execute(moved_q)):
+                    for prod in await _s8_overlay_products(
+                            _card_rows(await session.execute(moved_q)),
+                            session):
                         cards.append(_supplier_card(
                             prod, rates, supplier_names.get(prod.supplier_id)))
 
@@ -1301,7 +1307,9 @@ async def shop_catalog(request: Request):
                     if tokens:
                         sup_q = _apply_search_prefilter(
                             sup_q, SupplierProduct, tokens)
-                    for prod in _card_rows(await session.execute(sup_q)):
+                    for prod in await _s8_overlay_products(
+                            _card_rows(await session.execute(sup_q)),
+                            session):
                         cards.append(_supplier_card(
                             prod, rates, supplier_names.get(prod.supplier_id)))
 
@@ -1361,7 +1369,8 @@ async def shop_catalog(request: Request):
                 ]
                 combined += [
                     _supplier_card(p, rates, supplier_names.get(p.supplier_id))
-                    for p in _card_rows(await session.execute(moved_q))
+                    for p in await _s8_overlay_products(
+                        _card_rows(await session.execute(moved_q)), session)
                 ]
                 await _renumber_server_cards(session, combined)
                 combined = _available_first(
@@ -1384,7 +1393,8 @@ async def shop_catalog(request: Request):
                         )
                         .limit(400)
                     )
-                    prods = _card_rows(await session.execute(prod_q))
+                    prods = await _s8_overlay_products(
+                        _card_rows(await session.execute(prod_q)), session)
                     # v153: front page shows a diverse mix, not the
                     # cheapest activation numbers. Round-robin by
                     # category, sms-* excluded from the front group.
@@ -1554,6 +1564,9 @@ async def shop_supplier_detail(request: Request):
             ui = await _site_ui_ctx(session)
             # Same check as supplier_products.py:505.
             if prod is None or prod.supplier_id != supplier_id:
+                return _not_found(request, "المنتج غير موجود.")
+            prod = await _s8_overlay_one(prod, session)
+            if prod is None:
                 return _not_found(request, "المنتج غير موجود.")
             sup = await session.get(Supplier, supplier_id)
             if sup is None or not sup.is_active:
@@ -1791,6 +1804,7 @@ async def shop_folders(request: Request):
                     session, supplier_id, _search_ids,
                     page - 1, PAGE_SIZE,
                     q="" if _name_matched else folder_q)
+                prods = await _s8_overlay_products(prods, session)
                 product_cards = [
                     c for c in (
                         _folder_product_card(p, rates, supplier_name)
@@ -2659,7 +2673,8 @@ async def _site_settings_dict(session, fresh=False):
          "announcement_text": "", "ticker_enabled": "1",
          "visitor_total": "0", "visitor_today": "0",
          "visitor_today_date": "", "visitor_show": "0", "hero_interval": "5",
-         "support_alert_bot_token": "", "support_alert_admin_id": "", "render_api_key": ""}
+         "support_alert_bot_token": "", "support_alert_admin_id": "", "render_api_key": "",
+         "supplier8_catalog_enabled": "0"}
     for name, value in rows:
         if name in d:
             d[name] = value if value is not None else ""
@@ -3028,6 +3043,9 @@ async def shop_settings_save(request: Request):
     maintenance_mode = "1" if "maintenance_enabled" in form else "0"
     ticker_enabled = "1" if "ticker_enabled" in form else "0"
     visitor_show = "1" if "visitor_show" in form else "0"
+    # v232: one-press rollback for supplier-8 catalog DB.
+    supplier8_catalog_enabled = (
+        "1" if "supplier8_catalog_enabled" in form else "0")
     maintenance_preset = (form.get("maintenance_preset") or "custom").strip()
     if maintenance_preset not in _MAINTENANCE_PRESET_TEXT:
         maintenance_preset = "custom"
@@ -3051,6 +3069,9 @@ async def shop_settings_save(request: Request):
         await _set_site_setting(session, "announcement_text", announcement_text)
         await _set_site_setting(session, "ticker_enabled", ticker_enabled)
         await _set_site_setting(session, "visitor_show", visitor_show)
+        await _set_site_setting(
+            session, "supplier8_catalog_enabled",
+            supplier8_catalog_enabled)
         _sbt = (form.get("support_alert_bot_token") or "").strip()
         if _sbt:
             await _set_site_setting(session, "support_alert_bot_token", _sbt)
@@ -4958,6 +4979,10 @@ async def shop_buy_supplier(request: Request):
             )).scalar_one_or_none()
             if product is None or product.supplier_id != supplier_id or not product.is_visible:
                 return _fail("not_found")
+            _primary_product = product
+            product = await _s8_overlay_one(product, session)
+            if product is None or not product.is_visible:
+                return _fail("not_found")
             _sup = await session.get(Supplier, supplier_id)
             if _sup is None or not _sup.is_active:
                 return _fail("unavailable")
@@ -4977,7 +5002,8 @@ async def shop_buy_supplier(request: Request):
             user.balance = balance - total
             session.add(Operations(user_id=tid, operation_value=-total))
             if not _is_smm_product(product) and not product.is_unlimited:
-                product.stock = max(0, int(product.stock or 0) - qty)
+                _primary_product.stock = max(
+                    0, int(_primary_product.stock or 0) - qty)
             order = SupplierOrder(
                 supplier_id=product.supplier_id,
                 user_id=tid,
@@ -5355,6 +5381,10 @@ async def shop_buy_supplier_txid(request: Request):
             )).scalar_one_or_none()
             if product is None or product.supplier_id != supplier_id or not product.is_visible:
                 return _fail("not_found")
+            _primary_product = product
+            product = await _s8_overlay_one(product, session)
+            if product is None or not product.is_visible:
+                return _fail("not_found")
             _sup = await session.get(Supplier, supplier_id)
             if _sup is None or not _sup.is_active:
                 return _fail("unavailable")
@@ -5414,6 +5444,10 @@ async def shop_buy_supplier_txid(request: Request):
             )).scalar_one_or_none()
             if product is None or product.supplier_id != supplier_id or not product.is_visible:
                 return _fail("not_found")
+            _primary_product = product
+            product = await _s8_overlay_one(product, session)
+            if product is None or not product.is_visible:
+                return _fail("not_found")
             _sup = await session.get(Supplier, supplier_id)
             if _sup is None or not _sup.is_active:
                 return _fail("unavailable")
@@ -5424,7 +5458,8 @@ async def shop_buy_supplier_txid(request: Request):
                 amount_usd=received_2dp, used_for="supplier_buy",
             ))
             if not _is_smm_product(product) and not product.is_unlimited:
-                product.stock = max(0, int(product.stock or 0) - qty)
+                _primary_product.stock = max(
+                    0, int(_primary_product.stock or 0) - qty)
             order = SupplierOrder(
                 supplier_id=product.supplier_id,
                 user_id=tid,
@@ -5735,6 +5770,9 @@ async def shop_buy_supplier_photo(request: Request):
                 select(SupplierProduct).where(SupplierProduct.id == product_id).with_for_update()
             )).scalar_one_or_none()
             if product is None or product.supplier_id != supplier_id or not product.is_visible:
+                return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
+            product = await _s8_overlay_one(product, session)
+            if product is None or not product.is_visible:
                 return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
             _sup = await session.get(Supplier, supplier_id)
             if _sup is None or not _sup.is_active:
@@ -7291,6 +7329,9 @@ async def _support_product_card(session, ref, rates):
     prod = await session.get(SupplierProduct, pid)
     if prod is None or prod.supplier_id != supplier_id:
         return None
+    prod = await _s8_overlay_one(prod, session)
+    if prod is None:
+        return None
     sup = await session.get(Supplier, supplier_id)
     card = _supplier_card(
         prod, rates,
@@ -7335,7 +7376,8 @@ async def _support_product_search(session, query, limit=20):
             select(Supplier.id, Supplier.display_name, Supplier.name)
             .where(Supplier.is_active == True))).all():  # noqa: E712
         sup_names[srow[0]] = srow[1] or srow[2]
-    for prod in _card_rows(await session.execute(sup_q)):
+    for prod in await _s8_overlay_products(
+            _card_rows(await session.execute(sup_q)), session):
         cards.append(_supplier_card(
             prod, rates, sup_names.get(prod.supplier_id)))
     cards = [c for c in cards
@@ -9059,7 +9101,18 @@ async def shop_settings_visibility_products(request: Request):
                 "FROM supplier_products "
                 f"WHERE {where} ORDER BY is_visible DESC, name "
                 f"LIMIT {limit * 4}"), params)).all()
-            for pid, sid, name, category, vis, avail, price, stock, is_new in rows:
+            _vis_rows = await _s8_overlay_products([
+                SimpleNamespace(
+                    id=r[0], supplier_id=r[1], name=r[2], category=r[3],
+                    is_visible=r[4], is_available=r[5],
+                    selling_price=r[6], stock=r[7], is_new=r[8])
+                for r in rows], session)
+            for _vr in _vis_rows:
+                pid, sid, name, category = (
+                    _vr.id, _vr.supplier_id, _vr.name, _vr.category)
+                vis, avail = _vr.is_visible, _vr.is_available
+                price, stock, is_new = (
+                    _vr.selling_price, _vr.stock, _vr.is_new)
                 keys = supplier_node_keys(sid, category)
                 if node_key and not q and node_key not in keys:
                     continue
