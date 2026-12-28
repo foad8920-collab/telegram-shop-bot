@@ -2070,6 +2070,10 @@ async def shop_auth_logout(request: Request):
     _monitor_site(auth, "سجّل خروج من الموقع")
     resp = RedirectResponse(url="/shop", status_code=302)
     resp.delete_cookie(_AUTH_COOKIE, path="/")
+    # v217: customer logout also ends the separate settings-admin session,
+    # so admin tools (e.g. offers composer) never stay visible to a guest.
+    resp.delete_cookie("shop_admin", path="/shop")
+    resp.delete_cookie("shop_admin", path="/")
     return resp
 
 # --- Shop login (email magic link + Google) -----------------------------------

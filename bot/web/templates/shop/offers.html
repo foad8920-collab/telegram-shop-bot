@@ -1,7 +1,7 @@
 {% extends "shop/base.html" %}
 {% block content %}
 <style>
-/* v216 offers channel. Mobile first, no pink, WhatsApp style. */
+/* v217 offers channel: inner scroll + folded admin composer. Mobile first, no pink. */
 .of-wrap { max-width:780px; margin:0 auto; width:100%; }
 .of { position:relative; height:min(80vh,740px); height:min(80dvh,740px); min-height:480px; --of-bg:#0b141a; --of-head:#16263f; --of-tx:#e9edef; --of-mut:#9db2c8; --of-in:#1d2f4d; --of-out:#005c4b; --of-bar:#0a1424; --of-pill:#1d2f4d; --of-accent:#00a884; --of-line:rgba(245,197,66,.28); --of-doodle:rgba(245,197,66,.05); --of-red:#e5484d; --of-amber:#f5c542; display:flex; flex-direction:column; border-radius:22px; overflow:hidden; border:1px solid var(--of-line); background:var(--of-bg); color:var(--of-tx); box-shadow:0 18px 45px rgba(0,0,0,.38); font-family:Cairo,system-ui,"Segoe UI",Tahoma,Arial,sans-serif; }
 [data-theme="light"] .of { --of-bg:#efeae2; --of-head:#ffffff; --of-tx:#111b21; --of-mut:#667781; --of-in:#ffffff; --of-out:#d9fdd3; --of-bar:#f0f2f5; --of-pill:#ffffff; --of-line:rgba(184,134,11,.35); --of-doodle:rgba(0,0,0,.05); }
@@ -48,8 +48,16 @@
 .of-empty { text-align:center; color:var(--of-mut); padding:44px 16px; line-height:2; font-size:15px; }
 .of-lock { flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:10px 12px; background:var(--of-bar); border-top:1px solid var(--of-line); font-size:12.5px; color:var(--of-mut); line-height:1.6; }
 .of-lock a { flex:0 0 auto; min-height:46px; display:grid; place-items:center; padding:4px 16px; border-radius:12px; background:#00a884; color:#fff; font-weight:900; text-decoration:none; font-size:13.5px; }
-.of-composer { flex:0 0 auto; background:var(--of-bar); border-top:1px solid var(--of-line); padding:10px; max-height:52vh; max-height:52dvh; overflow-y:auto; }
-.of-composer h3 { margin:0 0 8px; color:var(--of-amber); font-size:15px; }
+.of-adminbar { flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:10px 12px; background:var(--of-bar); border-top:1px solid var(--of-line); }
+.of-adminbar button { flex:1 1 auto; min-height:48px; border:0; border-radius:12px; background:#00a884; color:#fff; font:inherit; font-size:14.5px; font-weight:900; cursor:pointer; }
+.of-adminbar a { flex:0 0 auto; min-height:48px; display:grid; place-items:center; padding:4px 14px; border-radius:12px; border:1.5px solid var(--of-line); color:var(--of-amber); font-weight:900; text-decoration:none; font-size:13.5px; }
+.of-down { display:none; position:absolute; inset-inline-end:14px; bottom:86px; z-index:25; width:48px; height:48px; border-radius:50%; border:1px solid var(--of-line); background:var(--of-head); color:var(--of-tx); font-size:20px; font-weight:900; cursor:pointer; box-shadow:0 6px 18px rgba(0,0,0,.45); }
+.of-down.show { display:block; }
+.of-composer { display:none; position:absolute; inset-inline:0; bottom:0; z-index:30; background:var(--of-bar); border-top:2px solid var(--of-line); border-radius:20px 20px 0 0; padding:12px 12px 16px; max-height:calc(100% - 58px); overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; box-shadow:0 -14px 36px rgba(0,0,0,.5); }
+.of-composer.open { display:block; }
+.of-form-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+.of-composer h3 { flex:1; margin:0; color:var(--of-amber); font-size:15px; }
+.of-close { flex:0 0 46px; width:46px; height:46px; border-radius:12px; border:1.5px solid var(--of-line); background:transparent; color:var(--of-tx); font:inherit; font-size:18px; font-weight:900; cursor:pointer; }
 .of-composer textarea, .of-composer input[type="text"], .of-composer input[type="url"], .of-composer input[type="datetime-local"], .of-composer select { box-sizing:border-box; width:100%; min-height:46px; border:1.5px solid var(--of-line); border-radius:12px; background:var(--of-pill); color:var(--of-tx); font:inherit; font-size:14.5px; padding:9px 12px; margin-bottom:7px; }
 .of-composer textarea { resize:vertical; }
 .of-form-row { display:flex; gap:7px; flex-wrap:wrap; }
@@ -74,7 +82,8 @@
   .of { border-radius:18px; height:calc(100vh - 186px) !important; max-height:calc(100vh - 186px); min-height:0 !important; }
   .of-bub { max-width:94%; min-width:0; }
   .of-chat { padding:12px 8px 16px; }
-  .of-composer { max-height:58vh; max-height:58dvh; }
+  .of-composer { max-height:calc(100% - 54px); }
+  .of-down { bottom:82px; }
 }
 @media (prefers-reduced-motion:reduce) { .of * { transition:none !important; animation:none !important; } }
 </style>
@@ -171,9 +180,18 @@
     {% endfor %}
   </div>
 
+  <button type="button" class="of-down" id="ofDown" aria-label="النزول لأحدث عرض">⬇</button>
+
   {% if admin_mode %}
-  <form class="of-composer" id="ofForm">
-    <h3 id="ofFormTitle">📣 نشر عرض جديد</h3>
+  <div class="of-adminbar">
+    <button type="button" id="ofToggle" aria-expanded="false" aria-controls="ofForm">📣 نشر عرض جديد</button>
+    <a href="/shop/support">💬 الدعم الفني</a>
+  </div>
+  <form class="of-composer" id="ofForm" aria-hidden="true">
+    <div class="of-form-head">
+      <h3 id="ofFormTitle">📣 نشر عرض جديد</h3>
+      <button type="button" class="of-close" id="ofClose" aria-label="إغلاق نموذج النشر">✕</button>
+    </div>
     <input type="hidden" id="ofId" value="">
     <input type="hidden" id="ofRef" value="">
     <textarea id="ofBody" rows="3" maxlength="3000" placeholder="اكتب نص الإعلان… مثال: 🔥 عرض الأسبوع على جيمناي"></textarea>
@@ -248,13 +266,82 @@
     } else { fallback(); }
   }
 
-  // Highlighted shared offer, else land on the newest.
-  var hl = document.querySelector(".of-bub.hl");
-  if (hl) {
-    hl.scrollIntoView({block: "center"});
-  } else if (chat) {
-    chat.scrollTop = chat.scrollHeight;
+  // v217: pin frame like support v213 (plain px, old browsers too),
+  // offers scroll inside; header and bottom bar stay put.
+  function pinFrame() {
+    var root = document.getElementById("ofRoot");
+    if (!root) return;
+    if (window.innerWidth <= 600) {
+      var h = Math.max(320, window.innerHeight - 186);
+      root.style.height = h + "px";
+      root.style.maxHeight = h + "px";
+      root.style.minHeight = "0px";
+    } else {
+      root.style.height = ""; root.style.maxHeight = "";
+      root.style.minHeight = "";
+    }
   }
+  var downBtn = document.getElementById("ofDown");
+  var stickBottom = true;
+  function nearBottom() {
+    return !chat ||
+      chat.scrollHeight - chat.scrollTop - chat.clientHeight < 140;
+  }
+  function syncDownBtn() {
+    if (!downBtn) return;
+    var away = !nearBottom();
+    downBtn.className = "of-down" + (away ? " show" : "");
+    stickBottom = !away;
+  }
+  function scrollToNewest() {
+    if (!chat) return;
+    var rows = chat.querySelectorAll(".of-row");
+    var last = rows.length ? rows[rows.length - 1] : null;
+    if (last && last.offsetHeight > chat.clientHeight - 24) {
+      // Taller than the viewport: show its top, never clip the head.
+      chat.scrollTop = Math.max(0, last.offsetTop - chat.offsetTop - 12);
+    } else {
+      chat.scrollTop = chat.scrollHeight;
+    }
+    stickBottom = true;
+    syncDownBtn();
+  }
+  pinFrame();
+  var hl = document.querySelector(".of-bub.hl");
+  if (hl && chat) {
+    var hlRow = hl.closest(".of-row");
+    chat.scrollTop = Math.max(0, (hlRow ? hlRow.offsetTop : hl.offsetTop) - chat.offsetTop - 70);
+    syncDownBtn();
+  } else {
+    scrollToNewest();
+    if (window.requestAnimationFrame) {
+      window.requestAnimationFrame(scrollToNewest);
+    }
+    setTimeout(scrollToNewest, 80);
+    setTimeout(scrollToNewest, 350);
+  }
+  if (chat) {
+    chat.addEventListener("scroll", syncDownBtn);
+    chat.querySelectorAll("img").forEach(function (img) {
+      img.addEventListener("load", function () {
+        if (stickBottom && !hl) scrollToNewest();
+      });
+    });
+  }
+  if (downBtn) {
+    downBtn.addEventListener("click", scrollToNewest);
+  }
+  window.addEventListener("resize", function () {
+    var was = stickBottom;
+    pinFrame();
+    if (was && !hl) scrollToNewest(); else syncDownBtn();
+  });
+  window.addEventListener("orientationchange", function () {
+    setTimeout(function () {
+      pinFrame();
+      if (stickBottom && !hl) scrollToNewest();
+    }, 250);
+  });
 
   // Countdowns: hide the bubble when its time runs out.
   function tickCountdowns() {
@@ -414,6 +501,31 @@
   // --- Admin composer ---
   var form = document.getElementById("ofForm");
   var errEl = document.getElementById("ofErr");
+  var toggleBtn = document.getElementById("ofToggle");
+  function setComposer(open, focusBody) {
+    form.classList.toggle("open", !!open);
+    form.setAttribute("aria-hidden", open ? "false" : "true");
+    if (toggleBtn) {
+      toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+    if (open) {
+      form.scrollTop = 0;
+      if (focusBody) document.getElementById("ofBody").focus();
+    }
+  }
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", function () {
+      setComposer(!form.classList.contains("open"), true);
+    });
+  }
+  document.getElementById("ofClose").addEventListener("click", function () {
+    setComposer(false);
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && form.classList.contains("open")) {
+      setComposer(false);
+    }
+  });
   function showErr(msg) {
     errEl.textContent = msg || "";
     errEl.style.display = msg ? "block" : "none";
@@ -560,7 +672,10 @@
     document.getElementById("ofRemoveWrap").hidden = true;
     showErr("");
   }
-  document.getElementById("ofCancel").addEventListener("click", resetForm);
+  document.getElementById("ofCancel").addEventListener("click", function () {
+    resetForm();
+    setComposer(false);
+  });
 
   document.querySelectorAll("[data-edit]").forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -584,8 +699,7 @@
         "✏️ تعديل العرض #" + o.id;
       document.getElementById("ofSave").textContent = "حفظ التعديل";
       document.getElementById("ofCancel").hidden = false;
-      form.scrollIntoView({block: "nearest"});
-      document.getElementById("ofBody").focus();
+      setComposer(true, true);
     });
   });
 
