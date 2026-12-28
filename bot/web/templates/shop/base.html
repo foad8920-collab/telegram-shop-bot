@@ -730,49 +730,33 @@ document.addEventListener("error", function (e) {
 {% endif %}
 
 <style>
-/* v216: new-offers badge (guests included). */
+/* v221: offers badge, last-24h live offers (guests included). */
 .off-badge { display:inline-flex; align-items:center; justify-content:center; min-width:20px; height:20px; padding:0 5px; margin-inline-start:6px; border-radius:999px; background:#e5484d; color:#fff; font-size:12px; font-weight:900; line-height:1; vertical-align:middle; }
 .off-badge[hidden] { display:none!important; }
-.off-badge-nav { position:absolute; top:-7px; inset-inline-end:-13px; margin:0; min-width:18px; height:18px; font-size:11px; border:2px solid var(--card); }
+.off-badge-nav { position:absolute; top:-7px; inset-inline-end:-15px; margin:0; min-width:18px; height:18px; font-size:11px; border:2px solid var(--card); }
 </style>
 <script>
-/* v216: badge = visible offers newer than this browser last saw.
-   First visit only records the latest id (no fake badge). */
+/* v221: badge = live offers published in the last 24 hours.
+   Stays after visiting offers; full number, no cap. */
 (function () {
   var badges = document.querySelectorAll(".off-badge");
   if (!badges.length) return;
-  var inOffers = location.pathname === "/shop/offers";
-  function stored() {
-    try {
-      var v = localStorage.getItem("yemen-offers-seen-id");
-      return v === null ? null : (parseInt(v, 10) || 0);
-    } catch (e) { return null; }
-  }
-  function store(v) {
-    try { localStorage.setItem("yemen-offers-seen-id", String(v)); }
-    catch (e) {}
-  }
   function paint(n) {
     badges.forEach(function (b) {
       b.hidden = !n;
-      b.textContent = n > 99 ? "99+" : String(n);
+      b.textContent = String(n);
     });
   }
   function poll() {
     if (document.hidden) return;
-    var seen = stored();
-    fetch("/shop/offers/badge?since=" + (seen === null ? 0 : seen),
-          {credentials: "same-origin"})
+    fetch("/shop/offers/badge", {credentials: "same-origin"})
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (!d || !d.ok) return;
-        if (seen === null || inOffers) {
-          store(d.latest || 0); paint(0); return;
-        }
-        paint(d.new || 0);
+        paint(d.count || 0);
       }).catch(function () {});
   }
-  setTimeout(poll, 2500);
+  setTimeout(poll, 1200);
   setInterval(poll, 60000);
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) poll();

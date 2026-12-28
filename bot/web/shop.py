@@ -9671,26 +9671,22 @@ async def shop_offer_share(request: Request):
 
 
 async def shop_offers_badge(request: Request):
-    """GET new-offers count since the browser's last seen id."""
-    try:
-        since = max(0, int(request.query_params.get("since") or 0))
-    except (TypeError, ValueError):
-        since = 0
+    """GET v221 badge count: live offers effectively published in
+    the last 24 hours. Stays after visiting the offers page; an
+    offer drops out only when stopped/deleted/expired or a day
+    passes since its effective publish time (schedule time when
+    set, else creation time). Full number, no cap."""
     async with Database().session() as session:
         await _ensure_site_tables(session)
         row = (await session.execute(text(
-            "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM site_offers "
+            "SELECT COUNT(*) FROM site_offers "
             "WHERE status = 'published' "
             "AND (publish_at IS NULL OR publish_at <= now()) "
             "AND (expires_at IS NULL OR expires_at > now()) "
-            "AND id > :s"), {"s": since})).first()
-        latest_row = (await session.execute(text(
-            "SELECT COALESCE(MAX(id), 0) FROM site_offers "
-            "WHERE status = 'published' "
-            "AND (publish_at IS NULL OR publish_at <= now()) "
-            "AND (expires_at IS NULL OR expires_at > now())"))).first()
-    return JSONResponse({"ok": True, "new": int(row[0] or 0),
-                         "latest": int(latest_row[0] or 0)})
+            "AND COALESCE(publish_at, created_at) "
+            ">= now() - interval '24 hours'"))).first()
+    count = int(row[0] or 0)
+    return JSONResponse({"ok": True, "count": count, "new": count})
 
 
 async def shop_offer_image(request: Request):
