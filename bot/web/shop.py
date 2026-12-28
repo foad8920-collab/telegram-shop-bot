@@ -425,13 +425,16 @@ def _supplier_stock(prod):
     available = bool(prod.is_available) and (bool(prod.is_unlimited) or stock > 0)
     if not available:
         return {"state": "out", "badge": "غير متوفر", "ribbon": None,
-                "stock_text": "نفدت الكمية"}
+                "stock_text": "نفدت الكمية", "qty": stock,
+                "unlimited": bool(prod.is_unlimited)}
     if prod.is_unlimited:
         return {"state": "ok", "badge": "غير محدود", "ribbon": None,
-                "stock_text": "غير محدود"}
+                "stock_text": "غير محدود", "qty": None,
+                "unlimited": True}
     ribbon = "مخزون قليل" if stock <= LOW_STOCK_MAX else None
     return {"state": "low" if ribbon else "ok", "badge": f"المتوفر {stock}",
-            "ribbon": ribbon, "stock_text": f"المتوفر {stock}"}
+            "ribbon": ribbon, "stock_text": f"المتوفر {stock}",
+            "qty": stock, "unlimited": False}
 
 
 def _local_stock(qty):
@@ -439,10 +442,12 @@ def _local_stock(qty):
     qty = int(qty or 0)
     if qty <= 0:
         return {"state": "out", "badge": "غير متوفر", "ribbon": None,
-                "stock_text": "نفدت الكمية"}
+                "stock_text": "نفدت الكمية", "qty": qty,
+                "unlimited": False}
     ribbon = "مخزون قليل" if qty <= LOW_STOCK_MAX else None
     return {"state": "low" if ribbon else "ok", "badge": f"المتوفر {qty}",
-            "ribbon": ribbon, "stock_text": f"المتوفر {qty}"}
+            "ribbon": ribbon, "stock_text": f"المتوفر {qty}",
+            "qty": qty, "unlimited": False}
 
 
 # v73: brand logo fallback by product name when the supplier has no
@@ -2518,11 +2523,24 @@ async def _ensure_site_tables(session):
             "publish_at TIMESTAMPTZ, expires_at TIMESTAMPTZ, "
             "views BIGINT NOT NULL DEFAULT 0, "
             "buy_clicks BIGINT NOT NULL DEFAULT 0, "
+            "soldout_since TIMESTAMPTZ, "
+            "duration_hours INTEGER, "
             "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
             "updated_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
         await session.execute(text(
             "ALTER TABLE site_offers ADD COLUMN IF NOT EXISTS "
             "coupon_enabled INTEGER NOT NULL DEFAULT 1"))
+        # v230: when a live offer's product stock hit zero; the
+        # offer hides from customers and is deleted after 24h
+        # unless stock returns (see _offers_soldout_sweep).
+        await session.execute(text(
+            "ALTER TABLE site_offers ADD COLUMN IF NOT EXISTS "
+            "soldout_since TIMESTAMPTZ"))
+        # v230: quick offer duration (24/48/168h from publish
+        # moment; NULL = manual/no expiry as before).
+        await session.execute(text(
+            "ALTER TABLE site_offers ADD COLUMN IF NOT EXISTS "
+            "duration_hours INTEGER"))
         await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_offer_reactions "
             "(offer_id BIGINT NOT NULL, visitor_key TEXT NOT NULL, "
@@ -7201,7 +7219,32 @@ def _parse_product_ref(ref):
     return None
 
 
+def _stock_label(available, qty, unlimited):
+    """v230: smart quantity badge for offer cards. Exact remaining
+    count only when it is a real limited stock and small enough to
+    matter (<=100); <=10 gets urgency. Unlimited/unknown/huge stock
+    shows plain available -- never an invented number."""
+    if not available:
+        return "⛔ نفدت الكمية" if qty == 0 else "⛔ غير متوفر حالياً"
+    if unlimited or qty is None:
+        return "✅ متوفر"
+    try:
+        qty = int(qty)
+    except (TypeError, ValueError):
+        return "✅ متوفر"
+    if qty <= 0:
+        return "⛔ نفدت الكمية"
+    if qty <= 10:
+        return f"🔥 باقي {qty} فقط"
+    if qty <= 100:
+        return f"✅ متوفر · باقي {qty}"
+    return "✅ متوفر"
+
+
 def _support_card_payload(card, available):
+    stock = card.get("stock") or {}
+    qty = stock.get("qty")
+    unlimited = bool(stock.get("unlimited"))
     return {
         "ref": (f"local:{card['id']}" if card["kind"] == "local"
                 else f"supplier:{card['supplier_id']}:{card['id']}"),
@@ -7216,6 +7259,11 @@ def _support_card_payload(card, available):
         "image_url": card.get("image_url"),
         "prices": card["prices"], "url": card["url"],
         "available": bool(available),
+        # v230: live quantity for the offers badge (real stock only).
+        "stock_qty": qty, "stock_unlimited": unlimited,
+        "stock_low": bool(available and not unlimited
+                          and isinstance(qty, int) and 0 < qty <= 10),
+        "stock_label": _stock_label(bool(available), qty, unlimited),
     }
 
 
@@ -9539,6 +9587,27 @@ def _offer_parse_dt(raw):
     return dt.astimezone(timezone.utc)
 
 
+_OFFER_DURATIONS = (0, 24, 48, 168)
+
+
+def _offer_duration_expiry(duration_hours, publish_at, status,
+                           now=None):
+    """Expiry for a quick duration, counted from the publish
+    moment: scheduled -> its publish time, immediate -> now.
+    A draft with no schedule gets no expiry yet; publishing it
+    later starts the clock then. 0/None = no expiry."""
+    if not duration_hours:
+        return None
+    now = now or datetime.now(timezone.utc)
+    if publish_at is not None and publish_at > now:
+        base = publish_at
+    elif status == "draft":
+        return None
+    else:
+        base = now
+    return base + timedelta(hours=int(duration_hours))
+
+
 def _offer_visible(status, publish_at, expires_at, now=None):
     now = now or datetime.now(timezone.utc)
     if status != "published":
@@ -9558,6 +9627,96 @@ def _offer_visible(status, publish_at, expires_at, now=None):
     return True
 
 
+_SOLDOUT_GRACE = timedelta(hours=24)
+
+
+def _card_sold_out(card):
+    """True only for a real zero stock (not unlimited, not a
+    product merely hidden/stopped with stock left)."""
+    return bool(card and not card.get("stock_unlimited")
+                and card.get("stock_qty") == 0)
+
+
+def _soldout_decision(sold_out, soldout_since, now):
+    """Pure grace-clock decision for one live offer.
+
+    Returns (action, since, hours_left): action is 'clear' (stock
+    back / not sold out), 'start' (first seen sold out now),
+    'wait' (inside the 24h grace) or 'delete' (grace over)."""
+    if not sold_out:
+        return ("clear", None, None)
+    since = soldout_since
+    if since is None:
+        return ("start", now, 24)
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    left = (_SOLDOUT_GRACE - (now - since)).total_seconds()
+    if left <= 0:
+        return ("delete", since, 0)
+    return ("wait", since, int(-(-left // 3600)))
+
+
+def _soldout_badge(hours_left):
+    return ("⛔ نفدت الكمية — يُحذف خلال %d ساعة "
+            "إن لم يُضف مخزون" % int(hours_left or 0))
+
+
+async def _offers_soldout_sweep(session, rates, cards, now=None):
+    """v230: a live offer whose product stock is zero stops
+    working at once -- hidden from customers/guests, admin sees
+    it with a countdown badge. Stock back within 24h revives it
+    automatically; still zero after 24h deletes the offer for
+    real. Runs on the offers page open and on the badge poll
+    (every minute from any page), so no background task; with
+    zero traffic the delete lands on the first check after the
+    grace. Draft/scheduled/expired/product-less offers never
+    start (or keep) the clock. Returns {offer_id: hours_left}
+    for offers currently sold out inside the grace."""
+    now = now or datetime.now(timezone.utc)
+    rows = (await session.execute(text(
+        "SELECT id, product_ref, status, publish_at, expires_at, "
+        "soldout_since FROM site_offers "
+        "WHERE product_ref <> '' OR soldout_since IS NOT NULL"
+    ))).all()
+    sold_out = {}
+    changed = False
+    for r in rows:
+        oid, ref = int(r[0]), r[1] or ""
+        live = bool(ref) and _offer_visible(r[2], r[3], r[4], now)
+        card = None
+        if live:
+            if ref not in cards:
+                cards[ref] = await _support_product_card(
+                    session, ref, rates)
+            card = cards.get(ref)
+        action, since, hours = _soldout_decision(
+            live and _card_sold_out(card), r[5], now)
+        if action == "delete":
+            for tbl in ("site_offer_reactions",
+                        "site_offer_views", "site_offers"):
+                col = "id" if tbl == "site_offers" else "offer_id"
+                await session.execute(text(
+                    "DELETE FROM %s WHERE %s = :i" % (tbl, col)),
+                    {"i": oid})
+            changed = True
+        elif action == "start":
+            await session.execute(text(
+                "UPDATE site_offers SET soldout_since = :t "
+                "WHERE id = :i"), {"t": since, "i": oid})
+            sold_out[oid] = hours
+            changed = True
+        elif action == "wait":
+            sold_out[oid] = hours
+        elif r[5] is not None:  # clear: stock back / not live
+            await session.execute(text(
+                "UPDATE site_offers SET soldout_since = NULL "
+                "WHERE id = :i"), {"i": oid})
+            changed = True
+    if changed:
+        await session.commit()
+    return sold_out
+
+
 def _offer_visitor_key(request, auth):
     if auth is not None:
         return "u:%s" % int(auth["telegram_id"])
@@ -9571,10 +9730,15 @@ def _offer_visitor_key(request, auth):
 
 async def _offers_rows(session, admin, visitor_key):
     rates = await _cached_rates()
+    cards = {}
+    # v230: sold-out offers hide from customers immediately and
+    # are deleted after the 24h grace (admin keeps seeing them).
+    sold_out = await _offers_soldout_sweep(session, rates, cards)
     rows = (await session.execute(text(
         "SELECT id, body, image_mime, product_ref, coupon, status, "
         "is_pinned, publish_at, expires_at, views, buy_clicks, "
-        "created_at, (image IS NOT NULL), coupon_enabled "
+        "created_at, (image IS NOT NULL), coupon_enabled, "
+        "duration_hours "
         "FROM site_offers "
         "ORDER BY is_pinned DESC, "
         "COALESCE(publish_at, created_at) ASC, id ASC "
@@ -9591,9 +9755,10 @@ async def _offers_rows(session, admin, visitor_key):
             "WHERE visitor_key = :v"), {"v": visitor_key})).all():
         mine.add((int(r[0]), r[1]))
     offers = []
-    cards = {}
     for r in rows:
-        visible = _offer_visible(r[5], r[7], r[8], now)
+        is_sold_out = int(r[0]) in sold_out
+        visible = (_offer_visible(r[5], r[7], r[8], now)
+                   and not is_sold_out)
         if not visible and not admin:
             continue
         ref = r[3] or ""
@@ -9625,6 +9790,7 @@ async def _offers_rows(session, admin, visitor_key):
                               .strftime("%Y-%m-%dT%H:%M")
                               if r[8] else ""),
             "expires_epoch": (int(r[8].timestamp()) if r[8] else 0),
+            "duration_hours": (int(r[14]) if r[14] else 0),
             "views": int(r[9] or 0), "buy_clicks": int(r[10] or 0),
             "created_at": r[11], "time": _fmt_dt(r[11]),
             "visible": visible,
@@ -9632,6 +9798,10 @@ async def _offers_rows(session, admin, visitor_key):
                               and not visible
                               and (r[8] is None or r[8] > now)),
             "expired": bool(r[8] and r[8] <= now),
+            "sold_out": is_sold_out,
+            "soldout_hours_left": sold_out.get(int(r[0])),
+            "soldout_badge": (_soldout_badge(sold_out[int(r[0])])
+                              if is_sold_out else ""),
             "hearts": counts.get("heart", 0),
             "fires": counts.get("fire", 0),
             "my_heart": (int(r[0]), "heart") in mine,
@@ -9714,9 +9884,14 @@ async def shop_offers_badge(request: Request):
     set, else creation time). Full number, no cap."""
     async with Database().session() as session:
         await _ensure_site_tables(session)
+        # v230: the badge poll is also the sold-out clock check;
+        # a sold-out offer never counts toward the badge number.
+        await _offers_soldout_sweep(
+            session, await _cached_rates(), {})
         row = (await session.execute(text(
             "SELECT COUNT(*) FROM site_offers "
             "WHERE status = 'published' "
+            "AND soldout_since IS NULL "
             "AND (publish_at IS NULL OR publish_at <= now()) "
             "AND (expires_at IS NULL OR expires_at > now()) "
             "AND COALESCE(publish_at, created_at) "
@@ -9731,11 +9906,13 @@ async def shop_offer_image(request: Request):
         await _ensure_site_tables(session)
         row = (await session.execute(text(
             "SELECT image, image_mime, status, publish_at, "
-            "expires_at FROM site_offers WHERE id = :i"),
+            "expires_at, soldout_since FROM site_offers "
+            "WHERE id = :i"),
             {"i": offer_id})).first()
     if row is None or row[0] is None:
         return Response("Not found", status_code=404)
-    if not _offer_visible(row[2], row[3], row[4]) \
+    if (not _offer_visible(row[2], row[3], row[4])
+            or row[5] is not None) \
             and not await _is_shop_admin_async(request):
         return Response("Not found", status_code=404)
     return Response(bytes(row[0]),
@@ -9763,9 +9940,11 @@ async def shop_offer_react(request: Request):
     async with Database().session() as session:
         await _ensure_site_tables(session)
         row = (await session.execute(text(
-            "SELECT status, publish_at, expires_at FROM site_offers "
-            "WHERE id = :i"), {"i": offer_id})).first()
-        if row is None or not _offer_visible(row[0], row[1], row[2]):
+            "SELECT status, publish_at, expires_at, soldout_since "
+            "FROM site_offers WHERE id = :i"),
+            {"i": offer_id})).first()
+        if row is None or row[3] is not None \
+                or not _offer_visible(row[0], row[1], row[2]):
             return JSONResponse({"ok": False}, status_code=404)
         deleted = (await session.execute(text(
             "DELETE FROM site_offer_reactions WHERE offer_id = :o "
@@ -9804,7 +9983,8 @@ async def shop_offer_click(request: Request):
             await _ensure_site_tables(session)
             await session.execute(text(
                 "UPDATE site_offers SET buy_clicks = buy_clicks + 1 "
-                "WHERE id = :o AND status = 'published'"),
+                "WHERE id = :o AND status = 'published' "
+                "AND soldout_since IS NULL"),
                 {"o": offer_id})
             await session.commit()
     return JSONResponse({"ok": True})
@@ -9913,8 +10093,25 @@ async def shop_offers_admin_save(request: Request):
     is_pinned = 1 if str(form.get("is_pinned") or "") == "1" else 0
     publish_raw = str(form.get("publish_at") or "").strip()
     expires_raw = str(form.get("expires_at") or "").strip()
+    duration_raw = str(form.get("duration_hours") or "").strip()
     publish_at = _offer_parse_dt(publish_raw)
     expires_at = _offer_parse_dt(expires_raw)
+    duration_hours = None
+    if duration_raw:
+        try:
+            duration_hours = int(duration_raw)
+        except ValueError:
+            duration_hours = -1
+        if duration_hours not in _OFFER_DURATIONS:
+            return JSONResponse(
+                {"ok": False,
+                 "error": "مدة العرض غير صالحة، اختر 24 أو 48 "
+                          "ساعة أو أسبوعاً أو بدون انتهاء."},
+                status_code=400)
+        # Quick duration wins over the manual field and counts
+        # from the actual publish moment (scheduled time if set).
+        expires_at = _offer_duration_expiry(
+            duration_hours, publish_at, status)
     if publish_raw and publish_at is None:
         return JSONResponse(
             {"ok": False,
@@ -9970,7 +10167,8 @@ async def shop_offers_admin_save(request: Request):
             status_code=400)
     params = {"b": body, "ref": ref, "c": coupon,
               "ce": coupon_enabled, "st": status,
-              "pin": is_pinned, "pub": publish_at, "exp": expires_at}
+              "pin": is_pinned, "pub": publish_at, "exp": expires_at,
+              "dur": duration_hours}
     async with Database().session() as session:
         await _ensure_site_tables(session)
         if ref:
@@ -10021,8 +10219,9 @@ async def shop_offers_admin_save(request: Request):
                 "product_ref = :ref, coupon = :c, "
                 "coupon_enabled = :ce, status = :st, "
                 "is_pinned = :pin, publish_at = :pub, "
-                "expires_at = :exp, updated_at = now() "
-                "WHERE id = :i"), params)
+                "expires_at = :exp, duration_hours = :dur, "
+                "soldout_since = NULL, "
+                "updated_at = now() WHERE id = :i"), params)
             if image_data is not None:
                 await session.execute(text(
                     "UPDATE site_offers SET image = :img, "
@@ -10039,9 +10238,9 @@ async def shop_offers_admin_save(request: Request):
         row = (await session.execute(text(
             "INSERT INTO site_offers (body, image, image_mime, "
             "product_ref, coupon, coupon_enabled, status, "
-            "is_pinned, publish_at, expires_at) VALUES "
-            "(:b, :img, :mime, :ref, :c, :ce, :st, "
-            ":pin, :pub, :exp) RETURNING id"),
+            "is_pinned, publish_at, expires_at, duration_hours) "
+            "VALUES (:b, :img, :mime, :ref, :c, :ce, :st, "
+            ":pin, :pub, :exp, :dur) RETURNING id"),
             {**params, "img": image_data,
              "mime": image_mime})).first()
         await session.commit()
@@ -10078,9 +10277,11 @@ async def shop_offers_admin_action(request: Request):
             row = (await session.execute(text(
                 "INSERT INTO site_offers (body, image, image_mime, "
                 "product_ref, coupon, coupon_enabled, status, "
-                "is_pinned, publish_at, expires_at) "
+                "is_pinned, publish_at, expires_at, "
+                "duration_hours) "
                 "SELECT body, image, image_mime, product_ref, "
-                "coupon, coupon_enabled, 'draft', 0, NULL, NULL "
+                "coupon, coupon_enabled, 'draft', 0, NULL, NULL, "
+                "duration_hours "
                 "FROM site_offers "
                 "WHERE id = :i RETURNING id"),
                 {"i": offer_id})).first()
@@ -10104,7 +10305,12 @@ async def shop_offers_admin_action(request: Request):
                 "UPDATE site_offers SET status = :st, "
                 "publish_at = CASE WHEN :st = 'published' "
                 "THEN NULL ELSE publish_at END, "
-                "updated_at = now() WHERE id = :i"),
+                "expires_at = CASE WHEN :st = 'published' "
+                "AND duration_hours > 0 THEN now() + "
+                "(duration_hours || ' hours')::interval "
+                "ELSE expires_at END, "
+                "soldout_since = NULL, updated_at = now() "
+                "WHERE id = :i"),
                 {"st": "published" if action == "publish"
                  else "draft", "i": offer_id})
         await session.commit()

@@ -1,7 +1,7 @@
 {% extends "shop/base.html" %}
 {% block content %}
 <style>
-/* v229: small offer cards in a grid; tap opens the full offer sheet. Mobile first, no pink. */
+/* v230: floating close + live quantity badge. v229: small offer cards in a grid; tap opens the full offer sheet. Mobile first, no pink. */
 .of-wrap { max-width:780px; margin:0 auto; width:100%; }
 .of { position:relative; height:min(80vh,740px); height:min(80dvh,740px); min-height:480px; --of-bg:#0b141a; --of-head:#16263f; --of-tx:#e9edef; --of-mut:#9db2c8; --of-in:#1d2f4d; --of-out:#005c4b; --of-bar:#0a1424; --of-pill:#1d2f4d; --of-accent:#00a884; --of-line:rgba(245,197,66,.28); --of-doodle:rgba(245,197,66,.05); --of-red:#e5484d; --of-amber:#f5c542; display:flex; flex-direction:column; border:0; background:transparent; color:var(--of-tx); box-shadow:none; font-family:Cairo,system-ui,"Segoe UI",Tahoma,Arial,sans-serif; }
 [data-theme="light"] .of { --of-bg:#efeae2; --of-head:#ffffff; --of-tx:#111b21; --of-mut:#667781; --of-in:#ffffff; --of-out:#d9fdd3; --of-bar:#f0f2f5; --of-pill:#ffffff; --of-line:rgba(184,134,11,.35); --of-doodle:rgba(0,0,0,.05); }
@@ -31,6 +31,8 @@
 .of-img { width:100%; max-height:320px; object-fit:contain; background:rgba(255,255,255,.06); border-radius:10px; margin-bottom:8px; display:block; }
 .of-state { display:inline-block; font-size:11.5px; font-weight:900; color:var(--of-amber); border:1px solid rgba(245,197,66,.5); border-radius:999px; padding:1px 10px; margin:0; white-space:nowrap; }
 .of-state.pin { background:#f5c542; border-color:#f5c542; color:#231a00; }
+.of-state.soldout { color:#ff9a9e; border-color:rgba(229,72,77,.65); background:rgba(229,72,77,.14); white-space:normal; line-height:1.6; text-align:center; }
+[data-theme="light"] .of-state.soldout { color:#b42318; }
 .of-text { white-space:pre-line; overflow-wrap:anywhere; }
 .of-prod { margin-top:8px; background:rgba(0,0,0,.18); border:1px solid var(--of-line); border-radius:12px; padding:10px; }
 .of-prod-img { width:100%; max-height:150px; object-fit:contain; background:rgba(255,255,255,.06); border-radius:9px; margin-bottom:7px; display:block; }
@@ -86,7 +88,14 @@
 .of-watch { margin-top:auto; width:100%; min-height:44px; border:0; border-radius:11px; background:linear-gradient(135deg,#f5c542,#e0a800); color:#231a00; font:inherit; font-size:14px; font-weight:900; cursor:pointer; padding:4px; }
 .of-sheet { display:none; position:absolute; inset:0; z-index:40; overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; margin:0; }
 .of-sheet.open { display:block; }
-.of-sheet-close { flex:0 0 46px; width:46px; height:46px; margin-inline-start:auto; border-radius:12px; border:1.5px solid var(--of-line); background:transparent; color:var(--of-tx); font:inherit; font-size:18px; font-weight:900; cursor:pointer; }
+.of-sheet-close { position:-webkit-sticky; position:sticky; top:10px; z-index:60; display:block; width:48px; height:48px; margin-top:10px; margin-inline-start:auto; margin-inline-end:10px; margin-bottom:-58px; border-radius:50%; border:1.5px solid var(--of-amber); background:var(--of-head); color:var(--of-tx); font:inherit; font-size:19px; font-weight:900; cursor:pointer; box-shadow:0 8px 22px rgba(0,0,0,.55); }
+.of-sheet-close:active { transform:scale(.94); }
+.of-sheet .of-card-head { padding-inline-end:68px; }
+.of-qty { display:inline-flex; align-items:center; gap:4px; margin-top:8px; font-size:12.5px; font-weight:900; color:#00a884; border:1px solid rgba(0,168,132,.55); background:rgba(0,168,132,.10); border-radius:999px; padding:3px 12px; white-space:nowrap; }
+.of-qty.low { color:var(--of-amber); border-color:rgba(245,197,66,.65); background:rgba(245,197,66,.13); }
+.of-qty.out { color:#ff9a9e; border-color:rgba(229,72,77,.55); background:rgba(229,72,77,.12); }
+[data-theme="light"] .of-qty.out { color:#b42318; }
+.of-mini-qty { align-self:flex-start; margin-top:0; font-size:11.5px; padding:2px 10px; }
 .of-composer { display:none; position:absolute; inset-inline:0; bottom:0; z-index:50; background:var(--of-bar); border:2px solid var(--of-line); border-radius:20px; padding:12px 12px 16px; max-height:calc(100% - 58px); overflow-y:auto; overflow-x:clip; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; box-shadow:0 -14px 36px rgba(0,0,0,.5); }
 .of-composer.open { display:block; }
 .of-form-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
@@ -102,6 +111,10 @@
 .of-form-btns button, .of-form-btns label { flex:1 1 30%; min-height:48px; display:grid; place-items:center; border-radius:12px; font:inherit; font-weight:900; font-size:13.5px; cursor:pointer; text-align:center; padding:4px; }
 .of-publish { border:0; background:#00a884; color:#fff; }
 .of-ghost { border:1.5px solid var(--of-line); background:transparent; color:var(--of-amber); }
+.of-dur { display:flex; gap:7px; flex-wrap:wrap; margin-bottom:7px; }
+.of-dur button { flex:1 1 21%; min-height:48px; border-radius:12px; border:1.5px solid var(--of-line); background:var(--of-pill); color:var(--of-tx); font:inherit; font-weight:900; font-size:13.5px; cursor:pointer; padding:4px; }
+.of-dur button.on { background:#00a884; border-color:#00a884; color:#fff; }
+.of-dur-note { font-size:12.5px; font-weight:800; color:var(--of-mut); margin:0 0 7px; line-height:1.7; }
 .of-err { display:none; color:#ff9a9e; background:rgba(229,72,77,.14); border:1.5px solid rgba(229,72,77,.55); border-radius:11px; padding:9px 11px; font-weight:900; font-size:13.5px; line-height:1.7; margin:8px 0 0; }
 [data-theme="light"] .of-err { color:#b42318; }
 .of-avail { display:inline-block; font-size:11px; font-weight:900; color:#00a884; border:1px solid rgba(0,168,132,.55); border-radius:999px; padding:0 8px; margin-inline-start:6px; white-space:nowrap; }
@@ -157,7 +170,7 @@
     {% endif %}
     {% if offers %}
     <div class="of-grid" id="ofGrid">
-    {% for o in offers %}
+    {% for o in offers %}{% if admin_mode or not o.sold_out %}
       <article class="of-mini{% if not o.visible %} hidden-state{% endif %}{% if highlight == o.id %} hl{% endif %}" data-open="{{ o.id }}" tabindex="0" role="button" aria-label="شاهد العرض">
         {% if o.has_image %}<img class="of-mini-img" src="/shop/offers/img/{{ o.id }}" alt="" loading="lazy" onerror="this.style.display='none'">
         {% elif o.product and o.product.image_url %}<img class="of-mini-img" src="{{ o.product.image_url }}" alt="" loading="lazy" onerror="this.style.display='none'">
@@ -169,6 +182,7 @@
             {% if admin_mode and o.status == "draft" %}<span class="of-state">📝 مسودة</span>{% endif %}
             {% if admin_mode and o.scheduled %}<span class="of-state">⏰ مجدول</span>{% endif %}
             {% if admin_mode and o.expired %}<span class="of-state">⌛ منتهي</span>{% endif %}
+            {% if admin_mode and o.sold_out %}<span class="of-state soldout">{{ o.soldout_badge }}</span>{% endif %}
           </div>
           <div class="of-mini-name">{% if o.product %}{{ o.product.name }}{% elif o.body %}{{ o.body | truncate(70, true) }}{% else %}عرض من منصة اليمن{% endif %}</div>
           {% if o.product %}
@@ -177,21 +191,22 @@
             {% if o.product.prices.yer %}<span>🇾🇪 {{ o.product.prices.yer }}</span>{% endif %}
             {% if o.product.prices.sar %}<span>🇸🇦 {{ o.product.prices.sar }}</span>{% endif %}
           </div>
-          {% if not o.product.available %}<div class="of-mini-count">⛔ نفدت الكمية حالياً</div>{% endif %}
+          <div class="of-qty of-mini-qty{% if o.product.stock_low %} low{% elif not o.product.available %} out{% endif %}">{{ o.product.stock_label or ("✅ متوفر" if o.product.available else "⛔ نفدت الكمية") }}</div>
           {% endif %}
           {% if o.coupon and o.coupon_enabled %}<div class="of-mini-count">🎟️ فيه كوبون خصم</div>{% endif %}
-          {% if o.expires_epoch and o.visible %}<div class="of-mini-count">⏳ عرض لفترة محدودة</div>{% endif %}
+          {% if o.expires_epoch and o.visible %}<div class="of-mini-count" data-countdown="{{ o.expires_epoch }}" data-mini="1">⏳ ينتهي قريباً</div>{% endif %}
           <div class="of-mini-meta">{% if o.time %}{{ o.time }} · {% endif %}❤️ {{ o.hearts }} · 🔥 {{ o.fires }}</div>
           <button type="button" class="of-watch" data-open="{{ o.id }}">👀 شاهد العرض</button>
         </div>
       </article>
-    {% endfor %}
+    {% endif %}{% endfor %}
     </div>
     {% endif %}
   </div>
 
-    {% for o in offers %}
+    {% for o in offers %}{% if admin_mode or not o.sold_out %}
     <section class="of-row of-frame of-sheet{% if not o.visible %} hidden-state{% endif %}{% if highlight == o.id %} hl{% endif %}" id="offer-{{ o.id }}" data-offer="{{ o.id }}">
+        <button type="button" class="of-sheet-close" data-close="{{ o.id }}" aria-label="إغلاق العرض">✕</button>
         <div class="of-card-head">
           <div class="of-ava">📣</div>
           <div style="min-width:0;flex:1">
@@ -200,9 +215,9 @@
           {% if admin_mode and o.status == "draft" %}<span class="of-state">📝 مسودة — لا يراها العملاء</span>{% endif %}
           {% if admin_mode and o.scheduled %}<span class="of-state">⏰ مجدول — لم يحن وقته</span>{% endif %}
           {% if admin_mode and o.expired %}<span class="of-state">⌛ منتهي — مخفي عن العملاء</span>{% endif %}
+          {% if admin_mode and o.sold_out %}<span class="of-state soldout">{{ o.soldout_badge }}</span>{% endif %}
           {% if o.time %}<div class="of-card-time">{{ o.time }}</div>{% endif %}
           </div>
-          <button type="button" class="of-sheet-close" data-close="{{ o.id }}" aria-label="إغلاق العرض">✕</button>
         </div>
         <div class="of-card-body"><div class="of-msg">
         {% if o.has_image %}<img class="of-img" src="/shop/offers/img/{{ o.id }}" alt="صورة العرض" loading="lazy" onerror="this.style.display='none'">{% endif %}
@@ -219,7 +234,7 @@
               {% if o.product.prices.yer %}<span>🇾🇪 {{ o.product.prices.yer }}</span>{% endif %}
               {% if o.product.prices.sar %}<span>🇸🇦 {{ o.product.prices.sar }}</span>{% endif %}
             </div>
-            {% if not o.product.available %}<div class="of-out">نفدت الكمية حالياً</div>{% endif %}
+            <div class="of-qty{% if o.product.stock_low %} low{% elif not o.product.available %} out{% endif %}">{{ o.product.stock_label or ("✅ متوفر" if o.product.available else "⛔ نفدت الكمية") }}</div>
             <div class="of-btns">
               {% if not o.product.available %}
               <span class="of-buy off" aria-disabled="true">🛒 شراء الآن</span>
@@ -267,11 +282,11 @@
           {% endif %}
           <button type="button" class="danger" data-action="delete" data-id="{{ o.id }}">🗑️ حذف</button>
         </div>
-        <script type="application/json" data-offer-json="{{ o.id }}">{{ {"id": o.id, "body": o.body, "product_ref": o.product_ref, "product_name": o.product_name, "product_supplier": o.product_supplier, "product_category": o.product_category, "product_price": o.product_price, "product_available": o.product_available, "coupon": o.coupon, "coupon_enabled": o.coupon_enabled, "status": o.status, "is_pinned": o.is_pinned, "publish_local": o.publish_local, "expires_local": o.expires_local} | tojson }}</script>
+        <script type="application/json" data-offer-json="{{ o.id }}">{{ {"id": o.id, "body": o.body, "product_ref": o.product_ref, "product_name": o.product_name, "product_supplier": o.product_supplier, "product_category": o.product_category, "product_price": o.product_price, "product_available": o.product_available, "coupon": o.coupon, "coupon_enabled": o.coupon_enabled, "status": o.status, "is_pinned": o.is_pinned, "publish_local": o.publish_local, "expires_local": o.expires_local, "expires_epoch": o.expires_epoch, "duration_hours": o.duration_hours} | tojson }}</script>
         {% endif %}
         </div></div>
     </section>
-    {% endfor %}
+    {% endif %}{% endfor %}
 
   <button type="button" class="of-down" id="ofDown" aria-label="النزول لأحدث عرض">⬇</button>
 
@@ -303,6 +318,15 @@
         <option value="draft">📝 مسودة</option>
       </select>
     </div>
+    <div style="font-size:12.5px;font-weight:800;margin-bottom:5px">⏰ مدة العرض من وقت النشر</div>
+    <div class="of-dur" id="ofDur">
+      <button type="button" data-dur="24">⏰ 24 ساعة</button>
+      <button type="button" data-dur="48">⏰ 48 ساعة</button>
+      <button type="button" data-dur="168">أسبوع</button>
+      <button type="button" data-dur="0">بدون انتهاء</button>
+    </div>
+    <p class="of-dur-note" id="ofDurNote"></p>
+    <input type="hidden" id="ofDuration" value="">
     <div class="of-form-row">
       <label style="font-size:12.5px;font-weight:800">⏰ جدولة النشر (اختياري)<input type="datetime-local" id="ofPublishAt"></label>
       <label style="font-size:12.5px;font-weight:800">⌛ انتهاء العرض (اختياري)<input type="datetime-local" id="ofExpiresAt"></label>
@@ -503,13 +527,22 @@
           if (mini) mini.style.display = "none";
         }
         el.textContent = "⌛ انتهى العرض";
+        if (!ADMIN) {
+          var miniEl = el.closest(".of-mini");
+          if (miniEl) miniEl.style.display = "none";
+        }
         return;
       }
       var d = Math.floor(left / 86400), h = Math.floor(left % 86400 / 3600),
           m = Math.floor(left % 3600 / 60), sec = left % 60;
-      el.textContent = "⏳ ينتهي العرض بعد " +
-        (d ? d + " يوم و" : "") + h + " ساعة و" + m + " دقيقة" +
-        (d || h ? "" : " و" + sec + " ثانية");
+      if (el.getAttribute("data-mini")) {
+        var hrs = Math.ceil(left / 3600);
+        el.textContent = "⏳ ينتهي خلال " + hrs + " ساعة";
+      } else {
+        el.textContent = "⏳ ينتهي العرض بعد " +
+          (d ? d + " يوم و" : "") + h + " ساعة و" + m + " دقيقة" +
+          (d || h ? "" : " و" + sec + " ثانية");
+      }
     });
   }
   tickCountdowns();
@@ -769,7 +802,8 @@
         '" alt="" loading="lazy" onerror="this.style.display=\'none\'">' : "") +
       '<div class="of-prod-name">🛒 ' + esc(prod.name || "") +
       '<span class="of-avail' + (avail ? "" : " out") + '">' +
-      (avail ? "✅ متوفر" : "⛔ غير متوفر") + "</span></div>" +
+      esc(prod.stock_label || (avail ? "✅ متوفر" : "⛔ غير متوفر")) +
+      "</span></div>" +
       (cat ? '<div class="of-prod-cat">' + esc(cat) + "</div>" : "") +
       (desc ? '<div class="of-prod-desc">' + esc(desc) + "</div>" : "") +
       '<div class="of-prices">' +
@@ -777,7 +811,6 @@
       (prices.yer ? "<span>🇾🇪 " + esc(prices.yer) + "</span>" : "") +
       (prices.sar ? "<span>🇸🇦 " + esc(prices.sar) + "</span>" : "") +
       "</div>" +
-      (avail ? "" : '<div class="of-out">نفدت الكمية حالياً</div>') +
       (btns ? '<div class="of-btns">' + btns + "</div>" : "") +
       "</div></div></div></div>";
     box.className = "of-preview show";
@@ -852,7 +885,8 @@
             (avail ? "" : " disabled") + '>' + img +
             '<span class="nm">' + esc(prod.name) +
             '<span class="of-avail' + (avail ? "" : " out") + '">' +
-            (avail ? "✅ متوفر" : "⛔ غير متوفر") + "</span>" +
+            esc(prod.stock_label || (avail ? "✅ متوفر" : "⛔ غير متوفر")) +
+            "</span>" +
             (cat ? '<span class="ct">' + esc(cat) + "</span>" : "") +
             '</span><span class="pr">' +
             esc(price) + "</span></button>";
@@ -941,6 +975,73 @@
     });
   }
 
+  // v230: quick offer duration (24/48h, week, none) counted
+  // from the publish moment; manual expiry stays available and
+  // choosing it by hand clears the quick duration.
+  function durPad(n) { return (n < 10 ? "0" : "") + n; }
+  function durLocalValue(d) {
+    return d.getFullYear() + "-" + durPad(d.getMonth() + 1) + "-" +
+      durPad(d.getDate()) + "T" + durPad(d.getHours()) + ":" +
+      durPad(d.getMinutes());
+  }
+  function setDuration(val, keepExpiry) {
+    var hidden = document.getElementById("ofDuration");
+    if (!hidden) return;
+    hidden.value = val;
+    document.querySelectorAll("#ofDur button").forEach(function (b) {
+      b.classList.toggle("on", b.getAttribute("data-dur") === val);
+    });
+    var note = document.getElementById("ofDurNote");
+    var exp = document.getElementById("ofExpiresAt");
+    if (val === "") { note.textContent = ""; return; }
+    if (val === "0") {
+      if (!keepExpiry) exp.value = "";
+      note.textContent = "♾️ بدون انتهاء — يبقى العرض حتى تحذفه أو توقفه.";
+      return;
+    }
+    var hrs = parseInt(val, 10);
+    var label = hrs === 168 ? "أسبوع" : hrs + " ساعة";
+    if (keepExpiry) {
+      note.textContent = "⏰ مدة العرض " + label +
+        " من وقت النشر — اضغط مدة لبدئها من الآن.";
+      return;
+    }
+    var pubVal = document.getElementById("ofPublishAt").value;
+    var status = document.getElementById("ofStatus").value;
+    var pub = pubVal ? new Date(pubVal) : null;
+    if (status === "draft" && !(pub && pub.getTime() > Date.now())) {
+      exp.value = "";
+      note.textContent = "⏰ مدة العرض " + label +
+        " — تبدأ من لحظة نشر المسودة.";
+      return;
+    }
+    var base = (pub && pub.getTime() > Date.now()) ? pub : new Date();
+    var end = new Date(base.getTime() + hrs * 3600000);
+    exp.value = durLocalValue(end);
+    note.textContent = "⏰ ينتهي العرض بعد " + label +
+      " من وقت النشر (" + end.toLocaleString("ar") + ").";
+  }
+  document.querySelectorAll("#ofDur button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      setDuration(b.getAttribute("data-dur"));
+    });
+  });
+  ["ofPublishAt", "ofStatus"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener("change", function () {
+      var v = document.getElementById("ofDuration").value;
+      if (v) setDuration(v);
+    });
+  });
+  var expInput = document.getElementById("ofExpiresAt");
+  if (expInput) expInput.addEventListener("input", function () {
+    if (document.getElementById("ofDuration").value) {
+      setDuration("");
+      document.getElementById("ofDurNote").textContent =
+        "⌛ وقت انتهاء يدوي — أُلغيت المدة السريعة.";
+    }
+  });
+
   form.addEventListener("submit", function (ev) {
     ev.preventDefault();
     showErr("");
@@ -962,7 +1063,8 @@
       return;
     }
     var pubVal = document.getElementById("ofPublishAt").value;
-    var expVal = document.getElementById("ofExpiresAt").value;
+    var expVal = document.getElementById("ofDuration").value
+      ? "" : document.getElementById("ofExpiresAt").value;
     if (pubVal && expVal && expVal <= pubVal) {
       showErr("وقت الانتهاء قبل وقت النشر أو مساوٍ له، " +
               "اجعل الانتهاء بعد النشر.");
@@ -998,6 +1100,8 @@
                 document.getElementById("ofPublishAt").value);
       fd.append("expires_at",
                 document.getElementById("ofExpiresAt").value);
+      fd.append("duration_hours",
+                document.getElementById("ofDuration").value);
       fd.append("remove_image",
                 document.getElementById("ofRemoveImg").checked ? "1" : "0");
       if (blob) fd.append("image", blob, "offer.jpg");
@@ -1043,6 +1147,7 @@
     document.getElementById("ofSave").textContent = "نشر العرض";
     document.getElementById("ofCancel").hidden = true;
     document.getElementById("ofRemoveWrap").hidden = true;
+    setDuration("");
     showErr("");
   }
   document.getElementById("ofCancel").addEventListener("click", function () {
@@ -1078,6 +1183,30 @@
       document.getElementById("ofPinned").checked = !!o.is_pinned;
       document.getElementById("ofPublishAt").value = o.publish_local || "";
       document.getElementById("ofExpiresAt").value = o.expires_local || "";
+      setDuration("");
+      if (o.duration_hours) {
+        document.querySelectorAll("#ofDur button").forEach(function (b) {
+          b.classList.toggle("on",
+            parseInt(b.getAttribute("data-dur"), 10) ===
+              o.duration_hours);
+        });
+      }
+      var durNote = document.getElementById("ofDurNote");
+      if (o.expires_epoch) {
+        var leftH = Math.ceil(
+          (o.expires_epoch * 1000 - Date.now()) / 3600000);
+        durNote.textContent = leftH > 0
+          ? "⏳ المتبقي على انتهاء العرض " + leftH + " ساعة" +
+            (o.duration_hours
+              ? " (مدته الأصلية " + o.duration_hours + " ساعة)" : "") +
+            " — اضغط مدة لبدئها من الآن."
+          : "⌛ انتهى هذا العرض — اضغط مدة (24/48 ساعة) لإحيائه.";
+      } else if (o.duration_hours) {
+        durNote.textContent = "⏰ مدة العرض " + o.duration_hours +
+          " ساعة تبدأ من لحظة النشر.";
+      } else {
+        durNote.textContent = "♾️ هذا العرض بدون انتهاء حالياً.";
+      }
       document.getElementById("ofRemoveWrap").hidden = false;
       if (o.product_ref && o.product_available) {
         // Editing keeps the offer's own text; auto-fill only kicks
