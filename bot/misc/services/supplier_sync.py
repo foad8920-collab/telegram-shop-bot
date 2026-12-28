@@ -24,6 +24,55 @@ logger = logging.getLogger(__name__)
 # syncs OOM the 512MB Render instance (live 2026-12-17).
 _SYNC_LOCK = asyncio.Lock()
 
+# v231 supplier-8 isolation hardening (stage 1-2): structural
+# duplicate prevention + sync jump cap + circuit breaker.
+# The catalog itself is NOT moved yet and nothing is deleted;
+# a breached cap stops only this sync and keeps the saved
+# catalog selling, so the shop never opens broken.
+_V231_MAX_INCOMING = 10000
+_V231_MAX_NEW_PER_SYNC = 1000
+_V231_ROW_ALERT_THRESHOLD = 6000
+
+
+def _v231_jump_decision(existing_total: int, incoming_distinct: int,
+                        new_ids: int) -> tuple:
+    """(allow, reason) for one supplier-8 sync fetch."""
+    if incoming_distinct > _V231_MAX_INCOMING:
+        return False, (
+            f"incoming {incoming_distinct} exceeds cap "
+            f"{_V231_MAX_INCOMING}")
+    if new_ids > _V231_MAX_NEW_PER_SYNC:
+        return False, (
+            f"{new_ids} new products in one sync exceeds cap "
+            f"{_V231_MAX_NEW_PER_SYNC} (existing {existing_total})")
+    return True, ""
+
+
+async def _v231_ensure_unique_index(bot=None) -> bool:
+    """Unique (supplier_id, external_id) index, created once.
+
+    Verified live 2026-12-28: zero duplicate groups across all
+    suppliers, so creation cannot break on current data. If it
+    ever fails (duplicates appeared), alert monitoring and let
+    the sync continue under the jump cap instead of breaking
+    the shop.
+    """
+    try:
+        async with Database().session() as session:
+            await session.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS "
+                "uq_supplier_products_supplier_external "
+                "ON supplier_products (supplier_id, external_id) "
+                "WHERE external_id IS NOT NULL AND external_id <> ''"))
+            await session.commit()
+        return True
+    except Exception as e:
+        logger.warning("v231 unique index ensure failed: %s", e)
+        await _send_supplier_monitoring_alert(bot, (
+            "⚠️ v231: تعذر إنشاء فهرس منع مكررات منتجات الموردين "
+            f"({e}). المزامنة مستمرة تحت سقف القفزة، راجع المكررات."))
+        return False
+
 
 # ============================================================
 #  Helpers
@@ -709,6 +758,9 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
         "error": None,
     }
 
+    # v231: structural duplicate prevention for every supplier.
+    await _v231_ensure_unique_index(bot)
+
     # v84: clean sms-* duplicates first (supplier 8), in
     # its own committed transaction, so the accumulation
     # is hidden even if this sync later dies on memory.
@@ -780,6 +832,53 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
         return report
 
     report["total"] = len(products)
+
+    # v231 circuit breaker (supplier 8 only): a pathological
+    # fetch (duplicate explosion / runaway catalog) stops this
+    # sync alone. Saved products keep selling untouched, no
+    # purge/hide runs, and monitoring is alerted. Normal syncs
+    # (a few hundred new at most) pass unchanged.
+    if supplier_id == 8:
+        _incoming_distinct = {
+            str(p.get("id") or p.get("external_id"))
+            for p in products
+            if isinstance(p, dict) and (p.get("id") or p.get("external_id"))
+        }
+        _existing_total = 0
+        _new_ids = 0
+        try:
+            async with Database().session() as _s:
+                _rows = (await _s.execute(text(
+                    "SELECT external_id FROM supplier_products "
+                    "WHERE supplier_id = :sid"), {"sid": supplier_id})).all()
+            _existing_ext = {str(r[0]) for r in _rows}
+            _existing_total = len(_existing_ext)
+            _new_ids = len(_incoming_distinct - _existing_ext)
+        except Exception as _cap_error:
+            logger.warning("v231 cap count failed: %s", _cap_error)
+        _allow, _reason = _v231_jump_decision(
+            _existing_total, len(_incoming_distinct), _new_ids)
+        report["v231_existing_total"] = _existing_total
+        report["v231_new_ids"] = _new_ids
+        if _existing_total > _V231_ROW_ALERT_THRESHOLD:
+            await _send_supplier_monitoring_alert(bot, (
+                "⚠️ v231: صفوف المورد 8 تجاوزت عتبة المراقبة: "
+                f"{_existing_total} صف (العتبة "
+                f"{_V231_ROW_ALERT_THRESHOLD})."))
+        if not _allow:
+            logger.warning(
+                "v231 circuit breaker stopped supplier 8 sync: %s",
+                _reason)
+            await _send_supplier_monitoring_alert(bot, (
+                "⛔ v231: أُوقفت مزامنة المورد 8 وحده بقاطع "
+                f"الحماية ({_reason}). المنتجات المحفوظة باقية "
+                "تُباع كما هي والمتجر شغال، راجع المورد."))
+            report["status"] = "failed"
+            report["error"] = f"v231 circuit breaker: {_reason}"
+            await _record_sync_failure(
+                supplier_id, ValueError(report["error"]))
+            return report
+
     await _section_status_alerts(supplier, products, bot)
 
     # Partial SMS guard (audit 2026-12-27 item 3): compare
