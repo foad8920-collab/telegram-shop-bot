@@ -350,6 +350,9 @@
             var err = panel.querySelector(".photo-error");
             if (targetEl && !targetUrl) { err.textContent = "أدخل البيانات المطلوبة أولاً."; err.hidden = false; return; }
             if (!file) { err.textContent = "اختر صورة السند أولاً."; err.hidden = false; return; }
+            if ((file.type && file.type !== "image/jpeg" && file.type !== "image/png") || file.size > 5 * 1024 * 1024) { err.textContent = "أرسل صورة JPG أو PNG حتى 5 ميجا."; err.hidden = false; return; }
+            if (btn.disabled) return;
+            btn.disabled = true;
             var reader = new FileReader();
             reader.onload = function () {
               var b64 = String(reader.result).split(",")[1] || "";
@@ -359,13 +362,259 @@
                 body: JSON.stringify({method_id: parseInt(btn.getAttribute("data-method"), 10), qty: parseInt(qty, 10), target_url: targetUrl, image: b64, filename: file.name, agreed: 1})
               }).then(function (r) { return r.json(); }).then(function (d) {
                 if (d.ok) { window.location.href = "/shop/orders?bought=" + d.kind + ":" + d.order_id; }
-                else { err.textContent = d.error || "تعذّر إرسال السند."; err.hidden = false; }
-              }).catch(function () { err.textContent = "تعذّر الاتصال — أعد المحاولة."; err.hidden = false; });
+                else { btn.disabled = false; err.textContent = d.error || "تعذّر إرسال السند."; err.hidden = false; }
+              }).catch(function () { btn.disabled = false; err.textContent = "تعذّر الاتصال — أعد المحاولة."; err.hidden = false; });
             };
             reader.readAsDataURL(file);
           });
         });
       })();
+    </script>
+    <style>
+    /* v236 checkout steps - display reorder only, same forms/fields/endpoints */
+    .cs-steps{display:flex;gap:6px;margin:12px 0 16px}
+    .cs-steps span{flex:1;text-align:center;font-size:.85rem;padding:9px 2px;border-radius:999px;border:1px solid rgba(255,255,255,.25);opacity:.75}
+    .cs-steps .on{background:#f5c542;color:#231600;font-weight:900;opacity:1;border-color:#f5c542}
+    .cs-layout{display:grid;grid-template-columns:290px 1fr;gap:16px;align-items:start}
+    .cs-summary{position:sticky;top:14px;border:1px solid rgba(245,197,66,.45);border-radius:18px;padding:16px;background:rgba(255,255,255,.045);line-height:2}
+    .cs-summary b{color:#fde68a;overflow-wrap:anywhere}
+    .cs-main{min-width:0}
+    .cs-step2 label{display:block;margin:12px 0;font-weight:800}
+    .cs-step2 input{display:block;width:100%;box-sizing:border-box;min-height:54px;margin-top:6px;border-radius:14px;font-size:16px;padding:10px 12px}
+    .cs-error{color:#fca5a5;font-weight:800;line-height:1.8}
+    .cs-on .pay-methods{display:grid;gap:10px;margin:14px 0}
+    .cs-on .pay-method{min-height:58px;width:100%;text-align:right;border-radius:15px;font-size:1.02rem;padding:12px 16px;cursor:pointer}
+    .cs-on .pay-method.active{border:2px solid #f5c542;background:rgba(245,197,66,.14);font-weight:900}
+    .cs-continue,.cs-photo-next{min-height:56px;width:100%;border-radius:15px;font-size:1.08rem;font-weight:900;margin-top:14px;cursor:pointer}
+    .cs-back{min-height:52px;width:100%;border-radius:15px;margin-top:10px;cursor:pointer}
+    .cs-on .dup-field{display:none!important}
+    .cs-photo-preview{display:block;max-width:100%;border-radius:14px;margin:10px 0;border:1px solid rgba(245,197,66,.45)}
+    .cs-topup{display:flex;align-items:center;justify-content:center;min-height:52px;border-radius:14px;margin-top:10px;font-weight:900}
+    @media(max-width:900px){.cs-layout{grid-template-columns:1fr}.cs-summary{position:static}}
+    </style>
+    <script>
+    (function () {
+      var section = document.getElementById("buySection");
+      var buyForm = document.getElementById("buy-form");
+      if (!section || !buyForm || document.querySelector(".detail.out")) return;
+      var unitUsd = parseFloat("{{ item.buy.unit_usd }}") || 0;
+      var unitSar = parseFloat("{{ item.buy.unit_sar }}") || 0;
+      var unitYer = parseFloat("{{ item.buy.unit_yer }}") || 0;
+      var balanceUsd = parseFloat("{{ auth.balance.raw_usd if auth.balance else 0 }}") || 0;
+      function all(sel, root) { return [].slice.call((root || document).querySelectorAll(sel)); }
+      function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+      function fmt(n) { return n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+
+      section.classList.add("cs-on");
+      var info = section.querySelector(".buy-steps");
+      if (info) info.hidden = true;
+
+      var bar = el("div", "cs-steps");
+      bar.innerHTML = '<span data-cs="1">1 المنتج</span><span data-cs="2">2 الدفع</span><span data-cs="3">3 التأكيد</span>';
+      var layout = el("div", "cs-layout");
+      var summary = el("aside", "cs-summary");
+      var main = el("div", "cs-main");
+      var h2 = section.querySelector("h2");
+      section.insertBefore(bar, h2 ? h2.nextSibling : section.firstChild);
+      section.insertBefore(layout, bar.nextSibling);
+      layout.appendChild(summary);
+      layout.appendChild(main);
+
+      var title = document.querySelector(".detail h1");
+      summary.innerHTML = "<b></b><div class=\"cs-sum-qty\"></div><div class=\"cs-sum-total\" style=\"white-space:pre-line\"></div>";
+      summary.querySelector("b").textContent = title ? title.textContent : "";
+
+      var step2 = el("div", "cs-step2");
+      main.appendChild(step2);
+
+      var srcQty = document.getElementById("buy-qty");
+      var qtyLabel = el("label", "", "الكمية");
+      var masterQty = document.createElement("input");
+      masterQty.type = "number"; masterQty.id = "cs-qty";
+      masterQty.value = srcQty.value; masterQty.min = srcQty.min; masterQty.max = srcQty.max;
+      masterQty.setAttribute("required", "required");
+      qtyLabel.appendChild(masterQty);
+      step2.appendChild(qtyLabel);
+
+      var srcTarget = document.getElementById("buy-target");
+      var masterTarget = null;
+      if (srcTarget) {
+        var srcLabel = srcTarget.closest("label");
+        var tLabel = el("label", "", srcLabel ? srcLabel.childNodes[0].textContent.trim() : "البيانات المطلوبة");
+        masterTarget = document.createElement("input");
+        masterTarget.type = "text"; masterTarget.id = "cs-target";
+        masterTarget.placeholder = srcTarget.placeholder;
+        masterTarget.setAttribute("required", "required");
+        tLabel.appendChild(masterTarget);
+        step2.appendChild(tLabel);
+        var sub = srcLabel ? srcLabel.nextElementSibling : null;
+        if (sub && sub.className === "sub") step2.appendChild(el("p", "sub", sub.textContent));
+        if (sub && sub.nextElementSibling && sub.nextElementSibling.className === "sub") step2.appendChild(el("p", "sub", sub.nextElementSibling.textContent));
+      }
+
+      var err = el("p", "cs-error"); err.hidden = true;
+      step2.appendChild(err);
+
+      var methods = section.querySelector(".pay-methods");
+      if (methods) step2.appendChild(methods);
+
+      var cont = el("button", "btn btn-block cs-continue", "متابعة ←");
+      cont.type = "button"; cont.id = "cs-continue";
+      var back2 = el("button", "btn ghost cs-back", "رجوع");
+      back2.type = "button"; back2.id = "cs-back-product";
+      step2.appendChild(cont);
+      step2.appendChild(back2);
+
+      var panels = all(".pay-panel", section);
+      panels.forEach(function (p) { main.appendChild(p); p.hidden = true; });
+
+      var brCard = section.querySelector(".br-card");
+      var balancePanel = document.getElementById("panel-balance");
+      if (brCard && balancePanel) balancePanel.insertBefore(brCard, balancePanel.firstChild);
+
+      var topup = el("a", "btn ghost cs-topup", "💙 اشحن رصيدك");
+      topup.href = "/shop/wallet"; topup.id = "cs-topup"; topup.hidden = true;
+      if (balancePanel) balancePanel.appendChild(topup);
+
+      panels.forEach(function (p) {
+        all("input[name='qty'], .photo-qty, .target-url-input", p).forEach(function (inp) {
+          var lab = inp.closest("label");
+          if (lab) {
+            lab.classList.add("dup-field");
+            var nxt = lab.nextElementSibling;
+            if (nxt && nxt.className === "sub") nxt.classList.add("dup-field");
+          }
+        });
+      });
+
+      var step = 1;
+      function selectedPanelId() {
+        var active = section.querySelector(".pay-method.active");
+        return active ? active.getAttribute("data-panel") : "panel-balance";
+      }
+      function sync() {
+        var n = parseInt(masterQty.value, 10);
+        if (!n || n < 1) n = 1;
+        all("input[name='qty'], .photo-qty", section).forEach(function (inp) {
+          inp.value = masterQty.value;
+          inp.dispatchEvent(new Event("input", {bubbles: true}));
+        });
+        if (masterTarget) all(".target-url-input", section).forEach(function (inp) { inp.value = masterTarget.value; });
+        summary.querySelector(".cs-sum-qty").textContent = "الكمية: " + n;
+        summary.querySelector(".cs-sum-total").innerHTML =
+          '<span class="cur-tag">$</span> ' + fmt(unitUsd * n) + ' دولار أمريكي\n' +
+          '<span class="cur-tag">ر.س</span> ' + fmt(unitSar * n) + ' ريال سعودي\n' +
+          '<span class="cur-tag">ر.ي</span> ' + fmt(unitYer * n) + ' ريال يمني';
+        topup.hidden = balanceUsd >= unitUsd * n;
+      }
+      function showStep(n) {
+        step = n;
+        section.hidden = (n === 1);
+        step2.hidden = (n !== 2);
+        panels.forEach(function (p) { p.hidden = !(n === 3 && p.id === selectedPanelId()); });
+        all("span", bar).forEach(function (s) { s.classList.toggle("on", parseInt(s.getAttribute("data-cs"), 10) === n); });
+      }
+      function scrollSection() {
+        if (section.scrollIntoView) {
+          try { section.scrollIntoView({behavior: "smooth", block: "start"}); }
+          catch (e) { section.scrollIntoView(); }
+        }
+      }
+      window.__checkoutSteps = function () { sync(); showStep(2); scrollSection(); };
+
+      masterQty.addEventListener("input", sync);
+      if (masterTarget) masterTarget.addEventListener("input", sync);
+      all(".pay-method", section).forEach(function (b) {
+        b.addEventListener("click", function () {
+          if (step === 2) panels.forEach(function (p) { p.hidden = true; });
+        });
+      });
+      cont.addEventListener("click", function () {
+        var n = parseInt(masterQty.value, 10);
+        var mn = parseInt(masterQty.min, 10) || 1;
+        var mx = parseInt(masterQty.max, 10) || 0;
+        if (!n || n < mn || (mx && n > mx)) {
+          err.textContent = "الكمية بين " + mn + (mx ? " و" + mx : "") + ".";
+          err.hidden = false; masterQty.focus(); return;
+        }
+        if (masterTarget && !masterTarget.value.trim()) {
+          err.textContent = "أدخل البيانات المطلوبة أولاً.";
+          err.hidden = false; masterTarget.focus(); return;
+        }
+        err.hidden = true;
+        sync();
+        showStep(3);
+        scrollSection();
+      });
+      back2.addEventListener("click", function () {
+        showStep(1);
+        if (window.scrollTo) window.scrollTo(0, 0);
+      });
+
+      panels.forEach(function (p) {
+        var photoBtn = p.querySelector(".photo-submit");
+        if (photoBtn) {
+          var uploadLabel = p.querySelector(".upload-label");
+          var partA = el("div", "cs-photo-a");
+          var partB = el("div", "cs-photo-b");
+          p.insertBefore(partA, p.firstChild);
+          var node = partA.nextSibling;
+          while (node && node !== uploadLabel) { var nxt = node.nextSibling; partA.appendChild(node); node = nxt; }
+          p.insertBefore(partB, uploadLabel);
+          node = uploadLabel;
+          while (node) { var nxt2 = node.nextSibling; partB.appendChild(node); node = nxt2; }
+          partB.hidden = true;
+          var next = el("button", "btn btn-block cs-photo-next", "حوّلت المبلغ، اضغط لرفع صورة السند");
+          next.type = "button";
+          var backA = el("button", "btn ghost cs-back", "رجوع لطريقة الدفع");
+          backA.type = "button";
+          partA.appendChild(next);
+          partA.appendChild(backA);
+          var backB = el("button", "btn ghost cs-back", "رجوع");
+          backB.type = "button";
+          partB.appendChild(backB);
+          next.addEventListener("click", function () { partA.hidden = true; partB.hidden = false; scrollSection(); });
+          backB.addEventListener("click", function () { partB.hidden = true; partA.hidden = false; scrollSection(); });
+          backA.addEventListener("click", function () { partB.hidden = true; partA.hidden = false; showStep(2); scrollSection(); });
+          p.__csResetPhoto = function () { partB.hidden = true; partA.hidden = false; };
+          var fileInp = p.querySelector(".photo-file");
+          var preview = el("img", "cs-photo-preview");
+          preview.alt = "معاينة صورة السند"; preview.hidden = true;
+          partB.insertBefore(preview, photoBtn);
+          if (fileInp) fileInp.addEventListener("change", function () {
+            var f = fileInp.files && fileInp.files[0];
+            var perr = p.querySelector(".photo-error");
+            if (!f) { preview.hidden = true; return; }
+            var badType = f.type && f.type !== "image/jpeg" && f.type !== "image/png";
+            if (badType || f.size > 5 * 1024 * 1024) {
+              if (perr) { perr.textContent = "أرسل صورة JPG أو PNG حتى 5 ميجا."; perr.hidden = false; }
+              preview.hidden = true; return;
+            }
+            if (perr) perr.hidden = true;
+            try {
+              var reader = new FileReader();
+              reader.onload = function () { preview.src = String(reader.result); preview.hidden = false; };
+              reader.readAsDataURL(f);
+            } catch (e) { preview.hidden = true; }
+          });
+        } else {
+          var back = el("button", "btn ghost cs-back", "رجوع لطريقة الدفع");
+          back.type = "button";
+          p.appendChild(back);
+          back.addEventListener("click", function () { showStep(2); scrollSection(); });
+        }
+      });
+      var origCont = cont;
+      origCont.addEventListener("click", function () {
+        if (step === 3) {
+          var p = document.getElementById(selectedPanelId());
+          if (p && p.__csResetPhoto) p.__csResetPhoto();
+        }
+      });
+
+      sync();
+      showStep(1);
+    })();
     </script>
     {% else %}
     <p>للشراء من الموقع سجّل الدخول أولاً.</p>
@@ -437,6 +686,7 @@
           stickyBtn.addEventListener("click", function (e) {
             e.preventDefault();
             function goToBuy() {
+              if (window.__checkoutSteps) { window.__checkoutSteps(); return; }
               var sec = document.getElementById("buySection");
               if (sec && sec.scrollIntoView) {
                 try { sec.scrollIntoView({behavior: "smooth", block: "start"}); }
