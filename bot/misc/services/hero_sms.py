@@ -642,7 +642,7 @@ class HeroSmsClient:
             try:
                 _rent = await self._call(
                     "getRentServicesAndCountries",
-                    rent_time=_days)
+                    rent_time=_days * 24, country=187)
             except HeroSmsError:
                 continue
             logger.info("HeroSMS rent days=%s type=%s keys=%s",
@@ -684,13 +684,13 @@ class HeroSmsClient:
     async def rent_number(self, service_code, country_id, days):
         data = await self._call(
             "getRentNumber", service=service_code,
-            country=int(country_id), rent_time=int(days))
+            country=int(country_id), rent_time=int(days) * 24)
         return parse_buy_response(data)
 
     async def prolong_rent(self, activation_id, days):
         return await self._call(
             "continueRentNumber", id=str(activation_id),
-            rent_time=int(days))
+            rent_time=int(days) * 24)
 
     async def buy_number(self, service_code, country_id):
         data = await self._call("getNumberV2", service=service_code,
