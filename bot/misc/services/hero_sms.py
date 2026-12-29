@@ -399,8 +399,10 @@ def _error_of(data) -> str:
     if isinstance(data, dict):
         err = data.get("error") or data.get("message") or data.get("title")
         if err:
-            return _ERROR_TEXTS.get(str(err).strip().upper(),
+            details = str(data.get("details") or "")[:160]
+            base = _ERROR_TEXTS.get(str(err).strip().upper(),
                                     str(err)[:200])
+            return base + (f" | {details}" if details else "")
     return ""
 
 
@@ -540,8 +542,10 @@ class HeroSmsClient:
                 rows = normalize_prices_recursive(prices, countries,
                                                   code, display)
             if not rows and code == "tg":
-                logger.warning("HeroSMS tg prices shape: %s",
-                               _shape_sample(prices))
+                logger.warning("HeroSMS tg prices shape: %s err=%s",
+                               _shape_sample(prices),
+                               _error_of(prices) if isinstance(
+                                   prices, dict) else "")
             logger.info("HeroSMS prices service=%s rows=%d",
                         code, len(rows))
             products.extend(rows)
@@ -557,7 +561,48 @@ class HeroSmsClient:
                         prices, countries, services)
             logger.warning(
                 "HeroSMS per-service prices empty; errors=%s "
-                "fallback_rows=%d", errors[:5], len(products))
+                "fallback_rows=%d global_err=%s", errors[:5],
+                len(products),
+                _error_of(prices) if isinstance(prices, dict) else "")
+        if not products:
+            # v247: documented variants — per-country getPrices, then
+            # getTopCountriesByService per curated service.
+            for cid in list(countries)[:220]:
+                try:
+                    prices = await self._call("getPrices", country=cid)
+                except HeroSmsError:
+                    break
+                if isinstance(prices, dict) and _error_of(prices):
+                    logger.warning("HeroSMS country prices err=%s",
+                                   _error_of(prices))
+                    break
+                rows = normalize_catalog(prices, countries, services) \
+                    if isinstance(prices, dict) else []
+                if not rows and isinstance(prices, dict):
+                    rows = normalize_catalog_reversed(
+                        prices, countries, services)
+                products.extend(
+                    r for r in rows
+                    if r["external_id"].split("-")[1] in curated)
+                if len(products) >= MAX_CATALOG_ROWS:
+                    break
+            logger.info("HeroSMS country-strategy rows=%d",
+                        len(products))
+        if not products:
+            for code, display in curated.items():
+                try:
+                    data = await self._call(
+                        "getTopCountriesByService", service=code)
+                except HeroSmsError:
+                    continue
+                if isinstance(data, dict) and _error_of(data):
+                    if code == "tg":
+                        logger.warning("HeroSMS top-countries err=%s",
+                                       _error_of(data))
+                    continue
+                products.extend(normalize_prices_recursive(
+                    data, countries, code, display))
+            logger.info("HeroSMS top-strategy rows=%d", len(products))
         if not products:
             raise HeroSmsError(
                 "HeroSMS لم يرجع أسعاراً قابلة للقراءة"
