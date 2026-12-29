@@ -212,6 +212,106 @@ def normalize_catalog(prices, countries: dict, services: dict) -> list:
     return products
 
 
+def _product_row(code, display, cid, country, cost, count):
+    cname = str(country.get("name") or f"Country {cid}").strip()
+    ext = f"sms-{code}-{cid}"
+    raw = {
+        "hero_sms": True,
+        "service_code": str(code),
+        "service_name": display,
+        "country_id": cid,
+        "country": cname,
+        "country_name": cname,
+        "iso": country.get("iso") or "",
+        "supplier_category": display,
+        "raw": {"service_code": str(code),
+                "country_id": cid, "country": cname},
+    }
+    return {
+        "id": ext,
+        "external_id": ext,
+        "name": f"{flag_emoji(country.get('iso'))} "
+                f"{display} — {cname}"[:255],
+        "description": (
+            f"رقم مؤقت لتفعيل {display} ({cname}). "
+            "بعد تأكيد المشرف يصلك الرقم، وتصلك رسالة "
+            "الكود هنا خلال 20 دقيقة. إن لم يصل الكود "
+            "يُعاد مبلغك كاملاً لرصيدك."),
+        "category": display,
+        "price": str(cost),
+        "cost_price": str(cost),
+        "stock": count if count is not None else 999999,
+        "is_unlimited": count is None,
+        "in_stock": True,
+        "raw": raw,
+        "raw_data": raw,
+    }
+
+
+def normalize_service_prices(prices, countries, code, display) -> list:
+    """Per-service getPrices: {country: {operator: {cost, count}}}.
+
+    Also tolerates {country: {cost, count}} and plain numbers.
+    Cheapest operator wins; counts are summed. Israel dropped.
+    """
+    products = []
+    if not isinstance(prices, dict):
+        return products
+    for cid_raw, per_operator in prices.items():
+        cid = _int_or_none(cid_raw)
+        if cid is None:
+            continue
+        country = (countries or {}).get(cid) or {}
+        cname = str(country.get("name") or "").strip()
+        if "israel" in cname.lower() or "إسرائيل" in cname:
+            continue
+        best_cost = None
+        total_count = None
+        entries = []
+        if isinstance(per_operator, dict) and (
+                "cost" in per_operator or "price" in per_operator):
+            entries = [per_operator]
+        elif isinstance(per_operator, dict):
+            entries = [v for v in per_operator.values()
+                       if isinstance(v, dict)]
+        elif per_operator is not None:
+            entries = [{"cost": per_operator}]
+        for info in entries:
+            cost = _dec(info.get("cost", info.get("price")))
+            if cost is None or cost <= 0:
+                continue
+            count = _int_or_none(info.get("count",
+                                          info.get("physicalCount")))
+            if count is not None:
+                if count <= 0:
+                    continue
+                total_count = (total_count or 0) + count
+            if best_cost is None or cost < best_cost:
+                best_cost = cost
+        if best_cost is None:
+            continue
+        if total_count is not None and total_count <= 0:
+            continue
+        products.append(_product_row(code, display, cid, country,
+                                     best_cost, total_count))
+    return products
+
+
+def normalize_catalog_reversed(prices, countries, services) -> list:
+    """Global getPrices in {service: {country: {cost, count}}} shape."""
+    curated = match_curated(services or {})
+    products = []
+    if not isinstance(prices, dict):
+        return products
+    for code, per_country in prices.items():
+        display = curated.get(str(code))
+        if not display or not isinstance(per_country, dict):
+            continue
+        products.extend(normalize_service_prices(
+            per_country, countries, str(code), display))
+    return products
+
+
 # ---------------------------------------------------------------------------
 # Purchase response parsers (pure)
 # ---------------------------------------------------------------------------
@@ -349,14 +449,50 @@ class HeroSmsClient:
         countries = parse_countries(await self._call("getCountries"))
         try:
             services = parse_services(
-                await self._call("getServicesList"))
+                await self._call("getServicesList", lang="en"))
         except HeroSmsError:
             services = {}
-        prices = await self._call("getPrices")
-        if isinstance(prices, str):
-            raise HeroSmsError(_error_of(prices)
-                               or "تعذر جلب أسعار HeroSMS")
-        return normalize_catalog(prices, countries, services)
+        curated = match_curated(services)
+        logger.info(
+            "HeroSMS catalog: countries=%d services=%d curated=%s",
+            len(countries), len(services), sorted(curated))
+        # v245: global getPrices returned an unusable/empty shape live
+        # (sync success with 0 products, 2026-12-29). Query per
+        # curated service instead: {country: {operator: {cost,count}}}.
+        products = []
+        errors = []
+        for code, display in curated.items():
+            try:
+                prices = await self._call("getPrices", service=code)
+            except HeroSmsError as e:
+                errors.append(f"{code}: {e}")
+                continue
+            if isinstance(prices, str):
+                errors.append(f"{code}: {prices[:80]}")
+                continue
+            rows = normalize_service_prices(prices, countries,
+                                            code, display)
+            logger.info("HeroSMS prices service=%s rows=%d",
+                        code, len(rows))
+            products.extend(rows)
+            if len(products) >= MAX_CATALOG_ROWS:
+                break
+        if not products:
+            # Fall back to the global payload, both orientations.
+            prices = await self._call("getPrices")
+            if isinstance(prices, dict):
+                products = normalize_catalog(prices, countries, services)
+                if not products:
+                    products = normalize_catalog_reversed(
+                        prices, countries, services)
+            logger.warning(
+                "HeroSMS per-service prices empty; errors=%s "
+                "fallback_rows=%d", errors[:5], len(products))
+        if not products:
+            raise HeroSmsError(
+                "HeroSMS لم يرجع أسعاراً قابلة للقراءة"
+                + (f" ({'; '.join(errors[:3])})" if errors else ""))
+        return products[:MAX_CATALOG_ROWS]
 
     async def buy_number(self, service_code, country_id):
         data = await self._call("getNumberV2", service=service_code,
