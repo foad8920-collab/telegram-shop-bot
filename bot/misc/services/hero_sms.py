@@ -676,7 +676,10 @@ class HeroSmsClient:
                             "category": f"أرقام دائمة {_days} يوم",
                             "cost_price": _cost,
                             "stock": _int_or_none(
-                                _info.get("quant")),
+                                _info.get("quant")
+                                or _info.get("count")
+                                or _info.get("quantity")
+                                or 999),
                             "raw_data": {"rent_days": _days,
                                          "service": _code,
                                          "country": _cid},
