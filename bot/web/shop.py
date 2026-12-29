@@ -1978,6 +1978,16 @@ async def shop_supplier_detail(request: Request):
                 return _not_found(request, "المنتج غير موجود.")
             supplier_name = (sup.display_name or sup.name) if sup is not None else ""
             description = _clean_description((prod.description or "").strip())
+            # v278: digital items get a clean description, never
+            # the per-1000 boost text.
+            if (str(getattr(prod, "external_id", "") or "").startswith("smm-")
+                    and not _smm_per_1000(prod)):
+                description = (
+                    f"{prod.name}\n"
+                    "اشتراك رقمي يُسلَّم بعد تأكيد الدفع ومراجعة الطلب.\n"
+                    "الضمان حسب المدة المذكورة في اسم المنتج.\n"
+                    "بعد الشراء تابع حالة طلبك من صفحة طلباتي، "
+                    "وسيتواصل معك الدعم عند الحاجة لأي بيانات تفعيل.")
             # v70: same delivery-time notice as the bot (v69), site detail.
             if (str(getattr(prod, "external_id", "") or "").startswith("smm-")
                     and "يبدأ التنفيذ" not in description):
