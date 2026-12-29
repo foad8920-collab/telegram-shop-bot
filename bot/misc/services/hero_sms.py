@@ -639,10 +639,10 @@ class HeroSmsClient:
                 + (f" ({'; '.join(errors[:3])})" if errors else ""))
         # v282: rental numbers, category per duration
         for _days in (30, 60, 90, 180):
-         for _country in [int(c) for c in countries if str(c).isdigit()]:
+         for _country in (16,):
             try:
                 _rent = await self._call(
-                    "getRentPrices",
+                    "getRentServicesAndCountries",
                     duration=_days * 24, rent_time=_days * 24, country=_country)
             except HeroSmsError:
                 continue
