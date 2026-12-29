@@ -2056,6 +2056,9 @@ async def _ensure_local_categories_table(session_maker) -> None:
             "is_active BOOLEAN NOT NULL DEFAULT TRUE, "
             "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
             "updated_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+        await _s.execute(text(
+            "ALTER TABLE local_categories "
+            "ADD COLUMN IF NOT EXISTS parent TEXT NOT NULL DEFAULT ''"))
         await _s.commit()
 
 
@@ -2068,6 +2071,7 @@ class LocalCategoryView(ModelView, model=LocalCategory):
     column_list = [
         LocalCategory.id,
         LocalCategory.name,
+        LocalCategory.parent,
         LocalCategory.icon,
         LocalCategory.sort_order,
         LocalCategory.is_active,
@@ -2077,6 +2081,7 @@ class LocalCategoryView(ModelView, model=LocalCategory):
     page_size = 25
     column_labels = {
         "name": "اسم الفئة",
+        "parent": "الفئة الأم (فارغة = رئيسية)",
         "icon": "الأيقونة (إيموجي)",
         "color": "اللون",
         "sort_order": "الترتيب",
@@ -2084,6 +2089,7 @@ class LocalCategoryView(ModelView, model=LocalCategory):
     }
     form_columns = [
         LocalCategory.name,
+        LocalCategory.parent,
         LocalCategory.icon,
         LocalCategory.sort_order,
         LocalCategory.is_active,
@@ -2108,6 +2114,14 @@ class LocalCategoryView(ModelView, model=LocalCategory):
                 await _s.execute(
                     text("UPDATE local_subscriptions SET category = :new "
                          "WHERE category = :old"),
+                    {"new": data["name"], "old": _old})
+                await _s.execute(
+                    text("UPDATE supplier_products SET category = :new "
+                         "WHERE category = :old AND show_in_local"),
+                    {"new": data["name"], "old": _old})
+                await _s.execute(
+                    text("UPDATE local_categories SET parent = :new "
+                         "WHERE parent = :old"),
                     {"new": data["name"], "old": _old})
                 await _s.commit()
 

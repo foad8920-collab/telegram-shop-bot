@@ -775,5 +775,30 @@ document.addEventListener("error", function (e) {
   });
 })();
 </script>
+<script>
+/* v250: Windows desktop cannot render flag emoji; swap regional
+   indicator pairs for flag images on wide screens only. Mobile
+   keeps native emoji untouched. */
+(function () {
+  if (!window.matchMedia("(min-width: 901px)").matches) return;
+  var re = /[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]/g;
+  function code(pair) {
+    return String.fromCharCode(
+      pair.charCodeAt(1) - 0xDDE6 + 97,
+      pair.charCodeAt(3) - 0xDDE6 + 97);
+  }
+  document.querySelectorAll("body *").forEach(function (el) {
+    if (el.children.length || !el.textContent) return;
+    if (!re.test(el.textContent)) return;
+    re.lastIndex = 0;
+    el.innerHTML = el.textContent.replace(re, function (pair) {
+      var c = code(pair);
+      return '<img src="https://flagcdn.com/24x18/' + c + '.png" ' +
+        'alt="" width="24" height="18" loading="lazy" ' +
+        'style="vertical-align:-3px;border-radius:2px">';
+    });
+  });
+})();
+</script>
 </body>
 </html>

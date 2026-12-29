@@ -705,6 +705,9 @@ class LocalCategory(Database.BASE):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
     icon: Mapped[str] = mapped_column(String(16), nullable=False, default='📂')
+    # v250: subcategory parent name ('' = top-level folder).
+    parent: Mapped[str] = mapped_column(
+        String(100), nullable=False, default='', server_default='')
     color: Mapped[str] = mapped_column(String(32), nullable=False, default='')
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)

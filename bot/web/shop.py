@@ -1645,6 +1645,10 @@ async def shop_catalog(request: Request):
                 # v242: plain featured page shows category folders plus
                 # uncategorized products; categorized ones live inside
                 # their folder. Search/sort/category views stay flat.
+                if (section == "local" and category_filter
+                        and not tokens and not sort and not available_only):
+                    local_categories = await _local_category_cards(
+                        session, parent=category_filter)
                 if (section == "local" and not category_filter
                         and not tokens and not sort and not available_only):
                     local_categories = await _local_category_cards(session)
@@ -2778,6 +2782,27 @@ async def _ensure_site_tables(session):
             "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
             "updated_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
         await session.execute(text(
+            "ALTER TABLE local_categories "
+            "ADD COLUMN IF NOT EXISTS parent TEXT NOT NULL DEFAULT ''"))
+        # v250: known activation subcategories under أرقام تفعيل
+        # (owner adds any others himself from the panel).
+        for _i, (_n, _ic) in enumerate((
+                ("تيليجرام", "✈️"), ("واتساب", "💬"), ("قوقل", "🔍"),
+                ("فيسبوك", "📘"), ("إنستغرام", "📸"),
+                ("تيك توك", "🎵"), ("ChatGPT", "🤖"),
+                ("تويتر/X", "🐦"), ("ديسكورد", "🎮"),
+                ("سناب شات", "👻"), ("فايبر", "📞"),
+                ("سيغنال", "🔒"), ("مايكروسوفت", "🪟"),
+                ("آبل", "🍎"), ("أمازون", "📦"))):
+            await session.execute(text(
+                "INSERT INTO local_categories "
+                "(name, icon, parent, sort_order) "
+                "SELECT :n, :ic, 'أرقام تفعيل', :i "
+                "WHERE EXISTS (SELECT 1 FROM local_categories "
+                "WHERE name = 'أرقام تفعيل') "
+                "ON CONFLICT (name) DO NOTHING"),
+                {"n": _n, "ic": _ic, "i": _i})
+        await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_support_messages "
             "(id SERIAL PRIMARY KEY, user_id BIGINT NOT NULL, "
             "user_name TEXT NOT NULL DEFAULT '', "
@@ -3286,7 +3311,7 @@ async def _hero_slides(session, active_only=True):
              "is_active": r[4], "ver": int(r[5] or 0)} for r in rows]
 
 
-async def _local_category_cards(session):
+async def _local_category_cards(session, parent=None):
     """v242: active featured-category folders with live product counts.
 
     Counts cover local subscriptions plus supplier products moved to
@@ -3320,9 +3345,19 @@ async def _local_category_cards(session):
                 )
                 .group_by(SupplierProduct.category))).all():
             counts[name or ""] = counts.get(name or "", 0) + int(n)
+        children = {}
+        for c in cats:
+            if (getattr(c, "parent", "") or "").strip():
+                children.setdefault(c.parent.strip(), []).append(c)
         cards = []
         for c in cats:
-            n = counts.get(c.name, 0)
+            cparent = (getattr(c, "parent", "") or "").strip()
+            if parent is None and cparent:
+                continue
+            if parent is not None and cparent != parent:
+                continue
+            n = counts.get(c.name, 0) + sum(
+                counts.get(ch.name, 0) for ch in children.get(c.name, []))
             if n > 0:
                 cards.append({
                     "name": c.name,
@@ -4834,12 +4869,8 @@ def _supplier_start_param(supplier_id, external_id):
 
 
 def _is_botrise_autobuy(supplier_id, external_id) -> bool:
-    """Auto-purchase: Bot Rise sections + SMM panel + HeroSMS."""
+    """Auto-purchase: all Bot Rise sections."""
     ext = str(external_id or "")
-    if ext.startswith("smm-"):
-        return True
-    if ext.startswith("sms-") and int(supplier_id or 0) != 8:
-        return True
     return (
         int(supplier_id or 0) == 8
         and ext.split("-", 1)[0] in
