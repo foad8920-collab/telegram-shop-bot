@@ -2933,6 +2933,12 @@ async def _ensure_site_tables(session):
                     "AND (parent LIKE '%مشاهدات%' "
                     "OR parent = 'خدمات أخرى متنوعة')"),
                     {"n": _r[0]})
+        # v274: hide absurd-price separator services already synced
+        await session.execute(text(
+            "UPDATE supplier_products SET is_visible = FALSE, "
+            "is_available = FALSE "
+            "WHERE external_id LIKE 'smm-%' "
+            "AND cost_price > 1000"))
         await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_support_messages "
             "(id SERIAL PRIMARY KEY, user_id BIGINT NOT NULL, "
