@@ -780,7 +780,7 @@ document.addEventListener("error", function (e) {
    indicator pairs for flag images on wide screens only. Mobile
    keeps native emoji untouched. */
 (function () {
-  if (!window.matchMedia("(min-width: 901px)").matches) return;
+  /* all widths: supplier-9 names have no flag emoji at all */
   var re = /[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]/g;
   function code(pair) {
     return String.fromCharCode(
@@ -808,13 +808,14 @@ document.addEventListener("error", function (e) {
     }
     var names = Object.keys(byName).sort(function (x, y) {
       return y.length - x.length; });
-    document.querySelectorAll("body *").forEach(function (el) {
-      if (el.children.length || !el.textContent) return;
-      var t = el.textContent;
+    document.querySelectorAll("h1,h2,h3,.card-title,.pname,.title,a,span,div").forEach(function (el) {
+      if (!el.textContent || el.querySelector("img")) return;
+      var t = el.textContent.trim();
+      if (t.length > 90) return;
       if (t.indexOf("—") < 0 && t.indexOf("(") < 0) return;
       for (var i = 0; i < names.length; i++) {
         if (t.indexOf(names[i]) >= 0) {
-          el.innerHTML = '<img src="https://flagcdn.com/24x18/' +
+          el.innerHTML = el.innerHTML.replace('📱','') ; el.innerHTML = '<img src="https://flagcdn.com/24x18/' +
             byName[names[i]] + '.png" alt="" width="24" height="18" ' +
             'loading="lazy" style="vertical-align:-3px;' +
             'border-radius:2px"> ' + el.innerHTML;

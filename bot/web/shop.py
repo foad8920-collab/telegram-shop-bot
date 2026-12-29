@@ -1718,14 +1718,20 @@ async def shop_catalog(request: Request):
                 await _renumber_server_cards(session, combined)
                 combined = _available_first(
                     [c for c in combined if not _is_hidden_card(c)])
-                # v242: featured folders first; categorized products
-                # move inside their folder, the rest stay listed.
-                local_categories = await _local_category_cards(session)
-                if local_categories:
-                    _cat_names = {c["name"] for c in local_categories}
-                    combined = [c for c in combined
-                                if (c.get("category") or "عام") not in _cat_names]
-                has_more_local = len(combined) > PAGE_SIZE or bool(local_categories)
+                # v254 (owner): homepage shows ONE product per
+                # featured category; category folders live only
+                # inside the featured section page.
+                local_categories = []
+                _seen_cat = set()
+                _deduped = []
+                for _c in combined:
+                    _cat = (_c.get("category") or "عام").strip()
+                    if _cat in _seen_cat:
+                        continue
+                    _seen_cat.add(_cat)
+                    _deduped.append(_c)
+                combined = _deduped
+                has_more_local = True
                 local_items = combined[:PAGE_SIZE]
 
                 for sup in suppliers:
@@ -1753,15 +1759,11 @@ async def shop_catalog(request: Request):
                         if str(_p.external_id or "").startswith("sms-"):
                             continue
                         _by_cat.setdefault(_p.category or "", []).append(_p)
-                    _picked = []
-                    while len(_picked) < PAGE_SIZE and _by_cat:
-                        for _cat in list(_by_cat):
-                            if _by_cat[_cat]:
-                                _picked.append(_by_cat[_cat].pop(0))
-                                if len(_picked) >= PAGE_SIZE:
-                                    break
-                            if not _by_cat[_cat]:
-                                del _by_cat[_cat]
+                    # v254 (owner): homepage = one product per
+                    # category for EVERY supplier, no category
+                    # folders on the homepage.
+                    _picked = [_by_cat[_cat][0] for _cat in _by_cat
+                               if _by_cat[_cat]][:PAGE_SIZE]
                     prods = _picked or prods[:PAGE_SIZE]
                     if prods:
                         _group_cards = [
