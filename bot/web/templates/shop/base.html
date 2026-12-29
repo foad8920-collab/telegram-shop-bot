@@ -776,27 +776,40 @@ document.addEventListener("error", function (e) {
 })();
 </script>
 <script>
-/* v250: Windows desktop cannot render flag emoji; swap regional
-   indicator pairs for flag images on wide screens only. Mobile
-   keeps native emoji untouched. */
+/* v256: flag emoji -> flag image on ALL screens (owner: mobile
+   first). Walk text nodes so nested titles are covered. */
 (function () {
-  if (!window.matchMedia("(min-width: 901px)").matches) return;
-  var re = /[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]/g;
+  var re = /[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]/;
   function code(pair) {
     return String.fromCharCode(
       pair.charCodeAt(1) - 0xDDE6 + 97,
       pair.charCodeAt(3) - 0xDDE6 + 97);
   }
-  document.querySelectorAll("body *").forEach(function (el) {
-    if (el.children.length || !el.textContent) return;
-    if (!re.test(el.textContent)) return;
-    re.lastIndex = 0;
-    el.innerHTML = el.textContent.replace(re, function (pair) {
-      var c = code(pair);
-      return '<img src="https://flagcdn.com/24x18/' + c + '.png" ' +
-        'alt="" width="24" height="18" loading="lazy" ' +
-        'style="vertical-align:-3px;border-radius:2px">';
+  var walker = document.createTreeWalker(
+    document.body, NodeFilter.SHOW_TEXT);
+  var nodes = [];
+  while (walker.nextNode()) {
+    if (re.test(walker.currentNode.nodeValue))
+      nodes.push(walker.currentNode);
+  }
+  nodes.forEach(function (node) {
+    var parts = node.nodeValue.split(
+      /([\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF])/g);
+    var frag = document.createDocumentFragment();
+    parts.forEach(function (part) {
+      if (re.test(part) && part.length === 4) {
+        var img = document.createElement("img");
+        img.src = "https://flagcdn.com/24x18/" + code(part) + ".png";
+        img.alt = ""; img.width = 24; img.height = 18;
+        img.loading = "lazy";
+        img.style.cssText =
+          "vertical-align:-3px;border-radius:2px;margin:0 2px";
+        frag.appendChild(img);
+      } else if (part) {
+        frag.appendChild(document.createTextNode(part));
+      }
     });
+    node.parentNode.replaceChild(frag, node);
   });
 })();
 </script>
