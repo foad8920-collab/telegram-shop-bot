@@ -297,6 +297,70 @@ def normalize_service_prices(prices, countries, code, display) -> list:
     return products
 
 
+def _shape_sample(node, depth=0):
+    """Key-only structure sample for diagnostics (no values/secrets)."""
+    if depth > 4:
+        return "..."
+    if isinstance(node, dict):
+        items = list(node.items())[:4]
+        return {str(k): _shape_sample(v, depth + 1) for k, v in items}
+    if isinstance(node, list):
+        return [_shape_sample(node[0], depth + 1)] if node else []
+    return type(node).__name__
+
+
+def normalize_prices_recursive(prices, countries, code, display) -> list:
+    """Walk any nesting; a leaf dict with cost/price is an offer.
+
+    Country is taken from the nearest numeric key/field on the path.
+    Cheapest offer per country wins, counts summed. Israel dropped.
+    """
+    best = {}
+
+    def walk(node, cid_ctx):
+        if isinstance(node, dict):
+            cid = cid_ctx
+            for field in ("country", "country_id", "countryId", "id"):
+                v = _int_or_none(node.get(field))
+                if v is not None and v in (countries or {}):
+                    cid = v
+                    break
+            cost = _dec(node.get("cost", node.get("price")))
+            if cost is not None and cost > 0 and cid is not None:
+                count = _int_or_none(
+                    node.get("count", node.get("physicalCount",
+                                               node.get("quantity"))))
+                if count is None or count > 0:
+                    cur = best.get(cid)
+                    if cur is None:
+                        best[cid] = [cost, count]
+                    else:
+                        if cost < cur[0]:
+                            cur[0] = cost
+                        if count is not None:
+                            cur[1] = (cur[1] or 0) + count
+                return
+            for k, v in node.items():
+                kcid = _int_or_none(k)
+                walk(v, kcid if kcid is not None else cid)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, cid_ctx)
+
+    walk(prices, None)
+    products = []
+    for cid, (cost, count) in best.items():
+        country = (countries or {}).get(cid) or {}
+        cname = str(country.get("name") or "").strip()
+        if "israel" in cname.lower() or "إسرائيل" in cname:
+            continue
+        if count is not None and count <= 0:
+            continue
+        products.append(_product_row(code, display, cid, country,
+                                     cost, count))
+    return products
+
+
 def normalize_catalog_reversed(prices, countries, services) -> list:
     """Global getPrices in {service: {country: {cost, count}}} shape."""
     curated = match_curated(services or {})
@@ -472,6 +536,12 @@ class HeroSmsClient:
                 continue
             rows = normalize_service_prices(prices, countries,
                                             code, display)
+            if not rows:
+                rows = normalize_prices_recursive(prices, countries,
+                                                  code, display)
+            if not rows and code == "tg":
+                logger.warning("HeroSMS tg prices shape: %s",
+                               _shape_sample(prices))
             logger.info("HeroSMS prices service=%s rows=%d",
                         code, len(rows))
             products.extend(rows)
