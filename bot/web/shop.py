@@ -2872,6 +2872,62 @@ async def _ensure_site_tables(session):
                 "WHERE name = 'أرقام تفعيل') "
                 "ON CONFLICT (name) DO NOTHING"),
                 {"n": _n, "ic": _ic, "i": _i})
+        # v270: group boost subcategories by platform under
+        # المشاهدات والمتابعين (فيسبوك/تيليجرام/...), idempotent.
+        _plats = (
+            ("خدمات فيسبوك", "📘", ("فيسبوك", "facebook")),
+            ("خدمات تيليجرام", "✈️", ("تيليجرام", "تلجرام", "telegram")),
+            ("خدمات إنستغرام", "📸", ("انستغرام", "إنستغرام", "انستقرام", "instagram")),
+            ("خدمات تيك توك", "🎵", ("تيك توك", "تيكتوك", "tiktok")),
+            ("خدمات يوتيوب", "▶️", ("يوتيوب", "youtube")),
+            ("خدمات تويتر/X", "🐦", ("تويتر", "twitter")),
+            ("خدمات واتساب", "💬", ("واتساب", "whatsapp")),
+            ("خدمات سناب شات", "👻", ("سناب", "snapchat")),
+            ("خدمات ديسكورد", "🎮", ("ديسكورد", "discord")),
+            ("خدمات تويتش", "🎮", ("تويتش", "twitch")),
+            ("خدمات لينكدإن", "💼", ("لينكد", "linkedin")),
+            ("خدمات سبوتيفاي", "🎧", ("سبوتيفاي", "spotify")),
+        )
+        _rows = (await session.execute(text(
+            "SELECT name FROM local_categories "
+            "WHERE parent = 'المشاهدات والمتابعين'"))).fetchall()
+        for _i, (_pn, _pic, _keys) in enumerate(_plats):
+            _match = [r[0] for r in _rows
+                      if r[0] != _pn and any(
+                          k in r[0].lower() for k in _keys)]
+            if not _match:
+                continue
+            await session.execute(text(
+                "INSERT INTO local_categories "
+                "(name, icon, parent, sort_order) "
+                "VALUES (:n, :ic, 'المشاهدات والمتابعين', :i) "
+                "ON CONFLICT (name) DO NOTHING"),
+                {"n": _pn, "ic": _pic, "i": _i})
+            for _cn in _match:
+                await session.execute(text(
+                    "UPDATE local_categories SET parent = :p "
+                    "WHERE name = :n "
+                    "AND parent = 'المشاهدات والمتابعين'"),
+                    {"p": _pn, "n": _cn})
+        # v270b: everything else -> خدمات أخرى متنوعة
+        _left = (await session.execute(text(
+            "SELECT name FROM local_categories "
+            "WHERE parent = 'المشاهدات والمتابعين' "
+            "AND name NOT LIKE 'خدمات %'"))).fetchall()
+        if _left:
+            await session.execute(text(
+                "INSERT INTO local_categories "
+                "(name, icon, parent, sort_order) "
+                "VALUES ('خدمات أخرى متنوعة', '🧩', "
+                "'المشاهدات والمتابعين', 99) "
+                "ON CONFLICT (name) DO NOTHING"))
+            for _r in _left:
+                await session.execute(text(
+                    "UPDATE local_categories "
+                    "SET parent = 'خدمات أخرى متنوعة' "
+                    "WHERE name = :n "
+                    "AND parent = 'المشاهدات والمتابعين'"),
+                    {"n": _r[0]})
         await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_support_messages "
             "(id SERIAL PRIMARY KEY, user_id BIGINT NOT NULL, "
