@@ -2096,12 +2096,34 @@ class LocalCategoryView(ModelView, model=LocalCategory):
     ]
 
     async def scaffold_form(self, *args, **kwargs):
+        """v251: parent is a dropdown of top-level folders."""
         await _ensure_local_categories_table(self.session_maker)
-        return await super().scaffold_form(*args, **kwargs)
+        Form = await super().scaffold_form(*args, **kwargs)
+        async with self.session_maker() as _s:
+            _tops = (await _s.execute(
+                sa_select(LocalCategory.name)
+                .where(LocalCategory.parent == "")
+                .order_by(LocalCategory.sort_order, LocalCategory.id)
+            )).scalars().all()
+        _choices = [("", "فئة رئيسية (بدون فئة أم)")] + [
+            (c, c) for c in _tops]
+
+        class _LocalCatForm(Form):
+            parent = SelectField(
+                "الفئة الأم", choices=_choices,
+                validators=[WtfOptional()],
+                description="اختر «فئة رئيسية» إن كانت فئة رئيسية، "
+                            "أو اختر أمها إن كانت فرعية.",
+            )
+
+        return _LocalCatForm
 
     async def on_model_change(self, data: dict, model: Any,
                               is_created: bool, request: Request) -> None:
         data["name"] = (data.get("name") or "").strip()
+        data["parent"] = (data.get("parent") or "").strip()
+        if data["parent"] == data["name"]:
+            data["parent"] = ""
         if not data["name"]:
             raise ValueError("اسم الفئة مطلوب")
         if data["name"] == "عام":
