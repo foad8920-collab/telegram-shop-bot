@@ -787,6 +787,42 @@ document.addEventListener("error", function (e) {
       pair.charCodeAt(1) - 0xDDE6 + 97,
       pair.charCodeAt(3) - 0xDDE6 + 97);
   }
+  /* Country-name flags (HeroSMS names carry no ISO): build a
+     name->code map from the browser's own region names. */
+  try {
+    var dn = new Intl.DisplayNames(["en"], {type: "region"});
+    var byName = {"USA": "us", "United States of America": "us",
+      "UK": "gb", "Great Britain": "gb", "Russia": "ru",
+      "Vietnam": "vn", "South Korea": "kr", "North Korea": "kp",
+      "Iran": "ir", "Syria": "sy", "Laos": "la", "Moldova": "md",
+      "Tanzania": "tz", "Venezuela": "ve", "Bolivia": "bo",
+      "Czech Republic": "cz", "Ivory Coast": "ci",
+      "Cape Verde": "cv", "Swaziland": "sz", "Macedonia": "mk",
+      "Palestine": "ps", "Brunei": "bn", "Micronesia": "fm"};
+    for (var a = 65; a <= 90; a++) for (var b = 65; b <= 90; b++) {
+      var code2 = String.fromCharCode(a, b);
+      try {
+        var nm = dn.of(code2);
+        if (nm && nm !== code2) byName[nm] = code2.toLowerCase();
+      } catch (e) {}
+    }
+    var names = Object.keys(byName).sort(function (x, y) {
+      return y.length - x.length; });
+    document.querySelectorAll("body *").forEach(function (el) {
+      if (el.children.length || !el.textContent) return;
+      var t = el.textContent;
+      if (t.indexOf("—") < 0 && t.indexOf("(") < 0) return;
+      for (var i = 0; i < names.length; i++) {
+        if (t.indexOf(names[i]) >= 0) {
+          el.innerHTML = '<img src="https://flagcdn.com/24x18/' +
+            byName[names[i]] + '.png" alt="" width="24" height="18" ' +
+            'loading="lazy" style="vertical-align:-3px;' +
+            'border-radius:2px"> ' + el.innerHTML;
+          break;
+        }
+      }
+    });
+  } catch (e) {}
   document.querySelectorAll("body *").forEach(function (el) {
     if (el.children.length || !el.textContent) return;
     if (!re.test(el.textContent)) return;
