@@ -5048,10 +5048,14 @@ def _clean_target_url(value):
 
 def _target_kind(prod):
     """Bot Rise sections unfulfillable without a target (mirrors bot)."""
+    ext = str(getattr(prod, "external_id", "") or "")
+    # v266: SMM services need a target from ANY supplier
+    # (igcpanel supplier 10 included), like Bot Rise.
+    if ext.startswith("smm-"):
+        return "smm"
     if int(getattr(prod, "supplier_id", 0) or 0) != 8:
         return ""
-    ext = str(getattr(prod, "external_id", "") or "")
-    for prefix, kind in (("smm-", "smm"), ("game-", "game"), ("store-", "store")):
+    for prefix, kind in (("game-", "game"), ("store-", "store")):
         if ext.startswith(prefix):
             return kind
     return ""
@@ -5284,7 +5288,7 @@ def _supplier_buy_info(prod, rates):
         "unit_sar": str(Decimal(str(prices["sar"])) / _div),
         "unit_yer": str(Decimal(int(prices["yer"])) / _div),
         "delivery_type": None,
-        "balance_only": int(prod.supplier_id or 0) == 8,
+        "balance_only": int(prod.supplier_id or 0) == 8 or _is_smm,
     }
 
 

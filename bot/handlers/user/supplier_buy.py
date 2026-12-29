@@ -39,11 +39,6 @@ def _is_botrise_autobuy(supplier_id, external_id) -> bool:
     ext = str(external_id or "")
     if ext.startswith("smm-"):
         return True
-    # v244: HeroSMS numbers (sms-<service>-<country>) from any
-    # supplier; admin confirm buys the number. Bot Rise sms
-    # products keep the supplier-8 rule below.
-    if ext.startswith("sms-") and int(supplier_id or 0) != 8:
-        return True
     return (
         int(supplier_id or 0) == 8
         and ext.split("-", 1)[0] in
@@ -94,9 +89,11 @@ class _TargetBuy(StatesGroup):
 def _target_kind(supplier_id, external_id):
     """Bot Rise sections that cannot be fulfilled without a target."""
     ext = str(external_id or "")
+    if ext.startswith("smm-"):
+        return "smm"
     if int(supplier_id or 0) != 8:
         return ""
-    for prefix, kind in (("smm-", "smm"), ("game-", "game"), ("store-", "store")):
+    for prefix, kind in (("game-", "game"), ("store-", "store")):
         if ext.startswith(prefix):
             return kind
     return ""
