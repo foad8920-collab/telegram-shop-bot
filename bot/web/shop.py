@@ -974,7 +974,7 @@ def _supplier_card(prod, rates, supplier_name):
             if isinstance(prod.image_url, str) and prod.image_url.startswith("http")
             else _brand_img_url(prod.name)
         ),
-        "prices": _supplier_prices(prod.selling_price, rates, str(getattr(prod, "external_id", "") or "").startswith("smm-")),
+        "prices": _supplier_prices(prod.selling_price, rates, _smm_per_1000(prod)),
         "usd_value": prod.selling_price,
         "stock": _supplier_stock(prod),
         "is_new": _is_new(getattr(prod, "created_at", None)),
@@ -5245,6 +5245,19 @@ def _is_smm_product(prod):
     return str(getattr(prod, "external_id", "") or "").startswith("smm-")
 
 
+def _smm_per_1000(prod):
+    """v277: panel digital items (max qty 1 / subscriptions) are
+    priced per piece, not per 1000."""
+    if not _is_smm_product(prod):
+        return False
+    _t = (str(getattr(prod, "category", "") or "") + " "
+          + str(getattr(prod, "name", "") or "")).lower()
+    if any(k in _t for k in ("اشتراك", "رقمي", "بطاقة", "كود",
+                             "شحن", "بوبجي", "فري فاير")):
+        return False
+    return _smm_max_qty(prod) > 1
+
+
 def _supplier_unit_price(prod):
     """Per-single-unit selling price (v77).
 
@@ -5253,13 +5266,13 @@ def _supplier_unit_price(prod):
     selling_price / 1000. Every other product sells per piece.
     """
     price = Decimal(str(prod.selling_price))
-    return price / Decimal(1000) if _is_smm_product(prod) else price
+    return price / Decimal(1000) if _smm_per_1000(prod) else price
 
 
 def _supplier_cost_unit(prod):
     """Per-single-unit cost price; SMM cost is also stored per 1000."""
     cost = Decimal(str(getattr(prod, "cost_price", None) or 0))
-    return cost / Decimal(1000) if _is_smm_product(prod) else cost
+    return cost / Decimal(1000) if _smm_per_1000(prod) else cost
 
 
 def _supplier_order_total(prod, qty):
@@ -5352,7 +5365,7 @@ def _supplier_buy_info(prod, rates):
     # unit price by qty, so hand it the per-single-unit price in all
     # three currencies (divide the per-1000 conversion, never convert
     # the sub-cent unit, which would round to $0.00).
-    _div = Decimal(1000) if _is_smm else Decimal(1)
+    _div = Decimal(1000) if _smm_per_1000(prod) else Decimal(1)
     return {
         "url": f"/shop/buy/supplier/{prod.supplier_id}/{prod.id}",
         "max_qty": _smm_max_qty(prod) if _is_smm else (999 if prod.is_unlimited else stock),
@@ -6504,7 +6517,7 @@ async def shop_buy_supplier_photo(request: Request):
             if not _is_smm_product(product) and not product.is_unlimited and int(product.stock or 0) < qty:
                 return JSONResponse({"ok": False, "error": "الكمية المطلوبة لم تعد متوفرة."}, status_code=400)
             prices = convert_price(product.selling_price, rates)
-            _div = Decimal(1000) if _is_smm_product(product) else Decimal(1)
+            _div = Decimal(1000) if _smm_per_1000(product) else Decimal(1)
             total_yer = int(
                 (Decimal(int(prices["yer"])) * qty / _div).quantize(
                     Decimal("1"), rounding=ROUND_CEILING))
