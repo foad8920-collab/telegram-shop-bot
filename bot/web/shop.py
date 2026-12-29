@@ -1726,7 +1726,9 @@ async def shop_catalog(request: Request):
                 _deduped = []
                 for _c in combined:
                     _cat = (_c.get("category") or "عام").strip()
-                    if _cat in _seen_cat:
+                    # v255 (owner): every عام product shows on the
+                    # homepage; other categories one product each.
+                    if _cat != "عام" and _cat in _seen_cat:
                         continue
                     _seen_cat.add(_cat)
                     _deduped.append(_c)
@@ -1762,8 +1764,16 @@ async def shop_catalog(request: Request):
                     # v254 (owner): homepage = one product per
                     # category for EVERY supplier, no category
                     # folders on the homepage.
-                    _picked = [_by_cat[_cat][0] for _cat in _by_cat
-                               if _by_cat[_cat]][:PAGE_SIZE]
+                    # v255: suppliers with no real categories
+                    # (one/empty category) show a diverse mix
+                    # instead of a single product.
+                    _real_cats = [c for c in _by_cat
+                                  if c.strip() and c.strip() != "عام"]
+                    if len(_real_cats) <= 1:
+                        _picked = prods[:PAGE_SIZE]
+                    else:
+                        _picked = [_by_cat[_cat][0] for _cat in _by_cat
+                                   if _by_cat[_cat]][:PAGE_SIZE]
                     prods = _picked or prods[:PAGE_SIZE]
                     if prods:
                         _group_cards = [
