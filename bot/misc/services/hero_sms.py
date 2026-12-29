@@ -674,7 +674,7 @@ class HeroSmsClient:
                                 f"رقم دائم بالإيجار {_days} يوم - "
                                 f"{_c.get('name','')}"),
                             "category": f"أرقام دائمة {_days} يوم",
-                            "cost_price": _cost,
+                            "cost_price": float(_cost),
                             "stock": _int_or_none(
                                 _info.get("quant")
                                 or _info.get("count")
