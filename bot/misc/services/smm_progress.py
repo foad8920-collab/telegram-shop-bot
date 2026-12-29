@@ -73,6 +73,12 @@ def progress_from(order_qty, data) -> dict:
     percent = round(done * 100 / qty) if qty else (100 if status == "completed" else 0)
     if status == "completed":
         remains, done, percent = 0, qty, 100
+    elif qty and done >= qty:
+        # v268: some panels report remains=0 while still
+        # "in progress" (likes not yet visible). Never show
+        # 100% before the supplier says completed.
+        done, percent = qty - 1, min(99, round((qty - 1) * 100 / qty))
+        remains = 1
     return {
         "status": status,
         "status_ar": status_ar(data.get("status")),
