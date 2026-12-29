@@ -2846,11 +2846,11 @@ async def supplier_transfer_page(request: Request):
         parts.append(f'<p style="color:#b42318"><b>{escape(error)}</b></p>')
     parts.append(
         '<form method="post">'
-        '<label>المورد<br><select name="supplier_id" required '
-        'style="width:100%;min-height:44px;font-size:16px">'
+        '<label>المورد<br><select name="supplier_id" id="supSel" '
+        'required style="width:100%;min-height:44px;font-size:16px">'
         + sup_opts + '</select></label><br>'
         '<label>فئة المصدر عند المورد<br>'
-        '<select name="source_category" '
+        '<select name="source_category" id="catSel" '
         'style="width:100%;min-height:44px;font-size:16px">'
         + "".join(cat_opts) + '</select></label><br>'
         '<label>أو أرقام منتجات محددة (تفصلها مسافة أو فاصلة، '
@@ -2867,7 +2867,15 @@ async def supplier_transfer_page(request: Request):
         '<button type="submit" name="action" value="return" '
         'style="min-height:48px;padding:10px 18px;font-size:16px;'
         'border-radius:10px;margin:4px">↩️ إرجاع من المميزة</button>'
-        '</form></body></html>')
+        '</form>'
+        '<script>(function(){var s=document.getElementById("supSel"),'
+        'c=document.getElementById("catSel");function f(){'
+        'var v=s.value;for(var i=0;i<c.options.length;i++){'
+        'var o=c.options[i],d=o.getAttribute("data-supplier");'
+        'o.hidden=!!(d&&d!==v);o.disabled=!!(d&&d!==v);}'
+        'if(c.selectedOptions[0]&&c.selectedOptions[0].disabled)'
+        'c.value="";}s.addEventListener("change",f);f();})();'
+        '</script></body></html>')
     return HTMLResponse("".join(parts))
 
 
