@@ -653,7 +653,7 @@ def _sellable_price(value):
         return False
 
 
-def _supplier_prices(selling_price, rates):
+def _supplier_prices(selling_price, rates, per_1000=False):
     """Mirror supplier_products.py:510,530. None selling_price -> unavailable.
 
     The bot detail shows $0 for None (format_price_arabic_async(... or 0));
@@ -673,10 +673,11 @@ def _supplier_prices(selling_price, rates):
                 "yer": f"{prices['yer']} ريال يمني لكل 1000",
             }
         prices = convert_price(selling_price, rates)
+        _sfx = " لكل 1000" if per_1000 else ""
         return {
-            "usd": f"${prices['usd']}",
-            "sar": f"{prices['sar']} ريال سعودي",
-            "yer": f"{prices['yer']} ريال يمني",
+            "usd": f"${prices['usd']}{_sfx}",
+            "sar": f"{prices['sar']} ريال سعودي{_sfx}",
+            "yer": f"{prices['yer']} ريال يمني{_sfx}",
         }
     except Exception:
         return {"usd": f"${selling_price}", "sar": None, "yer": None}
@@ -973,7 +974,7 @@ def _supplier_card(prod, rates, supplier_name):
             if isinstance(prod.image_url, str) and prod.image_url.startswith("http")
             else _brand_img_url(prod.name)
         ),
-        "prices": _supplier_prices(prod.selling_price, rates),
+        "prices": _supplier_prices(prod.selling_price, rates, str(getattr(prod, "external_id", "") or "").startswith("smm-")),
         "usd_value": prod.selling_price,
         "stock": _supplier_stock(prod),
         "is_new": _is_new(getattr(prod, "created_at", None)),
@@ -1978,7 +1979,8 @@ async def shop_supplier_detail(request: Request):
             supplier_name = (sup.display_name or sup.name) if sup is not None else ""
             description = _clean_description((prod.description or "").strip())
             # v70: same delivery-time notice as the bot (v69), site detail.
-            if str(getattr(prod, "external_id", "") or "").startswith("smm-"):
+            if (str(getattr(prod, "external_id", "") or "").startswith("smm-")
+                    and "يبدأ التنفيذ" not in description):
                 _notice = (
                     "⏳ ملاحظة مهمة: يبدأ تنفيذ الطلب عادة خلال دقائق، وقد "
                     "يستغرق اكتماله حتى 24 ساعة حسب ضغط الطلبات وحالة "
@@ -5122,6 +5124,13 @@ def _target_kind(prod):
     # v266: SMM services need a target from ANY supplier
     # (igcpanel supplier 10 included), like Bot Rise.
     if ext.startswith("smm-"):
+        _t = (str(getattr(prod, "category", "") or "") + " "
+              + str(getattr(prod, "name", "") or "")).lower()
+        if any(k in _t for k in ("شحن", "بوبجي", "ببجي", "فري فاير",
+                                 "pubg", "free fire")):
+            return "game"
+        if any(k in _t for k in ("اشتراك", "رقمي", "بطاقة", "كود")):
+            return ""
         return "smm"
     if int(getattr(prod, "supplier_id", 0) or 0) != 8:
         return ""
