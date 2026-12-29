@@ -2726,8 +2726,9 @@ async def _v243_apply_transfer(session, supplier_id, rows, featured,
                 "raw_data = COALESCE(raw_data, '{}'::jsonb) || "
                 "jsonb_build_object('supplier_category', "
                 "CAST(:scat AS TEXT), 'featured_category', "
-                "CAST(:feat AS TEXT)) WHERE id = :pid"),
-                {"feat": featured, "scat": supplier_category,
+                "CAST(:feat2 AS TEXT)) WHERE id = :pid"),
+                {"feat": featured, "feat2": featured,
+                 "scat": supplier_category,
                  "pid": int(pid)})
             done += 1
         else:  # return
