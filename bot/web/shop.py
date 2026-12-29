@@ -2890,7 +2890,7 @@ async def _ensure_site_tables(session):
         )
         _rows = (await session.execute(text(
             "SELECT name FROM local_categories "
-            "WHERE parent = 'المشاهدات والمتابعين'"))).fetchall()
+            "WHERE parent LIKE '%مشاهدات%'"))).fetchall()
         for _i, (_pn, _pic, _keys) in enumerate(_plats):
             _match = [r[0] for r in _rows
                       if r[0] != _pn and any(
@@ -2900,33 +2900,33 @@ async def _ensure_site_tables(session):
             await session.execute(text(
                 "INSERT INTO local_categories "
                 "(name, icon, parent, sort_order) "
-                "VALUES (:n, :ic, 'المشاهدات والمتابعين', :i) "
+                "VALUES (:n, :ic, (SELECT name FROM local_categories WHERE name LIKE '%مشاهدات%' ORDER BY id LIMIT 1), :i) "
                 "ON CONFLICT (name) DO NOTHING"),
                 {"n": _pn, "ic": _pic, "i": _i})
             for _cn in _match:
                 await session.execute(text(
                     "UPDATE local_categories SET parent = :p "
                     "WHERE name = :n "
-                    "AND parent = 'المشاهدات والمتابعين'"),
+                    "AND parent LIKE '%مشاهدات%'"),
                     {"p": _pn, "n": _cn})
         # v270b: everything else -> خدمات أخرى متنوعة
         _left = (await session.execute(text(
             "SELECT name FROM local_categories "
-            "WHERE parent = 'المشاهدات والمتابعين' "
+            "WHERE parent LIKE '%مشاهدات%' "
             "AND name NOT LIKE 'خدمات %'"))).fetchall()
         if _left:
             await session.execute(text(
                 "INSERT INTO local_categories "
                 "(name, icon, parent, sort_order) "
                 "VALUES ('خدمات أخرى متنوعة', '🧩', "
-                "'المشاهدات والمتابعين', 99) "
+                "(SELECT name FROM local_categories WHERE name LIKE '%مشاهدات%' ORDER BY id LIMIT 1), 99) "
                 "ON CONFLICT (name) DO NOTHING"))
             for _r in _left:
                 await session.execute(text(
                     "UPDATE local_categories "
                     "SET parent = 'خدمات أخرى متنوعة' "
                     "WHERE name = :n "
-                    "AND parent = 'المشاهدات والمتابعين'"),
+                    "AND parent LIKE '%مشاهدات%'"),
                     {"n": _r[0]})
         await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_support_messages "
