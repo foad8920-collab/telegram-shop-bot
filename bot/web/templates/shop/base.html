@@ -427,6 +427,7 @@ body{padding-bottom:calc(76px + env(safe-area-inset-bottom,0px))}
 <a href="/shop/offers" class="{% if request.url.path == '/shop/offers' %}active{% endif %}"><span class="ico" style="position:relative">📣<span class="off-badge off-badge-nav" hidden>0</span></span><span>العروض</span></a>
 <a href="/shop/support" class="{% if request.url.path == '/shop/support' %}active{% endif %}"><span class="ico" style="position:relative">💬<span class="sup-badge sup-badge-nav" hidden>0</span></span><span>الدعم</span></a>
 </nav>
+<button type="button" id="backBtn" aria-label="رجوع للصفحة السابقة" title="رجوع" style="position:fixed;inset-inline-start:14px;bottom:150px;z-index:60;width:48px;height:48px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(20,28,45,.92);color:#fff;font-size:22px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.4)" onclick="if(history.length>1){history.back()}else{location.href='/shop'}">→</button>
 <button type="button" class="to-top" id="toTop" aria-label="الرجوع إلى الأعلى" title="الرجوع إلى الأعلى"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
 <script>
 (function(){
