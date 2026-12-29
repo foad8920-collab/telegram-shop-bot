@@ -2288,6 +2288,25 @@ async def _wallet_img(request: Request):
     return FileResponse(path, media_type=media[ext])
 
 
+async def _flag_img(request: Request):
+    """Serve a self-hosted flag from bot/web/static/flags/<cc>.png
+    (v257: flagcdn is blocked for the owner, so flags ship with
+    the site itself)."""
+    name = (request.path_params.get("name") or "").lower()
+    if len(name) != 6 or not name[:2].isalpha() \
+            or not name.endswith(".png"):
+        return Response(status_code=404)
+    from bot.web.flags_data import FLAGS
+    import base64 as _b64
+    data = FLAGS.get(name[:2])
+    if not data:
+        return Response(status_code=404)
+    return Response(content=_b64.b64decode(data),
+                    media_type="image/png",
+                    headers={"Cache-Control":
+                             "public, max-age=604800"})
+
+
 async def _brand_img(request: Request):
     """Serve a brand logo from bot/web/static/brands/<slug>.png.
 
@@ -11532,6 +11551,7 @@ shop_routes = [
     Route("/help-img/{name}", _help_img, methods=["GET", "HEAD"]),
     Route("/wallet-img/{name}", _wallet_img, methods=["GET", "HEAD"]),
     Route("/brand-img/{name}", _brand_img, methods=["GET", "HEAD"]),
+    Route("/flags/{name}", _flag_img, methods=["GET", "HEAD"]),
     Route("/shop/auth/telegram", shop_auth_telegram, methods=["GET"]),
     Route("/shop/auth/logout", shop_auth_logout, methods=["GET"]),
     Route("/shop/login", shop_login, methods=["GET", "HEAD"]),

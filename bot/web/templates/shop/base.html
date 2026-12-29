@@ -799,7 +799,7 @@ document.addEventListener("error", function (e) {
     parts.forEach(function (part) {
       if (re.test(part) && part.length === 4) {
         var img = document.createElement("img");
-        img.src = "https://flagcdn.com/24x18/" + code(part) + ".png";
+        img.src = "/flags/" + code(part) + ".png";
         img.alt = ""; img.width = 24; img.height = 18;
         img.loading = "lazy";
         img.style.cssText =
