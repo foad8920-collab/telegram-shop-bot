@@ -57,13 +57,20 @@ def local_node_keys(category):
 
 
 def baseline_hidden(name, category):
-    """Owner's standing hides: Netflix, «خدمات أخرى», «مجانية»."""
+    """Owner's standing hides: Netflix, «خدمات أخرى», «مجانية»,
+    and the v243 permanent blocklist (Israel ban).  A manual
+    per-product ON must never revive a blocked product, so
+    effective_visible checks the blocklist before the override."""
     n = str(name or "")
-    return (
-        "netflix" in n.lower()
-        or "خدمات أخرى" in str(category or "")
-        or "مجاني" in n
-    )
+    if ("netflix" in n.lower()
+            or "خدمات أخرى" in str(category or "")
+            or "مجاني" in n):
+        return True
+    try:
+        from bot.misc.services.blocklist import is_blocked
+        return is_blocked(name, category)
+    except Exception:
+        return False
 
 
 def effective_visible(overrides, node_keys, product_key, name, category,
@@ -74,6 +81,14 @@ def effective_visible(overrides, node_keys, product_key, name, category,
     everything; product OFF hides; product ON beats baseline hides
     but not an ancestor OFF; otherwise baseline rules decide.
     """
+    # v243: permanent blocklist beats every override, including a
+    # manual per-product ON.
+    try:
+        from bot.misc.services.blocklist import is_blocked
+        if is_blocked(name, category):
+            return False
+    except Exception:
+        pass
     for key in node_keys:
         if overrides.get(key) is False:
             return False

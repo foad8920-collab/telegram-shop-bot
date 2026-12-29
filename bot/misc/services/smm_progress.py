@@ -140,12 +140,29 @@ async def refresh_smm_progress(order_id, *, bot=None, force=False, min_seconds=N
             return current, None, True
         if supplier is None or not supplier.api_key:
             return current, "تعذر جلب الحالة الآن، حاول لاحقاً.", False
+        order_qty, user_id = order.quantity, order.user_id
+        product_name = product.name if product else "خدمة متابعين ومشاهدات"
+        # v243: standard SMM panel status (POST action=status);
+        # its payload feeds progress_from unchanged.
+        from bot.misc.services.smm_panel import (
+            SmmPanelClient, is_smm_panel_url)
+        if is_smm_panel_url(supplier.api_url):
+            try:
+                async with SmmPanelClient(
+                        supplier.api_url, supplier.api_key) as _panel:
+                    _ok, data, _err = await _panel.order_status(
+                        order.external_order_id)
+            except Exception:
+                logger.exception(
+                    "SMM panel progress fetch failed order=%s", order_id)
+                return current, "تعذر جلب الحالة من المورد، حاول بعد قليل.", False
+            if not _ok:
+                return current, _err or "تعذر جلب الحالة من المورد.", False
+            return await _store_progress(
+                order_id, order_qty, user_id, product_name, data, bot)
         url = (f"{_api_url(supplier.api_url)}?action=order_status"
                f"&order_number={order.external_order_id}")
         api_key = supplier.api_key
-        order_qty, user_id = order.quantity, order.user_id
-        product_name = product.name if product else "خدمة متابعين ومشاهدات"
-
     try:
         timeout = aiohttp.ClientTimeout(total=30)
         headers = {"Authorization": f"Bearer {api_key}",
@@ -163,6 +180,12 @@ async def refresh_smm_progress(order_id, *, bot=None, force=False, min_seconds=N
             msg = str(data.get("message") or data.get("error") or "")
         return current, msg or "تعذر جلب الحالة من المورد.", False
 
+    return await _store_progress(
+        order_id, order_qty, user_id, product_name, data, bot)
+
+
+async def _store_progress(order_id, order_qty, user_id, product_name,
+                          data, bot):
     prog = progress_from(order_qty, data)
     notify = False
     async with Database().session() as session:

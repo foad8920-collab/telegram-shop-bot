@@ -230,6 +230,19 @@ async def _startup(dp: Dispatcher, bot: Bot, ctx: AppContext, storage) -> None:
     from bot.misc.services.supplier_sync import ensure_supplier_currency_diff_column
     await ensure_supplier_currency_diff_column()
 
+    # v243: hidden-supplier + permanent blocklist schema, then hide
+    # any already-listed blocked product store-wide (Israel ban).
+    # Guarded: failure never breaks startup; sync/admin retry ensure.
+    try:
+        from bot.misc.services.blocklist import (
+            ensure_v243_schema, sweep_blocked_products)
+        await ensure_v243_schema()
+        async with _Database().session() as _bl_session:
+            await sweep_blocked_products(_bl_session)
+            await _bl_session.commit()
+    except Exception:
+        logging.exception("v243 blocklist startup sweep failed")
+
     # Button English name column (v26.9): ensure bot_buttons.button_text_en
     # exists before the admin panel reads it.
     from bot.keyboards.dynamic import ensure_button_text_en_column

@@ -805,6 +805,12 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
 
     # ---- Load supplier ----
     await ensure_supplier_currency_diff_column()
+    # v243: hidden-supplier + blocklist schema (auto-DDL, no migration)
+    from bot.misc.services.blocklist import (
+        ensure_v243_schema as _ensure_v243,
+        load_blocked_terms as _load_blocked_terms,
+    )
+    await _ensure_v243()
     async with Database().session() as session:
         supplier = await session.get(Supplier, supplier_id)
         if supplier is None:
@@ -812,6 +818,7 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
             report["error"] = f"Supplier {supplier_id} not found"
             return report
         is_stackvault = "stackvault" in (supplier.name or "").lower()
+        supplier_is_hidden = bool(getattr(supplier, "is_hidden", False))
         supplier_margin = _to_decimal(getattr(supplier, "profit_margin", None))
         currency_diff_percent = _to_decimal(getattr(supplier, "currency_diff_percent", None), Decimal("10"))
 
@@ -1021,6 +1028,12 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
             supplier_node_keys as _vis_keys,
         )
         _vis_overrides = await _load_vis_overrides(session)
+        # v243: permanent blocklist terms (code + admin table)
+        from bot.misc.services.blocklist import (
+            is_blocked as _is_blocked,
+            load_blocked_terms as _load_terms,
+        )
+        _blocked_terms = await _load_terms(session)
         # Preload existing products for this supplier.
         # v84: visible sms-* rows are NOT preloaded either -
         # live 2026-12-17 that was all 33680 accumulated rows
@@ -1093,6 +1106,11 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
             _old_available = existing.is_available if existing is not None else None
             _old_visible = existing.is_visible if existing is not None else True
             _quiet = bool(product.get("quiet"))
+            # v243: permanent blocklist + featured-move preservation.
+            _blocked = _is_blocked(name, category, ext_id, product,
+                                   terms=_blocked_terms)
+            _moved = bool(existing is not None
+                          and getattr(existing, "show_in_local", False))
             _folder_id = None
             if _folder_schema_ok and product.get("folder_path"):
                 _folder_id = await _ensure_folder_path(
@@ -1184,7 +1202,11 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                 if description:
                     existing.description = str(description)
                 existing.description_synced_at = desc_synced_at_new
-                existing.category = category
+                # v243: a product moved to featured keeps its chosen
+                # featured category; the supplier category is kept
+                # in raw_data instead of overwriting the folder.
+                if not _moved:
+                    existing.category = category
                 existing.cost_price = cost_price
                 existing.selling_price = selling_price
                 existing.manual_price = manual_price
@@ -1194,11 +1216,22 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                 existing.is_available = is_available
                 # A delisted product that returns and is available again
                 # is shown again (it was hidden when it disappeared).
-                if "netflix" in str(name or "").lower() and (
+                if _blocked:
+                    # v243: blocked forever -- never visible/featured,
+                    # even if it was moved before the ban/term existed.
+                    existing.is_blocked = True
+                    existing.is_visible = False
+                    existing.show_in_local = False
+                    _moved = False
+                elif "netflix" in str(name or "").lower() and (
                         _vis_overrides.get(f"prod:{existing.id}")
                         is not True):
                     existing.is_visible = False
                     existing.is_available = False
+                elif supplier_is_hidden and not _moved:
+                    # v243: hidden supplier -- only featured-moved
+                    # products may show; the rest stay invisible.
+                    existing.is_visible = False
                 else:
                     # v162 revive + manual overrides: anything the
                     # supplier lists again and is available shows,
@@ -1210,9 +1243,24 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                         _vis_keys(supplier_id, category),
                         f"prod:{existing.id}", name, category,
                         bool(is_available))
-                existing.raw_data = product
+                # v243: merge raw_data so featured-move markers and
+                # the original supplier category survive every sync.
+                _new_raw = dict(product) if isinstance(product, dict) else {}
+                _old_raw = existing.raw_data if isinstance(
+                    existing.raw_data, dict) else {}
+                for _keep in ("supplier_category", "featured_category",
+                              "moved_to_featured_at"):
+                    if _old_raw.get(_keep) is not None:
+                        _new_raw.setdefault(_keep, _old_raw[_keep])
+                if category:
+                    _new_raw["supplier_category"] = category
+                if _moved and existing.category:
+                    _new_raw["featured_category"] = existing.category
+                existing.raw_data = _new_raw
+                existing.is_blocked = bool(_blocked)
                 existing.last_synced_at = now
-                if _old_visible is not False:
+                if _old_visible is not False and not _blocked and (
+                        not supplier_is_hidden or _moved):
                     _price_changed = _old_price is not None and _old_price != selling_price
                     _stock_out = _old_stock is not None and _old_stock > 0 and stock is not None and stock <= 0
                     _stock_back = _old_stock is not None and _old_stock <= 0 and stock is not None and stock > 0
@@ -1242,11 +1290,18 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                     stock=stock,
                     is_unlimited=is_unlimited,
                     is_available=is_available,
-                    is_visible=_eff_visible(
-                        _vis_overrides,
-                        _vis_keys(supplier_id, category),
-                        "prod:0", name, category, bool(is_available)),
-                    raw_data=product,
+                    # v243: new products of a hidden supplier (and
+                    # blocked products of any supplier) sync invisible.
+                    is_visible=(False if (_blocked or supplier_is_hidden)
+                                else _eff_visible(
+                                    _vis_overrides,
+                                    _vis_keys(supplier_id, category),
+                                    "prod:0", name, category,
+                                    bool(is_available))),
+                    is_blocked=bool(_blocked),
+                    raw_data=({**product,
+                               "supplier_category": category}
+                              if isinstance(product, dict) else product),
                     last_synced_at=now,
                     description_synced_at=desc_synced_at_new,
                 )
@@ -1254,7 +1309,9 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                 await session.flush()
                 # Only announce a new product when it can actually be
                 # bought; a 0-price / unavailable item is not a launch.
-                if selling_price is not None and selling_price > 0 and is_available:
+                if (selling_price is not None and selling_price > 0
+                        and is_available and not _blocked
+                        and not supplier_is_hidden):
                     events.append({"kind": "new", "name": name, "category": category, "price_old": None, "price_new": selling_price, "stock_old": None, "stock_new": stock, "available_old": False, "available_new": is_available, "supplier_id": supplier_id, "product_id": sp.id})
                 await _assign_folder(session, sp.id, _folder_id)
                 report["added"] += 1
@@ -1539,6 +1596,17 @@ async def _fetch_products(supplier: Supplier) -> list[dict]:
                 return products, preserve
         except BotRiseError as e:
             raise ValueError(f"Bot Rise supplier failed: {e}") from e
+
+    # --- SMM panel (standard API v2: igcpanel and peers) ---
+    from bot.misc.services.smm_panel import (
+        SmmPanelClient, SmmPanelError, is_smm_panel_url,
+    )
+    if is_smm_panel_url(api_url):
+        try:
+            async with SmmPanelClient(api_url, api_key) as client:
+                return await client.get_products(), ()
+        except SmmPanelError as e:
+            raise ValueError(f"SMM panel supplier failed: {e}") from e
 
     # --- Generic fallback ---
     from bot.misc.services.generic_supplier import (

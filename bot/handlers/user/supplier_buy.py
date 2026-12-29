@@ -34,14 +34,33 @@ NL = chr(10)
 
 
 def _is_botrise_autobuy(supplier_id, external_id) -> bool:
-    """Auto-purchase: all Bot Rise sections."""
+    """Auto-purchase: all Bot Rise sections + SMM-panel services
+    from any supplier (v243, igcpanel-style API v2)."""
     ext = str(external_id or "")
+    if ext.startswith("smm-"):
+        return True
     return (
         int(supplier_id or 0) == 8
         and ext.split("-", 1)[0] in
         ("digital", "sms", "tg", "game", "store", "smm", "wa")
         and "-" in ext
     )
+
+
+def _v243_buy_blocked(product, supplier) -> bool:
+    """Blocked, or hidden-supplier product not in featured."""
+    if product is None:
+        return True
+    try:
+        from bot.misc.services.blocklist import product_is_blocked
+        if product_is_blocked(product):
+            return True
+    except Exception:
+        if getattr(product, "is_blocked", False):
+            return True
+    return bool(supplier is not None
+                and getattr(supplier, "is_hidden", False)
+                and not getattr(product, "show_in_local", False))
 
 
 def _supplier_start_param(supplier_id, external_id):
@@ -413,6 +432,10 @@ async def supplier_buy_start(call: CallbackQuery, state: FSMContext) -> None:
         if product is None or product.supplier_id != supplier_id:
             await call.answer("المنتج غير موجود.", show_alert=True)
             return
+        _sup = await session.get(Supplier, supplier_id)
+        if _v243_buy_blocked(product, _sup):
+            await call.answer("المنتج غير موجود.", show_alert=True)
+            return
 
         is_smm = _is_smm_ext(getattr(product, "external_id", ""))
         if is_smm:
@@ -669,6 +692,10 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
             if product is None:
                 await call.answer("المنتج غير موجود.", show_alert=True)
                 return
+            _sup = await session.get(Supplier, product.supplier_id)
+            if _v243_buy_blocked(product, _sup):
+                await call.answer("المنتج غير موجود.", show_alert=True)
+                return
 
             _smm = _is_smm_ext(getattr(product, "external_id", ""))
             if not _smm and not product.is_unlimited and int(product.stock or 0) < qty:
@@ -906,6 +933,10 @@ async def supplier_wallet_proof_handler(message: Message, state: FSMContext) -> 
                 await state.clear()
                 return
             supplier = await session.get(Supplier, int(supplier_id))
+            if _v243_buy_blocked(product, supplier):
+                await message.answer(" المنتج غير موجود.")
+                await state.clear()
+                return
 
             unit_price = _unit_price(product)
             total = _order_total(
@@ -1120,6 +1151,10 @@ async def supplier_txid_handler(message: Message, state: FSMContext) -> None:
                 await state.clear()
                 return
             supplier = await session.get(Supplier, int(supplier_id))
+            if _v243_buy_blocked(product, supplier):
+                await message.answer(" المنتج غير موجود.")
+                await state.clear()
+                return
             unit_price = _unit_price(product)
             total = _order_total(
                 unit_price, int(qty),

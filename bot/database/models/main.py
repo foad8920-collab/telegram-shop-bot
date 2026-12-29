@@ -527,6 +527,12 @@ class Supplier(Database.BASE):
     currency_diff_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=10)
     style: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, default='primary')
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    # v243: hidden supplier -- active, syncs and fulfills, but has
+    # no chip/section anywhere; only products moved to featured
+    # (show_in_local) are visible to customers.  Column created by
+    # blocklist.ensure_v243_schema (no manual migration).
+    is_hidden: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default='false')
 
     # --- Presentation ---
     display_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
@@ -709,6 +715,29 @@ class LocalCategory(Database.BASE):
         onupdate=func.now())
 
 
+class BlockedTerm(Database.BASE):
+    """v243: admin-editable permanent blocklist term.
+
+    Seeded with the Israel variants (owner decision 2026-12-29);
+    code-level terms in bot.misc.services.blocklist always apply
+    even if a row here is deactivated.  Table auto-created by
+    blocklist.ensure_v243_schema (no manual migration).
+    """
+    __tablename__ = 'blocked_terms'
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    term: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default='true')
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(),
+        onupdate=func.now())
+
+    def __str__(self):
+        return self.term or ""
+
+
 class LocalSubscriptionOrder(Database.BASE):
     """Purchase order for a local subscription.
 
@@ -853,6 +882,11 @@ class SupplierProduct(Database.BASE):
     is_available: Mapped[bool] = mapped_column(Boolean, default=True)
     is_visible: Mapped[bool] = mapped_column(Boolean, default=True)
     show_in_local: Mapped[bool] = mapped_column(Boolean, default=False)
+    # v243: permanent blocklist hit (Israel ban + admin terms).
+    # Blocked rows are never visible, featured or purchasable;
+    # sync keeps them hidden even when the supplier re-lists them.
+    is_blocked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default='false')
 
     raw_data: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     last_synced_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

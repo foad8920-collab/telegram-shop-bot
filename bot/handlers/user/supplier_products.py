@@ -156,7 +156,7 @@ async def _sql_category_counts(session, supplier_id, sa_func, sa_or):
         select(sa_func.count(sa_func.distinct(SupplierProduct.category)))
         .where(
             SupplierProduct.supplier_id == supplier_id,
-            SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+            SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
             SupplierProduct.category.isnot(None),
             SupplierProduct.category != "",
         )
@@ -167,7 +167,7 @@ async def _sql_category_counts(session, supplier_id, sa_func, sa_or):
         select(sa_func.count(SupplierProduct.id))
         .where(
             SupplierProduct.supplier_id == supplier_id,
-            SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+            SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
             sa_or(
                 SupplierProduct.category.is_(None),
                 SupplierProduct.category == "",
@@ -185,7 +185,7 @@ async def _sql_category_counts(session, supplier_id, sa_func, sa_or):
             )
             .where(
                 SupplierProduct.supplier_id == supplier_id,
-                SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
                 SupplierProduct.category.isnot(None),
                 SupplierProduct.category != "",
             )
@@ -206,6 +206,8 @@ async def _build_categories_kb(
 
     async with Database().session() as session:
         supplier = await session.get(Supplier, supplier_id)
+        if supplier is not None and getattr(supplier, "is_hidden", False):
+            supplier = None  # v243: hidden supplier has no bot section
         if supplier is None:
             return (" Supplier not found." if get_current_locale() == "en" else " المورد غير موجود."), InlineKeyboardMarkup(inline_keyboard=[])
 
@@ -217,7 +219,7 @@ async def _build_categories_kb(
             _all_result = await session.execute(
                 select(SupplierProduct).where(
                     SupplierProduct.supplier_id == supplier_id,
-                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
                 )
             )
             _overlaid = await _overlay_rows(session, _all_result.scalars().all())
@@ -282,7 +284,7 @@ async def _build_categories_kb(
                 select(SupplierProduct)
                 .where(
                     SupplierProduct.supplier_id == supplier_id,
-                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
                     sa_or(
                         SupplierProduct.category.is_(None),
                         SupplierProduct.category == "",
@@ -504,6 +506,8 @@ async def supplier_uncat_page_handler(call: CallbackQuery, state: FSMContext) ->
 async def _build_products_kb(supplier_id: int, category: str, page: int) -> tuple[str, InlineKeyboardMarkup]:
     async with Database().session() as session:
         supplier = await session.get(Supplier, supplier_id)
+        if supplier is not None and getattr(supplier, "is_hidden", False):
+            supplier = None  # v243: hidden supplier has no bot section
         if supplier is None:
             return (" Supplier not found." if get_current_locale() == "en" else " المورد غير موجود."), InlineKeyboardMarkup(inline_keyboard=[])
 
@@ -514,7 +518,7 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
             result = await session.execute(
                 select(SupplierProduct).where(
                     SupplierProduct.supplier_id == supplier_id,
-                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
                 )
             )
         else:
@@ -523,7 +527,7 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
                 .where(
                     SupplierProduct.supplier_id == supplier_id,
                     SupplierProduct.category == category,
-                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
                 )
                 .order_by(SupplierProduct.is_available.desc(), SupplierProduct.selling_price.asc())
             )
@@ -674,6 +678,19 @@ async def supplier_product_detail_handler(call: CallbackQuery, state: FSMContext
         if prod is None:
             await call.answer(" Product not found." if get_current_locale() == "en" else " المنتج غير موجود.", show_alert=True)
             return
+        # v243: blocked, or hidden-supplier product not moved to
+        # featured, never opens in the bot.
+        _sup = await session.get(Supplier, supplier_id)
+        try:
+            from bot.misc.services.blocklist import product_is_blocked
+            _blocked = product_is_blocked(prod)
+        except Exception:
+            _blocked = bool(getattr(prod, "is_blocked", False))
+        if _blocked or (_sup is not None
+                        and getattr(_sup, "is_hidden", False)
+                        and not getattr(prod, "show_in_local", False)):
+            await call.answer(" Product not found." if get_current_locale() == "en" else " المنتج غير موجود.", show_alert=True)
+            return
 
     name = prod.name or ""
     price = _fmt(prod.selling_price) if prod.selling_price else "?"
@@ -763,6 +780,8 @@ async def supplier_search_start_handler(call: CallbackQuery, state: FSMContext) 
 
     async with Database().session() as session:
         supplier = await session.get(Supplier, supplier_id)
+        if supplier is not None and getattr(supplier, "is_hidden", False):
+            supplier = None  # v243: hidden supplier has no bot section
         if supplier is None:
             await call.answer(" Supplier not found." if get_current_locale() == "en" else " المورد غير موجود.", show_alert=True)
             return
@@ -834,7 +853,7 @@ async def supplier_search_message_handler(message: Message, state: FSMContext) -
             result = await session.execute(
                 select(SupplierProduct).where(
                     SupplierProduct.supplier_id == supplier_id,
-                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
                 )
             )
             products = await _overlay_rows(session, result.scalars().all())
@@ -851,7 +870,7 @@ async def supplier_search_message_handler(message: Message, state: FSMContext) -
                 select(SupplierProduct)
                 .where(
                     SupplierProduct.supplier_id == supplier_id,
-                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False,
+                    SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
                     sa_func.lower(SupplierProduct.name).like(f"%{query.lower()}%"),
                 )
                 .order_by(

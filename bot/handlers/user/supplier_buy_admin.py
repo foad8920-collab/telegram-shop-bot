@@ -1108,6 +1108,10 @@ async def buy_reject_reason_receive(message: Message, state: FSMContext) -> None
 _AUTOBUY_SECTIONS = ("wa-ready", "digital", "sms", "tg", "game", "store", "smm")
 
 
+class _PanelDone(Exception):
+    """Internal: SMM-panel purchase finished inside the shared try."""
+
+
 def _autobuy_section(external_id) -> str:
     ext = str(external_id or "")
     for section in _AUTOBUY_SECTIONS:
@@ -1162,7 +1166,7 @@ def _autobuy_payload(product_id, quantity, unit_cost) -> dict:
             "quantity": qty, "expected_price_usd": float(total)}
 
 
-def _autobuy_plan(order, product):
+def _autobuy_plan(order, product, supplier=None):
     """(plan, error). Pure purchase-request builder per section.
 
     plan: section, endpoint ('v2'|'sms'), payload, cost_total
@@ -1339,10 +1343,18 @@ def _autobuy_plan(order, product):
         # SMM cost_price is supplier price per 1000.
         cost_total = (unit_cost * qty / Decimal(1000)).quantize(
             Decimal("0.000001"))
+        detail = [f"رابط الهدف: <code>{html.escape(target)}</code>",
+                  f"الكمية: <b>{qty}</b>"]
+        # v243: standard SMM panel (igcpanel API v2) payload.
+        from bot.misc.services.smm_panel import is_smm_panel_url
+        if raw.get("smm_panel") or is_smm_panel_url(
+                getattr(supplier, "api_url", "")):
+            return plan({"action": "add", "service": int(sid),
+                         "quantity": qty, "link": target}, cost_total,
+                        endpoint="smm_panel", detail=detail)
         return plan({"action": "order", "service_id": int(sid),
                      "quantity": qty, "link": target}, cost_total,
-                    detail=[f"رابط الهدف: <code>{html.escape(target)}</code>",
-                            f"الكمية: <b>{qty}</b>"])
+                    detail=detail)
 
     return None, "هذا القسم غير مدعوم في الشراء التلقائي بعد."
 
@@ -1384,7 +1396,8 @@ def _autobuy_parse_response(data):
             data.get("message") or data.get("description")
             or data.get("error") or "رفض المورد الشراء")
     external_id = str(data.get("activation_id") or data.get("order_id")
-                      or data.get("order_number") or "")
+                      or data.get("order_number")
+                      or data.get("order") or "")
     return True, external_id, _autobuy_delivery_text(data), ""
 
 
@@ -1453,11 +1466,16 @@ async def _autobuy_load(order_id):
         return order, product, supplier
 
 
-def _autobuy_validate(order, product):
+def _autobuy_validate(order, product, supplier=None):
     if order is None:
         return "الطلب غير موجود."
     if int(order.supplier_id or 0) != 8:
-        return "الشراء التلقائي متاح لمورد Bot Rise فقط حالياً."
+        # v243: SMM-panel services fulfill from any supplier.
+        from bot.misc.services.smm_panel import is_smm_panel_url
+        if not (product is not None
+                and _autobuy_section(product.external_id) == "smm"
+                and is_smm_panel_url(getattr(supplier, "api_url", ""))):
+            return "الشراء التلقائي متاح لمورد Bot Rise وخدمات بوابات المشاهدات حالياً."
     if order.status not in ("pending", "processing"):
         return f"الطلب في حالة: {order.status}."
     if product is None or not _autobuy_section(product.external_id):
@@ -1530,7 +1548,7 @@ async def supplier_autobuy_start(call: CallbackQuery) -> None:
         await call.answer("معرّف غير صالح.", show_alert=True)
         return
     order, product, _supplier = await _autobuy_load(order_id)
-    error = _autobuy_validate(order, product)
+    error = _autobuy_validate(order, product, _supplier)
     if error:
         await call.answer(error, show_alert=True)
         return
@@ -1559,7 +1577,7 @@ async def supplier_autobuy_start(call: CallbackQuery) -> None:
             "شراء سابق بدأ ولم تُعرف نتيجته. تحقق من طلباتك عند المورد قبل أي محاولة جديدة.",
             show_alert=True)
         return
-    plan, plan_error = _autobuy_plan(order, product)
+    plan, plan_error = _autobuy_plan(order, product, _supplier)
     if plan_error:
         await call.answer(plan_error, show_alert=True)
         return
@@ -1572,7 +1590,7 @@ async def supplier_autobuy_start(call: CallbackQuery) -> None:
         *plan["detail_lines"],
         f"تكلفة المورد التقريبية: <b>{_fmt(plan['cost_total'])}</b>",
         "",
-        "سيُخصم المبلغ من رصيدك عند Bot Rise فور التأكيد.",
+        f"سيُخصم المبلغ من رصيدك عند {html.escape(str(getattr(_supplier, 'display_name', None) or getattr(_supplier, 'name', None) or 'المورد'))} فور التأكيد.",
         "إن رفض المورد الشراء يبقى الطلب للشراء اليدوي.",
     ])
     markup = InlineKeyboardMarkup(inline_keyboard=[
@@ -1608,7 +1626,7 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
         await call.answer("معرّف غير صالح.", show_alert=True)
         return
     order, product, supplier = await _autobuy_load(order_id)
-    error = _autobuy_validate(order, product)
+    error = _autobuy_validate(order, product, supplier)
     if error:
         await call.answer(error, show_alert=True)
         return
@@ -1619,7 +1637,7 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
     if supplier is None or not supplier.api_key:
         await call.answer("بيانات API المورد غير موجودة.", show_alert=True)
         return
-    plan, plan_error = _autobuy_plan(order, product)
+    plan, plan_error = _autobuy_plan(order, product, supplier)
     if plan_error:
         await call.answer(plan_error, show_alert=True)
         return
@@ -1649,6 +1667,18 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
 
     data, network_error = None, ""
     try:
+        if plan["endpoint"] == "smm_panel":
+            # v243: POST key+action=add; claim above already guards
+            # double purchase (started/done), exactly like Bot Rise.
+            from bot.misc.services.smm_panel import SmmPanelClient
+            async with SmmPanelClient(supplier.api_url,
+                                      supplier.api_key) as _panel:
+                _ok, _ext, _err = await _panel.add_order(
+                    payload["service"], payload["link"],
+                    payload["quantity"])
+            data = ({"success": True, "order": _ext} if _ok
+                    else {"success": False, "error": _err})
+            raise _PanelDone()
         timeout = aiohttp.ClientTimeout(total=30)
         headers = {"Authorization": f"Bearer {supplier.api_key}",
                    "Content-Type": "application/json",
@@ -1665,8 +1695,10 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
                 if _ok_try or (isinstance(data, dict) and str(data.get("status")) == "review"):
                     payload = _payload
                     break
+    except _PanelDone:
+        pass
     except Exception as e:
-        logger.exception("Bot Rise autobuy failed order=%s", order_id)
+        logger.exception("autobuy failed order=%s", order_id)
         network_error = str(e)
 
     if network_error:
@@ -1778,6 +1810,37 @@ async def supplier_autobuy_status(call: CallbackQuery) -> None:
         await call.answer("الطلب غير موجود.", show_alert=True)
         return
     section = _autobuy_section(product.external_id)
+    # v243: SMM panel status via POST action=status + live progress.
+    from bot.misc.services.smm_panel import (
+        SmmPanelClient, is_smm_panel_url)
+    if section == "smm" and is_smm_panel_url(supplier.api_url):
+        if not order.external_order_id:
+            await call.answer("لا يوجد رقم طلب مورد محفوظ لهذا الطلب بعد.",
+                              show_alert=True)
+            return
+        try:
+            from bot.misc.services.smm_progress import (
+                edit_live_progress, refresh_smm_progress)
+            prog, prog_err, _rl = await refresh_smm_progress(
+                order_id, bot=call.bot, force=True)
+            await edit_live_progress(call.bot, order_id)
+            if prog is None:
+                await _edit_or_send(
+                    call,
+                    f"تعذر جلب الحالة: <code>{html.escape(str(prog_err or ''))}</code>",
+                    reply_markup=_autobuy_result_markup(order_id, section))
+            else:
+                await _edit_or_send(call, NL.join([
+                    f"✅ <b>تم الشراء من المورد - الطلب #{order_id}</b>",
+                    f"رقم طلب المورد: <code>{html.escape(str(order.external_order_id))}</code>",
+                    "",
+                    f"<b>حالة الطلب عند المورد:</b> {html.escape(str(prog.get('status_ar') or ''))}",
+                    f"تم: <b>{prog.get('done')}</b> من <b>{prog.get('quantity')}</b> — المتبقي: <b>{prog.get('remains')}</b>",
+                ]), reply_markup=_autobuy_result_markup(order_id, section))
+        except Exception:
+            logger.exception("smm panel status failed order=%s", order_id)
+            await call.answer("تعذر جلب الحالة من المورد.", show_alert=True)
+        return
     url, _label = _autobuy_status_request(
         section, order.external_order_id, supplier.api_url)
     if not url:

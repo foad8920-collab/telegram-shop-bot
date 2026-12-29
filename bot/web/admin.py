@@ -89,7 +89,7 @@ from bot.database.models.main import (
     Supplier, SupplierProduct, SupplierPricingRule,
     SupplierCategoryMarkup, SupplierPriceOverride,
     SupplierOrder, SupplierSyncLog,
-    LocalSubscription, LocalCategory, BotButton, PaymentMethod, PaymentAccount,
+    LocalSubscription, LocalCategory, BlockedTerm, BotButton, PaymentMethod, PaymentAccount,
     LocalSubscriptionOrder, LocalSubscriptionCode,
     
     User, Role, Categories, Goods, ItemValues,
@@ -1772,9 +1772,11 @@ class SupplierSyncLogAdmin(ModelView, model=SupplierSyncLog):
 
 def _transfer_link(model, attribute):
     from markupsafe import Markup
+    if getattr(model, "is_blocked", False):
+        return Markup('<span style="color:#b42318">محظور نهائياً ⛔</span>')
     if getattr(model, "show_in_local", False):
-        return Markup(f'<a href="/admin/supplier-product-toggle/{model.id}">إرجاع إلى الموردين</a>')
-    return Markup(f'<a href="/admin/supplier-product-toggle/{model.id}">نقل إلى المحلية</a>')
+        return Markup(f'<a href="/admin/supplier-product-toggle/{model.id}">إرجاع من المميزة</a>')
+    return Markup(f'<a href="/admin/supplier-product-toggle/{model.id}">نقل إلى المميزة</a>')
 
 
 class SupplierProductAdmin(ModelView, model=SupplierProduct):
@@ -1796,6 +1798,7 @@ class SupplierProductAdmin(ModelView, model=SupplierProduct):
         SupplierProduct.manual_price,
         SupplierProduct.stock,
         SupplierProduct.is_visible,
+        SupplierProduct.is_blocked,
         SupplierProduct.last_synced_at,
     ]
     column_searchable_list = [
@@ -1816,6 +1819,7 @@ class SupplierProductAdmin(ModelView, model=SupplierProduct):
         BooleanFilter(SupplierProduct.is_visible, title="ظاهر"),
         BooleanFilter(SupplierProduct.is_available, title="متوفر"),
         BooleanFilter(SupplierProduct.show_in_local, title="في المحلية"),
+        BooleanFilter(SupplierProduct.is_blocked, title="محظور نهائياً"),
     ]
     column_labels = {
         "supplier_id": "المورد",
@@ -1829,6 +1833,7 @@ class SupplierProductAdmin(ModelView, model=SupplierProduct):
         "stock": "المخزون",
         "is_visible": "ظاهر",
         "show_in_local": "في المحلية",
+        "is_blocked": "محظور نهائياً",
         "is_available": "متوفر",
         "last_synced_at": "آخر مزامنة",
     }
@@ -1864,6 +1869,7 @@ class SupplierView(ModelView, model=Supplier):
         Supplier.last_sync_at,
         Supplier.last_sync_status,
         Supplier.is_active,
+        Supplier.is_hidden,
     ]
     column_searchable_list = [
         Supplier.name,
@@ -1878,6 +1884,7 @@ class SupplierView(ModelView, model=Supplier):
     column_default_sort = [("sort_order", False), ("id", False)]
     column_filters = [
         BooleanFilter(Supplier.is_active, title="مفعّل"),
+        BooleanFilter(Supplier.is_hidden, title="مخفي (بلا قسم)"),
         AllUniqueStringValuesFilter(Supplier.last_sync_status, title="حالة المزامنة"),
     ]
     column_labels = {
@@ -1890,6 +1897,7 @@ class SupplierView(ModelView, model=Supplier):
         "currency_diff_percent": "فارق العملة %",
         "style": "اللون",
         "is_active": "مفعّل",
+        "is_hidden": "مخفي (شغال بلا قسم، يظهر منه المنقول للمميزة فقط)",
         "display_name": "الاسم المعروض",
         "icon_emoji": "الأيقونة",
         "sort_order": "الترتيب",
@@ -1925,6 +1933,7 @@ class SupplierView(ModelView, model=Supplier):
         Supplier.auto_purchase_enabled,
         Supplier.auto_purchase_threshold,
         Supplier.is_active,
+        Supplier.is_hidden,
         Supplier.notes,
     ]
 
@@ -2648,6 +2657,293 @@ class PaymentMethodView(ModelView, model=PaymentMethod):
     icon = "fa-solid fa-money-bill-transfer"
 
 
+# ============================================================
+#  v243: نقل منتجات الموردين للمميزة + قائمة الحظر الدائمة
+#  Generic for any supplier: bulk category transfer, single
+#  product transfer/return, permanent blocklist enforcement.
+# ============================================================
+
+async def _v243_transfer_rows(session, supplier_id, source_category,
+                              product_ids):
+    """Candidate rows for a transfer/return action."""
+    params = {"sid": int(supplier_id)}
+    where = ["supplier_id = :sid"]
+    if product_ids:
+        marks = []
+        for j, pid in enumerate(product_ids[:2000]):
+            params[f"p{j}"] = int(pid)
+            marks.append(f":p{j}")
+        where.append(f"id IN ({', '.join(marks)})")
+    elif source_category:
+        # Match the stored category or the preserved supplier
+        # category (moved products keep the featured name stored).
+        where.append(
+            "(category = :cat OR raw_data->>'supplier_category' = :cat)")
+        params["cat"] = source_category
+    rows = (await session.execute(text(
+        "SELECT id, name, category, external_id, raw_data, "
+        "show_in_local, is_blocked FROM supplier_products WHERE "
+        + " AND ".join(where) + " ORDER BY id"), params)).all()
+    return rows
+
+
+async def _v243_apply_transfer(session, supplier_id, rows, featured,
+                               action):
+    """Transfer rows to featured / return them. Returns counts dict.
+
+    Blocked products are never transferred (permanent ban) and are
+    forced hidden; returning a product of a hidden supplier hides
+    it again and restores its supplier category.
+    """
+    from bot.misc.services.blocklist import is_blocked, load_blocked_terms
+    terms = await load_blocked_terms(session)
+    sup_row = (await session.execute(text(
+        "SELECT is_hidden FROM suppliers WHERE id = :sid"),
+        {"sid": int(supplier_id)})).first()
+    supplier_hidden = bool(sup_row and sup_row[0])
+    done = blocked = skipped = 0
+    for r in rows:
+        pid, name, category, external_id, raw, in_local, is_blk = r
+        raw = raw if isinstance(raw, dict) else {}
+        if is_blk or is_blocked(name, category, external_id, raw,
+                                terms=terms):
+            await session.execute(text(
+                "UPDATE supplier_products SET is_visible = FALSE, "
+                "show_in_local = FALSE, is_blocked = TRUE "
+                "WHERE id = :pid"), {"pid": int(pid)})
+            blocked += 1
+            continue
+        if action == "transfer":
+            if in_local and category == featured:
+                skipped += 1
+                continue
+            supplier_category = (
+                raw.get("supplier_category")
+                or (category if not in_local else None))
+            await session.execute(text(
+                "UPDATE supplier_products SET show_in_local = TRUE, "
+                "is_visible = TRUE, category = :feat, "
+                "raw_data = COALESCE(raw_data, '{}'::jsonb) || "
+                "jsonb_build_object('supplier_category', "
+                "CAST(:scat AS TEXT), 'featured_category', "
+                "CAST(:feat AS TEXT)) WHERE id = :pid"),
+                {"feat": featured, "scat": supplier_category,
+                 "pid": int(pid)})
+            done += 1
+        else:  # return
+            if not in_local:
+                skipped += 1
+                continue
+            restore = raw.get("supplier_category") or category
+            await session.execute(text(
+                "UPDATE supplier_products SET show_in_local = FALSE, "
+                "is_visible = :vis, category = :cat WHERE id = :pid"),
+                {"vis": not supplier_hidden, "cat": restore,
+                 "pid": int(pid)})
+            done += 1
+    return {"done": done, "blocked": blocked, "skipped": skipped}
+
+
+async def supplier_transfer_page(request: Request):
+    """نقل فئة كاملة أو منتجات محددة من أي مورد للمميزة وإرجاعها."""
+    if not request.session.get("authenticated"):
+        return RedirectResponse(url="/admin/login", status_code=303)
+    from bot.misc.services.blocklist import (
+        ensure_v243_schema, sweep_blocked_products)
+    success = error = None
+    form_supplier = form_category = form_featured = ""
+    if request.method == "POST":
+        try:
+            form = await request.form()
+            supplier_id = int(str(form.get("supplier_id") or "0"))
+            source_category = str(form.get("source_category") or "").strip()
+            featured = str(form.get("featured_category") or "عام").strip() or "عام"
+            action = str(form.get("action") or "transfer")
+            ids_raw = str(form.get("product_ids") or "")
+            product_ids = [int(x) for x in
+                           __import__("re").findall(r"\d+", ids_raw)]
+            form_supplier, form_category, form_featured = (
+                str(supplier_id), source_category, featured)
+            if supplier_id <= 0 or (not source_category and not product_ids):
+                error = "اختر المورد وفئة المصدر، أو اكتب أرقام المنتجات."
+            else:
+                async with Database().session() as session:
+                    await ensure_v243_schema(session)
+                    await _ensure_local_categories_table(
+                        Database().session)
+                    rows = await _v243_transfer_rows(
+                        session, supplier_id, source_category, product_ids)
+                    counts = await _v243_apply_transfer(
+                        session, supplier_id, rows, featured, action)
+                    await session.commit()
+                verb = "نُقل للمميزة" if action == "transfer" else "أُرجع"
+                success = (f"{verb}: {counts['done']} منتجاً. "
+                           f"محظور نهائياً ولم يُنقل: {counts['blocked']}. "
+                           f"تخطي (منقول أصلاً/غير منقول): {counts['skipped']}.")
+        except Exception:
+            logger.exception("supplier transfer failed")
+            error = "تعذر تنفيذ النقل، راجع الاختيارات وحاول ثانية."
+    suppliers, categories, featured_cats = [], {}, ["عام"]
+    try:
+        async with Database().session() as session:
+            await ensure_v243_schema(session)
+            await sweep_blocked_products(session)
+            await session.commit()
+            suppliers = [(int(r[0]), (r[2] or r[1] or ""), bool(r[3]))
+                         for r in (await session.execute(text(
+                             "SELECT id, name, display_name, is_hidden "
+                             "FROM suppliers ORDER BY sort_order, id"))).all()]
+            for r in (await session.execute(text(
+                    "SELECT supplier_id, "
+                    "COALESCE(NULLIF(raw_data->>'supplier_category',''),"
+                    " category) AS cat, count(*) "
+                    "FROM supplier_products "
+                    "WHERE NOT is_blocked "
+                    "GROUP BY supplier_id, cat "
+                    "ORDER BY supplier_id, count(*) DESC"))).all():
+                if r[1]:
+                    categories.setdefault(int(r[0]), []).append(
+                        (str(r[1]), int(r[2])))
+            try:
+                await _ensure_local_categories_table(Database().session)
+                featured_cats += [str(r[0]) for r in (await session.execute(
+                    text("SELECT name FROM local_categories "
+                         "WHERE is_active ORDER BY sort_order, id"))).all()]
+            except Exception:
+                pass
+    except Exception:
+        logger.exception("supplier transfer load failed")
+        error = error or "تعذر تحميل البيانات."
+    sup_opts = "".join(
+        f'<option value="{sid}"{" selected" if str(sid) == form_supplier else ""}>'
+        f'{escape(name)}{" (مخفي)" if hidden else ""} — مورد {sid}</option>'
+        for sid, name, hidden in suppliers)
+    cat_opts = ['<option value="">— اختر فئة المصدر —</option>']
+    for sid, _name, _hidden in suppliers:
+        for cat, cnt in categories.get(sid, []):
+            cat_opts.append(
+                f'<option value="{escape(cat)}" data-supplier="{sid}">'
+                f'مورد {sid}: {escape(cat)} ({cnt})</option>')
+    feat_opts = "".join(
+        f'<option value="{escape(c)}"{" selected" if c == form_featured else ""}>'
+        f'{escape(c)}</option>' for c in featured_cats)
+    parts = [
+        '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<title>نقل منتجات الموردين للمميزة</title></head>'
+        '<body style="font-family:sans-serif;margin:16px;line-height:1.8;'
+        'max-width:640px">'
+        '<h2>⭐ نقل منتجات الموردين للمميزة</h2>'
+        '<p>انقل فئة كاملة من أي مورد (مخفي أو ظاهر) إلى فئة من '
+        'فئات المميزة، أو اكتب أرقام منتجات محددة. المحظور نهائياً '
+        'لا يُنقل أبداً. الإرجاع يعيد المنتج لمورده ويخفيه إن كان '
+        'المورد مخفياً.</p>'
+        '<p><a href="/admin">رجوع للوحة التحكم</a></p>',
+    ]
+    if success:
+        parts.append(f'<p style="color:#1a7f37"><b>{escape(success)}</b></p>')
+    if error:
+        parts.append(f'<p style="color:#b42318"><b>{escape(error)}</b></p>')
+    parts.append(
+        '<form method="post">'
+        '<label>المورد<br><select name="supplier_id" required '
+        'style="width:100%;min-height:44px;font-size:16px">'
+        + sup_opts + '</select></label><br>'
+        '<label>فئة المصدر عند المورد<br>'
+        '<select name="source_category" '
+        'style="width:100%;min-height:44px;font-size:16px">'
+        + "".join(cat_opts) + '</select></label><br>'
+        '<label>أو أرقام منتجات محددة (تفصلها مسافة أو فاصلة، '
+        'وتتقدّم على الفئة)<br>'
+        '<textarea name="product_ids" rows="2" '
+        'style="width:100%;font-size:16px"></textarea></label><br>'
+        '<label>فئة المميزة المقصودة<br>'
+        '<select name="featured_category" '
+        'style="width:100%;min-height:44px;font-size:16px">'
+        + feat_opts + '</select></label><br>'
+        '<button type="submit" name="action" value="transfer" '
+        'style="min-height:48px;padding:10px 18px;font-size:16px;'
+        'border-radius:10px;margin:4px">⭐ نقل للمميزة</button>'
+        '<button type="submit" name="action" value="return" '
+        'style="min-height:48px;padding:10px 18px;font-size:16px;'
+        'border-radius:10px;margin:4px">↩️ إرجاع من المميزة</button>'
+        '</form></body></html>')
+    return HTMLResponse("".join(parts))
+
+
+async def supplier_product_toggle_page(request: Request):
+    """Single-product نقل/إرجاع (the link in منتجات الموردين)."""
+    if not request.session.get("authenticated"):
+        return RedirectResponse(url="/admin/login", status_code=303)
+    from bot.misc.services.blocklist import ensure_v243_schema
+    try:
+        product_id = int(request.path_params["product_id"])
+    except (KeyError, TypeError, ValueError):
+        return RedirectResponse(url="/admin/supplier-product/list",
+                                status_code=303)
+    try:
+        async with Database().session() as session:
+            await ensure_v243_schema(session)
+            row = (await session.execute(text(
+                "SELECT supplier_id, show_in_local "
+                "FROM supplier_products WHERE id = :pid"),
+                {"pid": product_id})).first()
+            if row is not None:
+                rows = await _v243_transfer_rows(
+                    session, int(row[0]), "", [product_id])
+                await _v243_apply_transfer(
+                    session, int(row[0]), rows, "عام",
+                    "return" if row[1] else "transfer")
+                await session.commit()
+    except Exception:
+        logger.exception("supplier product toggle failed")
+    return RedirectResponse(url="/admin/supplier-product/list",
+                            status_code=303)
+
+
+class SupplierTransferView(BaseView):
+    name = "نقل للمميزة"
+    icon = "fa-solid fa-star"
+
+    @expose("/supplier-transfer", methods=["GET", "POST"])
+    async def supplier_transfer(self, request: Request):
+        return await supplier_transfer_page(request)
+
+    @expose("/supplier-product-toggle/{product_id:int}", methods=["GET"])
+    async def supplier_product_toggle(self, request: Request):
+        return await supplier_product_toggle_page(request)
+
+
+class BlockedTermView(ModelView, model=BlockedTerm):
+    """قائمة الحظر الدائمة: لا تظهر من أي مورد أبداً."""
+    name = "قائمة الحظر الدائمة"
+    name_plural = "قائمة الحظر الدائمة"
+    icon = "fa-solid fa-ban"
+    column_list = [BlockedTerm.id, BlockedTerm.term, BlockedTerm.is_active]
+    column_searchable_list = [BlockedTerm.term]
+    column_labels = {"term": "المصطلح المحظور", "is_active": "مفعّل"}
+    form_columns = [BlockedTerm.term, BlockedTerm.is_active]
+    page_size = 25
+
+    async def scaffold_form(self, *args, **kwargs):
+        from bot.misc.services.blocklist import ensure_v243_schema
+        await ensure_v243_schema()
+        return await super().scaffold_form(*args, **kwargs)
+
+    async def after_model_change(self, data, model, is_created, request):
+        # New/changed term applies store-wide immediately.
+        try:
+            from bot.misc.services.blocklist import (
+                ensure_v243_schema, sweep_blocked_products)
+            async with Database().session() as session:
+                await ensure_v243_schema(session)
+                await sweep_blocked_products(session)
+                await session.commit()
+        except Exception:
+            logger.exception("blocked-term sweep failed")
+
+
+
 def create_admin_app(bot: Any = None) -> Starlette:
     """Build the admin panel app."""
     set_notifier_bot(bot)
@@ -2702,6 +2998,8 @@ def create_admin_app(bot: Any = None) -> Starlette:
     admin.add_view(UpdatesControlView)
     admin.add_view(MaintenanceControlView)
     admin.add_view(SupplierProductAdmin)
+    admin.add_view(SupplierTransferView)
+    admin.add_view(BlockedTermView)
     admin.add_view(SupplierProductsBrowserView)
     admin.add_view(SupplierPricingRuleAdmin)
     admin.add_view(BotRuleAdmin)

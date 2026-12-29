@@ -892,7 +892,7 @@ async def _renumber_server_cards(session, cards):
 _SUPPLIER_CARD_COLS = (
     "id", "supplier_id", "name", "external_id", "category", "description",
     "image_url", "selling_price", "stock", "is_available", "is_unlimited",
-    "created_at", "last_synced_at",
+    "created_at", "last_synced_at", "is_blocked", "show_in_local",
 )
 
 
@@ -961,6 +961,7 @@ def _supplier_card(prod, rates, supplier_name):
         "supplier_name": supplier_name,
         "name": _display_product_name(prod.name),
         "_external_id": getattr(prod, "external_id", "") or "",
+        "_blocked": bool(getattr(prod, "is_blocked", False)),
         "category": prod.category or "",
         "description": _shorten(_clean_description(_display_product_name(prod.description)), 160),
         "description_full": _clean_description(_display_product_name(prod.description or "")),
@@ -1004,10 +1005,41 @@ def _local_card(sub, rates):
 
 
 def _is_hidden_card(card):
-    """v92: مجانية services + خدمات أخرى category hidden fully."""
-    return ("netflix" in str(card.get("name") or "").lower()
+    """v92: مجانية + خدمات أخرى hidden; v243: permanent blocklist."""
+    if card.get("_blocked"):
+        return True
+    if ("netflix" in str(card.get("name") or "").lower()
             or "مجاني" in str(card.get("name") or "")
-            or "خدمات أخرى" in str(card.get("category") or ""))
+            or "خدمات أخرى" in str(card.get("category") or "")):
+        return True
+    try:
+        from bot.misc.services.blocklist import is_blocked
+        return is_blocked(card.get("name"), card.get("category"),
+                          card.get("_external_id"))
+    except Exception:
+        return False
+
+
+def _v243_product_guard(product, supplier) -> bool:
+    """True when a supplier product must not open/be bought (v243):
+    blocked, or from a hidden supplier and not moved to featured."""
+    if product is None:
+        return True
+    if getattr(product, "is_blocked", False):
+        return True
+    try:
+        from bot.misc.services.blocklist import is_blocked
+        if is_blocked(getattr(product, "name", None),
+                      getattr(product, "category", None),
+                      getattr(product, "external_id", None),
+                      getattr(product, "raw_data", None)):
+            return True
+    except Exception:
+        pass
+    if (supplier is not None and getattr(supplier, "is_hidden", False)
+            and not getattr(product, "show_in_local", False)):
+        return True
+    return False
 
 
 def _available_first(cards):
@@ -1349,6 +1381,10 @@ async def shop_sitemap(request: Request):
                       Supplier.id == SupplierProduct.supplier_id)
                 .where(Supplier.is_active == True,  # noqa: E712
                        SupplierProduct.is_visible == True,  # noqa: E712
+                       SupplierProduct.is_blocked == False,  # noqa: E712
+                       # v243: hidden supplier only via featured
+                       ((Supplier.is_hidden == False)  # noqa: E712
+                        | (SupplierProduct.show_in_local == True)),  # noqa: E712
                        SupplierProduct.selling_price > 0)
                 .order_by(SupplierProduct.supplier_id,
                           SupplierProduct.id).limit(5000))).all()
@@ -1452,9 +1488,18 @@ async def shop_catalog(request: Request):
             service_buttons = await _service_buttons(session)
             if not flat:
                 hero_slides, hero_interval = await _hero_ctx(session)
+            # v243: hidden suppliers get no chip/section; their
+            # featured-moved products still appear in المميزة.
+            try:
+                from bot.misc.services.blocklist import (
+                    ensure_v243_schema as _ensure_v243)
+                await _ensure_v243()
+            except Exception:
+                pass
             sup_res = await session.execute(
                 select(Supplier)
-                .where(Supplier.is_active == True)  # noqa: E712
+                .where(Supplier.is_active == True,  # noqa: E712
+                       Supplier.is_hidden == False)  # noqa: E712
                 .order_by(Supplier.sort_order, Supplier.id)
             )
             suppliers = [
@@ -1541,6 +1586,7 @@ async def shop_catalog(request: Request):
                         .where(
                             SupplierProduct.show_in_local == True,  # noqa: E712
                             SupplierProduct.is_visible == True,  # noqa: E712
+                            SupplierProduct.is_blocked == False,  # noqa: E712
                             SupplierProduct.selling_price > 0,
                         )
                         .order_by(SupplierProduct.id)
@@ -1565,6 +1611,12 @@ async def shop_catalog(request: Request):
                         .where(
                             SupplierProduct.is_visible == True,  # noqa: E712
                             SupplierProduct.show_in_local == False,  # noqa: E712
+                            SupplierProduct.is_blocked == False,  # noqa: E712
+                            # v243: hidden supplier products never
+                            # list outside featured
+                            SupplierProduct.supplier_id.notin_(
+                                select(Supplier.id).where(
+                                    Supplier.is_hidden == True)),  # noqa: E712
                             SupplierProduct.selling_price > 0,
                         )
                         .order_by(
@@ -1644,6 +1696,7 @@ async def shop_catalog(request: Request):
                     .where(
                         SupplierProduct.show_in_local == True,  # noqa: E712
                         SupplierProduct.is_visible == True,  # noqa: E712
+                        SupplierProduct.is_blocked == False,  # noqa: E712
                         SupplierProduct.selling_price > 0,
                     )
                     .order_by(SupplierProduct.id)
@@ -1865,6 +1918,8 @@ async def shop_supplier_detail(request: Request):
             sup = await session.get(Supplier, supplier_id)
             if sup is None or not sup.is_active:
                 return _not_found(request, "هذا الاشتراك غير متوفر حالياً.")
+            if _v243_product_guard(prod, sup):
+                return _not_found(request, "المنتج غير موجود.")
             supplier_name = (sup.display_name or sup.name) if sup is not None else ""
             description = _clean_description((prod.description or "").strip())
             # v70: same delivery-time notice as the bot (v69), site detail.
@@ -2035,7 +2090,8 @@ async def shop_folders(request: Request):
                 return resp
             ui = await _site_ui_ctx(session)
             sup = await session.get(Supplier, supplier_id)
-            if sup is None or not sup.is_active:
+            if (sup is None or not sup.is_active
+                    or getattr(sup, "is_hidden", False)):
                 return RedirectResponse(url="/shop", status_code=302)
             supplier_name = sup.display_name or sup.name
             folders, subtree, _direct = await load_tree(session, supplier_id)
@@ -3259,6 +3315,7 @@ async def _local_category_cards(session):
                 .where(
                     SupplierProduct.show_in_local == True,  # noqa: E712
                     SupplierProduct.is_visible == True,  # noqa: E712
+                    SupplierProduct.is_blocked == False,  # noqa: E712
                     SupplierProduct.selling_price > 0,
                 )
                 .group_by(SupplierProduct.category))).all():
@@ -5431,6 +5488,8 @@ async def shop_buy_supplier(request: Request):
             _sup = await session.get(Supplier, supplier_id)
             if _sup is None or not _sup.is_active:
                 return _fail("unavailable")
+            if _v243_product_guard(product, _sup):
+                return _fail("not_found")
             target_url = _target_ok(product, target_url)
             if target_url is None:
                 return _fail("target_required")
@@ -5839,6 +5898,8 @@ async def shop_buy_supplier_txid(request: Request):
             _sup = await session.get(Supplier, supplier_id)
             if _sup is None or not _sup.is_active:
                 return _fail("unavailable")
+            if _v243_product_guard(product, _sup):
+                return _fail("not_found")
             target_url = _target_ok(product, target_url)
             if target_url is None:
                 return _fail("target_required")
@@ -5902,6 +5963,8 @@ async def shop_buy_supplier_txid(request: Request):
             _sup = await session.get(Supplier, supplier_id)
             if _sup is None or not _sup.is_active:
                 return _fail("unavailable")
+            if _v243_product_guard(product, _sup):
+                return _fail("not_found")
             if not _is_smm_product(product) and not product.is_unlimited and int(product.stock or 0) < qty:
                 return _fail("out_of_stock")
             session.add(VerifiedTransaction(
@@ -6234,6 +6297,8 @@ async def shop_buy_supplier_photo(request: Request):
             _sup = await session.get(Supplier, supplier_id)
             if _sup is None or not _sup.is_active:
                 return JSONResponse({"ok": False, "error": "هذا الاشتراك غير متوفر حالياً — لم يتم الخصم."}, status_code=400)
+            if _v243_product_guard(product, _sup):
+                return JSONResponse({"ok": False, "error": "المنتج غير موجود."}, status_code=400)
             target_url = _target_ok(product, target_url)
             if target_url is None:
                 return JSONResponse({"ok": False, "error": "أدخل رابط الحساب أو المنشور المستهدف أولاً — لم يتم الخصم."}, status_code=400)
@@ -7824,6 +7889,9 @@ async def _support_product_search(session, query, limit=20):
                    Supplier.id == SupplierProduct.supplier_id)
              .where(Supplier.is_active == True,  # noqa: E712
                     SupplierProduct.is_visible == True,  # noqa: E712
+                    SupplierProduct.is_blocked == False,  # noqa: E712
+                    ((Supplier.is_hidden == False)  # noqa: E712
+                     | (SupplierProduct.show_in_local == True)),  # noqa: E712
                     SupplierProduct.selling_price > 0)
              .order_by(SupplierProduct.supplier_id,
                        SupplierProduct.selling_price.asc())
@@ -10025,14 +10093,24 @@ async def _visibility_apply(session, overrides, node_key):
             where, params = "supplier_id = :sid", {"sid": sid}
         rows = (await session.execute(text(
             "SELECT id, supplier_id, name, category, is_available, "
-            f"is_visible FROM supplier_products WHERE {where}"),
+            "is_visible, show_in_local, is_blocked "
+            f"FROM supplier_products WHERE {where}"),
             params)).all()
-        for pid, sid, name, category, avail, vis in rows:
+        # v243: hidden-supplier / blocked products stay invisible
+        # whatever the visibility toggles say (featured-moved exempt).
+        try:
+            from bot.misc.services.blocklist import hidden_supplier_ids
+            _hidden_ids = await hidden_supplier_ids(session)
+        except Exception:
+            _hidden_ids = set()
+        for pid, sid, name, category, avail, vis, in_local, blk in rows:
             keys = supplier_node_keys(sid, category)
             if not node_key.startswith("prod:") and node_key not in keys:
                 continue
             eff = effective_visible(overrides, keys, f"prod:{pid}",
                                     name, category, bool(avail))
+            if blk or (sid in _hidden_ids and not in_local):
+                eff = False
             if bool(vis) != eff:
                 await session.execute(text(
                     "UPDATE supplier_products SET is_visible = :v "

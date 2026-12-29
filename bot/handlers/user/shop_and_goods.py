@@ -485,7 +485,8 @@ async def shop_callback_handler(call: CallbackQuery, state: FSMContext):
     if metrics:
         metrics.track_conversion("purchase_funnel", "view_shop", call.from_user.id)
     async with Database().session() as session:
-        res = await session.execute(select(Supplier).filter_by(is_active=True).order_by(Supplier.sort_order, Supplier.id))
+        # v243: hidden suppliers have no bot section either
+        res = await session.execute(select(Supplier).filter_by(is_active=True, is_hidden=False).order_by(Supplier.sort_order, Supplier.id))
         suppliers = res.scalars().all()
     await call.message.edit_text("Choose subscription source:" if get_current_locale() == "en" else "اختر مصدر الاشتراك:", reply_markup=shop_source_keyboard(suppliers))
 
@@ -667,7 +668,7 @@ async def shop_local_handler(call: CallbackQuery, state: FSMContext):
             items = result.scalars().all()
             sup_result = await session.execute(
                 select(SupplierProduct)
-                .where(SupplierProduct.show_in_local == True, SupplierProduct.is_visible == True)
+                .where(SupplierProduct.show_in_local == True, SupplierProduct.is_visible == True, SupplierProduct.is_blocked == False)  # noqa: E712
                 .order_by(SupplierProduct.id)
             )
             supplier_items = sup_result.scalars().all()
