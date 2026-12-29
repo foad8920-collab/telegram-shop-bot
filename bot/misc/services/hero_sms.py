@@ -73,6 +73,31 @@ def _int_or_none(value):
 COUNTRY_ISO = {'Russia': 'RU', 'Ukraine': 'UA', 'Kazakhstan': 'KZ', 'China': 'CN', 'Philippines': 'PH', 'Myanmar': 'MM', 'Indonesia': 'ID', 'Malaysia': 'MY', 'Kenya': 'KE', 'Tanzania': 'TZ', 'Vietnam': 'VN', 'Kyrgyzstan': 'KG', 'USA': 'US', 'United States': 'US', 'Israel': 'IL', 'Hong Kong': 'HK', 'Poland': 'PL', 'United Kingdom': 'GB', 'UK': 'GB', 'Madagascar': 'MG', 'Congo': 'CG', 'Nigeria': 'NG', 'Macao': 'MO', 'Macau': 'MO', 'Egypt': 'EG', 'India': 'IN', 'Ireland': 'IE', 'Cambodia': 'KH', 'Laos': 'LA', 'Haiti': 'HT', 'Ivory Coast': 'CI', "Cote d'Ivoire": 'CI', 'Gambia': 'GM', 'Serbia': 'RS', 'Yemen': 'YE', 'South Africa': 'ZA', 'Romania': 'RO', 'Colombia': 'CO', 'Estonia': 'EE', 'Azerbaijan': 'AZ', 'Canada': 'CA', 'Morocco': 'MA', 'Ghana': 'GH', 'Argentina': 'AR', 'Uzbekistan': 'UZ', 'Cameroon': 'CM', 'Chad': 'TD', 'Germany': 'DE', 'Lithuania': 'LT', 'Croatia': 'HR', 'Sweden': 'SE', 'Iraq': 'IQ', 'Netherlands': 'NL', 'Latvia': 'LV', 'Austria': 'AT', 'Belarus': 'BY', 'Thailand': 'TH', 'Saudi Arabia': 'SA', 'Mexico': 'MX', 'Taiwan': 'TW', 'Spain': 'ES', 'Iran': 'IR', 'Algeria': 'DZ', 'Slovenia': 'SI', 'Bangladesh': 'BD', 'Senegal': 'SN', 'Turkey': 'TR', 'Turkiye': 'TR', 'Czech Republic': 'CZ', 'Czechia': 'CZ', 'Sri Lanka': 'LK', 'Peru': 'PE', 'Pakistan': 'PK', 'New Zealand': 'NZ', 'Guinea': 'GN', 'Mali': 'ML', 'Venezuela': 'VE', 'Ethiopia': 'ET', 'Mongolia': 'MN', 'Brazil': 'BR', 'Afghanistan': 'AF', 'Uganda': 'UG', 'Angola': 'AO', 'Cyprus': 'CY', 'France': 'FR', 'Papua New Guinea': 'PG', 'Mozambique': 'MZ', 'Nepal': 'NP', 'Belgium': 'BE', 'Bulgaria': 'BG', 'Hungary': 'HU', 'Moldova': 'MD', 'Italy': 'IT', 'Paraguay': 'PY', 'Honduras': 'HN', 'Tunisia': 'TN', 'Nicaragua': 'NI', 'Timor-Leste': 'TL', 'East Timor': 'TL', 'Bolivia': 'BO', 'Costa Rica': 'CR', 'Guatemala': 'GT', 'United Arab Emirates': 'AE', 'UAE': 'AE', 'Zimbabwe': 'ZW', 'Puerto Rico': 'PR', 'Sudan': 'SD', 'Togo': 'TG', 'Kuwait': 'KW', 'El Salvador': 'SV', 'Libya': 'LY', 'Jamaica': 'JM', 'Trinidad and Tobago': 'TT', 'Ecuador': 'EC', 'Eswatini': 'SZ', 'Swaziland': 'SZ', 'Oman': 'OM', 'Bosnia and Herzegovina': 'BA', 'Dominican Republic': 'DO', 'Syria': 'SY', 'Qatar': 'QA', 'Panama': 'PA', 'Cuba': 'CU', 'Mauritania': 'MR', 'Sierra Leone': 'SL', 'Jordan': 'JO', 'Portugal': 'PT', 'Barbados': 'BB', 'Burundi': 'BI', 'Benin': 'BJ', 'Brunei': 'BN', 'Bahamas': 'BS', 'Botswana': 'BW', 'Belize': 'BZ', 'Central African Republic': 'CF', 'Dominica': 'DM', 'Grenada': 'GD', 'Georgia': 'GE', 'Greece': 'GR', 'Guinea-Bissau': 'GW', 'Guyana': 'GY', 'Iceland': 'IS', 'Comoros': 'KM', 'Saint Kitts and Nevis': 'KN', 'Liberia': 'LR', 'Lesotho': 'LS', 'Malawi': 'MW', 'Namibia': 'NA', 'Niger': 'NE', 'Rwanda': 'RW', 'Slovakia': 'SK', 'Suriname': 'SR', 'Tajikistan': 'TJ', 'French Guiana': 'GF', 'Reunion': 'RE', 'Zambia': 'ZM', 'Armenia': 'AM', 'Somalia': 'SO', 'Burkina Faso': 'BF', 'Lebanon': 'LB', 'Gabon': 'GA', 'Albania': 'AL', 'Uruguay': 'UY', 'Mauritius': 'MU', 'Bhutan': 'BT', 'Maldives': 'MV', 'Andorra': 'AD', 'Gibraltar': 'GI', 'Monaco': 'MC', 'Liechtenstein': 'LI', 'Saint Vincent and the Grenadines': 'VC', 'Equatorial Guinea': 'GQ', 'Djibouti': 'DJ', 'Antigua and Barbuda': 'AG', 'Cayman Islands': 'KY', 'Montenegro': 'ME', 'Turkmenistan': 'TM', 'Finland': 'FI', 'Denmark': 'DK', 'Norway': 'NO', 'Switzerland': 'CH', 'Japan': 'JP', 'South Korea': 'KR', 'Korea': 'KR', 'North Korea': 'KP', 'Australia': 'AU', 'Chile': 'CL', 'Singapore': 'SG', 'Bahrain': 'BH', 'Palestine': 'PS', 'Malta': 'MT', 'Luxembourg': 'LU', 'North Macedonia': 'MK', 'Macedonia': 'MK', 'Kosovo': 'XK', 'San Marino': 'SM', 'Vatican': 'VA', 'Faroe Islands': 'FO', 'Greenland': 'GL', 'Bermuda': 'BM', 'Aruba': 'AW', 'Curacao': 'CW', 'Martinique': 'MQ', 'Guadeloupe': 'GP', 'New Caledonia': 'NC', 'French Polynesia': 'PF', 'Fiji': 'FJ', 'Samoa': 'WS', 'Tonga': 'TO', 'Vanuatu': 'VU', 'Solomon Islands': 'SB', 'Kiribati': 'KI', 'Marshall Islands': 'MH', 'Palau': 'PW', 'Micronesia': 'FM', 'Nauru': 'NR', 'Tuvalu': 'TV', 'American Samoa': 'AS', 'Guam': 'GU', 'Northern Mariana Islands': 'MP', 'Virgin Islands': 'VI', 'British Virgin Islands': 'VG', 'Anguilla': 'AI', 'Montserrat': 'MS', 'Saint Lucia': 'LC', 'Saint Martin': 'MF', 'Sint Maarten': 'SX', 'Bonaire': 'BQ', 'Falkland Islands': 'FK', 'Isle of Man': 'IM', 'Jersey': 'JE', 'Guernsey': 'GG', 'Aland': 'AX', 'Svalbard': 'SJ', 'Mayotte': 'YT', 'Saint Pierre and Miquelon': 'PM', 'Wallis and Futuna': 'WF', 'Cook Islands': 'CK', 'Niue': 'NU', 'Tokelau': 'TK', 'Antarctica': 'AQ', 'Bouvet Island': 'BV', 'Heard Island': 'HM', 'South Georgia': 'GS', 'Cocos Islands': 'CC', 'Christmas Island': 'CX', 'Norfolk Island': 'NF', 'Pitcairn': 'PN', 'Western Sahara': 'EH', 'Eritrea': 'ER', 'South Sudan': 'SS', 'Cabo Verde': 'CV', 'Cape Verde': 'CV', 'Sao Tome and Principe': 'ST'}
 
 
+COUNTRY_ISO.update({
+    "DR Congo": "CD", "Congo, Dem. Rep.": "CD",
+    "Congo, Democratic Republic of the": "CD",
+    "Democratic Republic of the Congo": "CD",
+    "Congo, Rep.": "CG", "Republic of the Congo": "CG",
+    "Salvador": "SV", "Korea, South": "KR", "Korea, North": "KP",
+    "Korea, Republic of": "KR",
+    "Korea, Democratic People's Republic of": "KP",
+    "Iran, Islamic Republic of": "IR", "Syrian Arab Republic": "SY",
+    "Russian Federation": "RU", "Viet Nam": "VN",
+    "Moldova, Republic of": "MD", "Tanzania, United Republic of": "TZ",
+    "Venezuela, Bolivarian Republic of": "VE",
+    "Bolivia, Plurinational State of": "BO",
+    "Lao People's Democratic Republic": "LA",
+    "Brunei Darussalam": "BN", "Palestine, State of": "PS",
+    "Micronesia, Federated States of": "FM",
+    "United States Virgin Islands": "VI",
+    "Saint Helena": "SH", "South Georgia": "GS",
+    "Heard Island and McDonald Islands": "HM",
+    "Svalbard and Jan Mayen": "SJ", "Aland Islands": "AX",
+    "Bonaire, Sint Eustatius and Saba": "BQ",
+    "Cocos (Keeling) Islands": "CC",
+})
+
+
 def flag_emoji(iso) -> str:
     code = str(iso or "").strip().upper()
     if len(code) == 2 and code.isalpha():
