@@ -248,7 +248,7 @@ html[data-theme="light"] .lcat-cta{color:#8a6400}
 <div class="lcat-grid">
   {% for c in local_categories %}
   <a class="lcat-card" href="{{ c.url }}">
-    <span class="lcat-ico">{{ c.icon }}</span>
+    <span class="lcat-ico">{% if c.icon_url %}<img src="{{ c.icon_url }}" alt="" style="width:38px;height:38px;object-fit:contain" loading="lazy" onerror="this.remove()">{% else %}{{ c.icon }}{% endif %}</span>
     <span class="lcat-name">{{ c.name }}</span>
     <span class="lcat-meta">{{ c.count }} منتج</span>
     <span class="lcat-cta">تصفح القسم ‹</span>
@@ -276,7 +276,7 @@ html[data-theme="light"] .lcat-cta{color:#8a6400}
 <div class="lcat-grid">
   {% for c in local_categories %}
   <a class="lcat-card" href="{{ c.url }}">
-    <span class="lcat-ico">{{ c.icon }}</span>
+    <span class="lcat-ico">{% if c.icon_url %}<img src="{{ c.icon_url }}" alt="" style="width:38px;height:38px;object-fit:contain" loading="lazy" onerror="this.remove()">{% else %}{{ c.icon }}{% endif %}</span>
     <span class="lcat-name">{{ c.name }}</span>
     <span class="lcat-meta">{{ c.count }} منتج</span>
     <span class="lcat-cta">تصفح القسم ‹</span>

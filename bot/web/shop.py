@@ -719,7 +719,7 @@ def _local_stock(qty):
 # leaving the letter badge. No external fetching.
 _BRANDS = (
     (("gemini", "جيميني"), "gemini"),
-    (("chatgpt", "openai", "شات جي بي تي"), "chatgpt"),
+    (("chatgpt", "openai", "شات جي بي تي", "اوبن آي", "أوبن"), "chatgpt"),
     (("claude", "كلود"), "claude"),
     (("capcut", "كاب كات", "كابكت"), "capcut"),
     (("canva", "كانفا"), "canva"),
@@ -736,7 +736,7 @@ _BRANDS = (
     (("zoom", "زووم"), "zoom"),
     (("instagram", "انستجرام", "انستغرام", "انستا"), "instagram"),
     (("facebook", "فيسبوك", "فيس بوك"), "facebook"),
-    (("google", "جوجل", "gmail", "جيميل"), "google"),
+    (("google", "جوجل", "قوقل", "gmail", "جيميل"), "google"),
     (("apple", "آبل", "ابل", "iphone", "آيفون"), "apple"),
     (("amazon", "أمازون", "امازون"), "amazon"),
     (("steam", "ستيم"), "steam"),
@@ -759,6 +759,9 @@ _BRANDS = (
     (("nordvpn", "nord vpn"), "nordvpn"),
     (("outlook", "أوتلوك"), "outlook"),
     (("hotmail", "هوتميل"), "hotmail"),
+    (("twitter", "تويتر"), "twitter"),
+    (("viber", "فايبر"), "viber"),
+    (("signal", "سيغنال", "سيقنال"), "signal"),
 )
 
 
@@ -1682,6 +1685,7 @@ async def shop_catalog(request: Request):
                     if len(_counts) > 1:
                         local_categories = [{
                             "name": _cat, "icon": "📁",
+                            "icon_url": _brand_img_url(_cat),
                             "count": _n,
                             "url": (f"/shop?supplier={supplier_id}"
                                     f"&category={_quote(_cat)}"),
@@ -3428,6 +3432,7 @@ async def _local_category_cards(session, parent=None):
                 cards.append({
                     "name": c.name,
                     "icon": c.icon or "📂",
+                    "icon_url": _brand_img_url(c.name),
                     "count": n,
                     "url": "/shop?section=local&category="
                            + quote(c.name),
