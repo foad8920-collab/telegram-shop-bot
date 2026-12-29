@@ -1232,6 +1232,21 @@ def _autobuy_plan(order, product, supplier=None):
             country = parts[2]
         if not service or not country:
             return None, "بيانات خدمة/دولة الرقم غير مكتملة عندنا."
+        # v244: HeroSMS number (sms-<service>-<country_id>).
+        from bot.misc.services.hero_sms import is_hero_sms_url
+        if raw.get("hero_sms") or is_hero_sms_url(
+                getattr(supplier, "api_url", "")):
+            cid = raw.get("country_id") or country
+            if not str(cid).isdigit():
+                return None, "دولة الرقم غير معروفة عندنا."
+            detail = [
+                f"الخدمة: <b>{html.escape(str(raw.get('service_name') or service))}</b>",
+                f"الدولة: <b>{html.escape(str(raw.get('country') or cid))}</b>",
+                "بعد التأكيد يصل الرقم للعميل، والكود يصله هنا خلال 20 دقيقة، وإن لم يصل يُعاد مبلغه كاملاً.",
+            ]
+            return plan({"action": "getNumberV2", "service": service,
+                         "country": int(cid)}, unit_cost,
+                        endpoint="hero_sms", detail=detail)
         payload = {"action": "getNumber", "service": service,
                    "country": country}
         detail = [
@@ -1472,10 +1487,15 @@ def _autobuy_validate(order, product, supplier=None):
     if int(order.supplier_id or 0) != 8:
         # v243: SMM-panel services fulfill from any supplier.
         from bot.misc.services.smm_panel import is_smm_panel_url
+        from bot.misc.services.hero_sms import is_hero_sms_url
         if not (product is not None
-                and _autobuy_section(product.external_id) == "smm"
-                and is_smm_panel_url(getattr(supplier, "api_url", ""))):
-            return "الشراء التلقائي متاح لمورد Bot Rise وخدمات بوابات المشاهدات حالياً."
+                and ((_autobuy_section(product.external_id) == "smm"
+                      and is_smm_panel_url(
+                          getattr(supplier, "api_url", "")))
+                     or (_autobuy_section(product.external_id) == "sms"
+                         and is_hero_sms_url(
+                             getattr(supplier, "api_url", ""))))):
+            return "الشراء التلقائي متاح لمورد Bot Rise وبوابات المشاهدات وأرقام HeroSMS حالياً."
     if order.status not in ("pending", "processing"):
         return f"الطلب في حالة: {order.status}."
     if product is None or not _autobuy_section(product.external_id):
@@ -1679,6 +1699,18 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
             data = ({"success": True, "order": _ext} if _ok
                     else {"success": False, "error": _err})
             raise _PanelDone()
+        if plan["endpoint"] == "hero_sms":
+            # v244: buy the number; claim above guards double buy.
+            from bot.misc.services.hero_sms import HeroSmsClient
+            async with HeroSmsClient(supplier.api_url,
+                                     supplier.api_key) as _hero:
+                _ok, _aid, _phone, _cost, _err = \
+                    await _hero.buy_number(payload["service"],
+                                           payload["country"])
+            data = ({"success": True, "activation_id": _aid,
+                     "number": _phone, "cost": _cost} if _ok
+                    else {"success": False, "error": _err})
+            raise _PanelDone()
         timeout = aiohttp.ClientTimeout(total=30)
         headers = {"Authorization": f"Bearer {supplier.api_key}",
                    "Content-Type": "application/json",
@@ -1785,6 +1817,39 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
             await send_live_progress(call.bot, order_id)
         except Exception:
             logger.exception("live progress start failed order=%s", order_id)
+    if plan["endpoint"] == "hero_sms" and ok:
+        # v244: store activation + send the number to the customer;
+        # hero_progress poller delivers the code / auto-refunds.
+        _phone = str((data or {}).get("number") or "")
+        try:
+            async with Database().session() as session:
+                fresh = await session.get(SupplierOrder, order_id)
+                if fresh is not None:
+                    saved = dict(fresh.response_data) if isinstance(
+                        fresh.response_data, dict) else {}
+                    saved["hero"] = {
+                        "activation_id": str(external_id),
+                        "phone": _phone,
+                        "bought_at": datetime.now(
+                            timezone.utc).isoformat(),
+                        "state": "waiting",
+                    }
+                    fresh.response_data = saved
+                    fresh.status = "processing"
+                    await session.commit()
+        except Exception:
+            logger.exception("hero state save failed order=%s", order_id)
+        if int(order.user_id or 0) > 0:
+            try:
+                await call.bot.send_message(order.user_id, NL.join([
+                    f"📱 <b>رقم التفعيل لطلبك #{order_id} جاهز</b>",
+                    f"الرقم: <code>{html.escape(_phone)}</code>",
+                    "أدخل الرقم في التطبيق الآن واطلب الكود، "
+                    "وسيصلك الكود هنا خلال 20 دقيقة.",
+                    "إن لم يصل الكود يُعاد مبلغك كاملاً لرصيدك تلقائياً 💙",
+                ]), parse_mode="HTML")
+            except Exception:
+                logger.exception("hero number notify failed %s", order_id)
     status_line = ""
     if isinstance(data, dict) and data.get("status"):
         status_line = f"حالة المورد: <b>{html.escape(str(data['status']))}</b>"
@@ -1840,6 +1905,31 @@ async def supplier_autobuy_status(call: CallbackQuery) -> None:
         except Exception:
             logger.exception("smm panel status failed order=%s", order_id)
             await call.answer("تعذر جلب الحالة من المورد.", show_alert=True)
+        return
+    # v244: HeroSMS status = one poll (delivers code / refunds).
+    from bot.misc.services.hero_sms import is_hero_sms_url as _is_hero
+    if section == "sms" and _is_hero(supplier.api_url):
+        if not order.external_order_id:
+            await call.answer("لا يوجد رقم مشترى لهذا الطلب بعد.",
+                              show_alert=True)
+            return
+        try:
+            from bot.misc.services.hero_progress import check_hero_order
+            _decision = await check_hero_order(call.bot, order_id)
+            _texts = {
+                "deliver": "وصل الكود وسُلّم للعميل ✅",
+                "wait": "الكود لم يصل بعد، المتابعة التلقائية شغالة.",
+                "refund_timeout": "انتهت المهلة وأُعيد مبلغ العميل كاملاً.",
+                "refund_cancel": "أُلغي عند المورد وأُعيد مبلغ العميل.",
+            }
+            await _edit_or_send(call, NL.join([
+                f"<b>حالة رقم الطلب #{order_id}</b>",
+                _texts.get(_decision, "الحالة غير معروفة بعد."),
+            ]), reply_markup=_autobuy_result_markup(order_id, section))
+        except Exception:
+            logger.exception("hero status failed order=%s", order_id)
+            await call.answer("تعذر جلب الحالة من المورد.",
+                              show_alert=True)
         return
     url, _label = _autobuy_status_request(
         section, order.external_order_id, supplier.api_url)
@@ -1911,6 +2001,33 @@ async def supplier_autobuy_cancel_number(call: CallbackQuery) -> None:
     if _autobuy_section(product.external_id) != "sms" or \
             not order.external_order_id:
         await call.answer("لا يوجد رقم SMS مشترى لهذا الطلب.", show_alert=True)
+        return
+    # v244: HeroSMS cancel + full customer refund.
+    from bot.misc.services.hero_sms import (
+        HeroSmsClient, is_hero_sms_url as _is_hero2)
+    if _is_hero2(supplier.api_url):
+        try:
+            async with HeroSmsClient(supplier.api_url,
+                                     supplier.api_key) as _hero:
+                await _hero.cancel(order.external_order_id)
+        except Exception:
+            logger.exception("hero cancel failed order=%s", order_id)
+        from bot.misc.services.hero_progress import _refund_order
+        _refunded = await _refund_order(
+            order_id, "ألغى المشرف الرقم قبل وصول الكود")
+        if int(order.user_id or 0) > 0 and _refunded > 0:
+            try:
+                await call.bot.send_message(order.user_id, NL.join([
+                    "💙 <b>عذراً يا غالي، أُلغي رقم التفعيل.</b>",
+                    "تمت إعادة مبلغك كاملاً إلى رصيدك في المتجر.",
+                ]), parse_mode="HTML")
+            except Exception:
+                pass
+        await call.message.answer(
+            f"تم إلغاء رقم الطلب #{order_id} عند HeroSMS"
+            + (f" وأُعيد {_fmt(_refunded)} لرصيد العميل."
+               if _refunded > 0 else "."),
+            parse_mode="HTML")
         return
     try:
         timeout = aiohttp.ClientTimeout(total=30)

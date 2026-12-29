@@ -4834,8 +4834,12 @@ def _supplier_start_param(supplier_id, external_id):
 
 
 def _is_botrise_autobuy(supplier_id, external_id) -> bool:
-    """Auto-purchase: all Bot Rise sections."""
+    """Auto-purchase: Bot Rise sections + SMM panel + HeroSMS."""
     ext = str(external_id or "")
+    if ext.startswith("smm-"):
+        return True
+    if ext.startswith("sms-") and int(supplier_id or 0) != 8:
+        return True
     return (
         int(supplier_id or 0) == 8
         and ext.split("-", 1)[0] in

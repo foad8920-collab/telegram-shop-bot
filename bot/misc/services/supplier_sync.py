@@ -1057,6 +1057,9 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                         SupplierProduct.is_visible == True,  # noqa: E712
                         ~SupplierProduct.external_id.like("sms-%"),
                     ),
+                    # v244: featured-moved sms rows (HeroSMS) must
+                    # preload so a delisted moved number hides.
+                    SupplierProduct.show_in_local == True,  # noqa: E712
                 ),
             )
         )).scalars().all()
@@ -1596,6 +1599,17 @@ async def _fetch_products(supplier: Supplier) -> list[dict]:
                 return products, preserve
         except BotRiseError as e:
             raise ValueError(f"Bot Rise supplier failed: {e}") from e
+
+    # --- HeroSMS (temporary activation numbers, v244) ---
+    from bot.misc.services.hero_sms import (
+        HeroSmsClient, HeroSmsError, is_hero_sms_url,
+    )
+    if is_hero_sms_url(api_url):
+        try:
+            async with HeroSmsClient(api_url, api_key) as client:
+                return await client.get_products(), ()
+        except HeroSmsError as e:
+            raise ValueError(f"HeroSMS supplier failed: {e}") from e
 
     # --- SMM panel (standard API v2: igcpanel and peers) ---
     from bot.misc.services.smm_panel import (
