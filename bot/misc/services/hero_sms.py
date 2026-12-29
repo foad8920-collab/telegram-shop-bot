@@ -638,7 +638,7 @@ class HeroSmsClient:
                 "HeroSMS لم يرجع أسعاراً قابلة للقراءة"
                 + (f" ({'; '.join(errors[:3])})" if errors else ""))
         # v282: rental numbers, category per duration
-        for _days in (1, 3, 7, 30, 90, 180):
+        for _days in (30, 60, 90, 180):
          for _country in [int(c) for c in countries if str(c).isdigit()]:
             try:
                 _rent = await self._call(
