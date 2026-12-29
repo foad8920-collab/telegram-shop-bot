@@ -1656,6 +1656,31 @@ async def shop_catalog(request: Request):
                         _cat_names = {c["name"] for c in local_categories}
                         cards = [c for c in cards
                                  if (c.get("category") or "عام") not in _cat_names]
+                # v258 (owner): EVERY supplier section opens like
+                # supplier 9 / featured: category folders only,
+                # products inside their category. Uncategorized
+                # (عام/empty) products stay listed below folders.
+                if (supplier_id is not None and section != "local"
+                        and not category_filter and not tokens
+                        and not sort and not available_only):
+                    from urllib.parse import quote as _quote
+                    _counts = {}
+                    for _c in cards:
+                        _cat = (_c.get("category") or "").strip()
+                        if _cat and _cat != "عام":
+                            _counts[_cat] = _counts.get(_cat, 0) + 1
+                    if len(_counts) > 1:
+                        local_categories = [{
+                            "name": _cat, "icon": "📁",
+                            "count": _n,
+                            "url": (f"/shop?supplier={supplier_id}"
+                                    f"&category={_quote(_cat)}"),
+                        } for _cat, _n in sorted(
+                            _counts.items(), key=lambda kv: -kv[1])]
+                        cards = [c for c in cards
+                                 if not (c.get("category") or "").strip()
+                                 or (c.get("category") or "").strip()
+                                 == "عام"]
                 # v79: unique server numbers before search/sort so
                 # names match what folder and detail pages show.
                 await _renumber_server_cards(session, cards)
