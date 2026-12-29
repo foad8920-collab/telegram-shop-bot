@@ -1653,9 +1653,19 @@ async def shop_catalog(request: Request):
                         and not tokens and not sort and not available_only):
                     local_categories = await _local_category_cards(session)
                     if local_categories:
-                        _cat_names = {c["name"] for c in local_categories}
-                        cards = [c for c in cards
-                                 if (c.get("category") or "عام") not in _cat_names]
+                        # v260 (owner): featured page = folders
+                        # only, عام is a folder too, no products
+                        # listed under the folders.
+                        _general = [c for c in cards
+                                    if (c.get("category") or "عام")
+                                    in ("عام", "")]
+                        if _general:
+                            local_categories = local_categories + [{
+                                "name": "عام", "icon": "📦",
+                                "count": len(_general),
+                                "url": "/shop?section=local&category=%D8%B9%D8%A7%D9%85",
+                            }]
+                        cards = []
                 # v258 (owner): EVERY supplier section opens like
                 # supplier 9 / featured: category folders only,
                 # products inside their category. Uncategorized
