@@ -2056,9 +2056,6 @@ async def _ensure_local_categories_table(session_maker) -> None:
             "is_active BOOLEAN NOT NULL DEFAULT TRUE, "
             "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
             "updated_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
-        await _s.execute(text(
-            "ALTER TABLE local_categories "
-            "ADD COLUMN IF NOT EXISTS parent TEXT NOT NULL DEFAULT ''"))
         await _s.commit()
 
 
@@ -2071,7 +2068,6 @@ class LocalCategoryView(ModelView, model=LocalCategory):
     column_list = [
         LocalCategory.id,
         LocalCategory.name,
-        LocalCategory.parent,
         LocalCategory.icon,
         LocalCategory.sort_order,
         LocalCategory.is_active,
@@ -2081,7 +2077,6 @@ class LocalCategoryView(ModelView, model=LocalCategory):
     page_size = 25
     column_labels = {
         "name": "اسم الفئة",
-        "parent": "الفئة الأم (فارغة = رئيسية)",
         "icon": "الأيقونة (إيموجي)",
         "color": "اللون",
         "sort_order": "الترتيب",
@@ -2089,41 +2084,18 @@ class LocalCategoryView(ModelView, model=LocalCategory):
     }
     form_columns = [
         LocalCategory.name,
-        LocalCategory.parent,
         LocalCategory.icon,
         LocalCategory.sort_order,
         LocalCategory.is_active,
     ]
 
     async def scaffold_form(self, *args, **kwargs):
-        """v251: parent is a dropdown of top-level folders."""
         await _ensure_local_categories_table(self.session_maker)
-        Form = await super().scaffold_form(*args, **kwargs)
-        async with self.session_maker() as _s:
-            _tops = (await _s.execute(
-                sa_select(LocalCategory.name)
-                .where(LocalCategory.parent == "")
-                .order_by(LocalCategory.sort_order, LocalCategory.id)
-            )).scalars().all()
-        _choices = [("", "فئة رئيسية (بدون فئة أم)")] + [
-            (c, c) for c in _tops]
-
-        class _LocalCatForm(Form):
-            parent = SelectField(
-                "الفئة الأم", choices=_choices,
-                validators=[WtfOptional()],
-                description="اختر «فئة رئيسية» إن كانت فئة رئيسية، "
-                            "أو اختر أمها إن كانت فرعية.",
-            )
-
-        return _LocalCatForm
+        return await super().scaffold_form(*args, **kwargs)
 
     async def on_model_change(self, data: dict, model: Any,
                               is_created: bool, request: Request) -> None:
         data["name"] = (data.get("name") or "").strip()
-        data["parent"] = (data.get("parent") or "").strip()
-        if data["parent"] == data["name"]:
-            data["parent"] = ""
         if not data["name"]:
             raise ValueError("اسم الفئة مطلوب")
         if data["name"] == "عام":
@@ -2136,14 +2108,6 @@ class LocalCategoryView(ModelView, model=LocalCategory):
                 await _s.execute(
                     text("UPDATE local_subscriptions SET category = :new "
                          "WHERE category = :old"),
-                    {"new": data["name"], "old": _old})
-                await _s.execute(
-                    text("UPDATE supplier_products SET category = :new "
-                         "WHERE category = :old AND show_in_local"),
-                    {"new": data["name"], "old": _old})
-                await _s.execute(
-                    text("UPDATE local_categories SET parent = :new "
-                         "WHERE parent = :old"),
                     {"new": data["name"], "old": _old})
                 await _s.commit()
 
@@ -2762,9 +2726,8 @@ async def _v243_apply_transfer(session, supplier_id, rows, featured,
                 "raw_data = COALESCE(raw_data, '{}'::jsonb) || "
                 "jsonb_build_object('supplier_category', "
                 "CAST(:scat AS TEXT), 'featured_category', "
-                "CAST(:feat2 AS TEXT)) WHERE id = :pid"),
-                {"feat": featured, "feat2": featured,
-                 "scat": supplier_category,
+                "CAST(:feat AS TEXT)) WHERE id = :pid"),
+                {"feat": featured, "scat": supplier_category,
                  "pid": int(pid)})
             done += 1
         else:  # return
@@ -2801,8 +2764,51 @@ async def supplier_transfer_page(request: Request):
                            __import__("re").findall(r"\d+", ids_raw)]
             form_supplier, form_category, form_featured = (
                 str(supplier_id), source_category, featured)
-            if supplier_id <= 0 or (not source_category and not product_ids):
+            if supplier_id <= 0 or (action != "transfer_all"
+                                    and not source_category
+                                    and not product_ids):
                 error = "اختر المورد وفئة المصدر، أو اكتب أرقام المنتجات."
+            elif action == "transfer_all":
+                # v263 (owner): move ALL supplier categories under
+                # one featured parent, each keeping its own name
+                # as a subcategory. No manual per-category work.
+                async with Database().session() as session:
+                    await ensure_v243_schema(session)
+                    await _ensure_local_categories_table(
+                        Database().session)
+                    await session.execute(text(
+                        "ALTER TABLE local_categories ADD COLUMN "
+                        "IF NOT EXISTS parent TEXT NOT NULL "
+                        "DEFAULT ''"))
+                    cats = [str(r[0]) for r in (await session.execute(
+                        text(
+                            "SELECT DISTINCT COALESCE(NULLIF("
+                            "raw_data->>'supplier_category',''),"
+                            " category) AS cat FROM supplier_products "
+                            "WHERE supplier_id = :sid "
+                            "AND NOT is_blocked",
+                            ), {"sid": supplier_id})).all() if r[0]]
+                    total = {"done": 0, "blocked": 0, "skipped": 0}
+                    for cat in cats:
+                        await session.execute(text(
+                            "INSERT INTO local_categories "
+                            "(name, icon, parent) VALUES "
+                            "(:n, '📁', :p) ON CONFLICT (name) "
+                            "DO UPDATE SET parent = :p, "
+                            "is_active = TRUE"),
+                            {"n": cat, "p": featured})
+                        rows = await _v243_transfer_rows(
+                            session, supplier_id, cat, [])
+                        counts = await _v243_apply_transfer(
+                            session, supplier_id, rows, cat,
+                            "transfer")
+                        for k in total:
+                            total[k] += counts[k]
+                    await session.commit()
+                success = (f"نُقلت كل الفئات ({len(cats)} فئة) تحت "
+                           f"«{featured}»: {total['done']} منتجاً. "
+                           f"محظور: {total['blocked']}. "
+                           f"تخطي: {total['skipped']}.")
             else:
                 async with Database().session() as session:
                     await ensure_v243_schema(session)
@@ -2901,6 +2907,10 @@ async def supplier_transfer_page(request: Request):
         '<button type="submit" name="action" value="transfer" '
         'style="min-height:48px;padding:10px 18px;font-size:16px;'
         'border-radius:10px;margin:4px">⭐ نقل للمميزة</button>'
+        '<button type="submit" name="action" value="transfer_all" '
+        'style="min-height:48px;padding:10px 18px;font-size:16px;'
+        'border-radius:10px;margin:4px">📂 نقل كل فئات المورد تحت '
+        'فئة المميزة المختارة</button>'
         '<button type="submit" name="action" value="return" '
         'style="min-height:48px;padding:10px 18px;font-size:16px;'
         'border-radius:10px;margin:4px">↩️ إرجاع من المميزة</button>'
