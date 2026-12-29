@@ -95,7 +95,26 @@ def normalize_services(payload) -> list:
             "id": f"smm-{service_id}",
             "external_id": f"smm-{service_id}",
             "name": name[:255],
-            "description": None,
+            # v269: use the panel description when sent, else
+            # build one so the shop page is never empty.
+            "description": (
+                str(svc.get("description") or svc.get("desc")
+                    or svc.get("details") or "").strip()
+                or (
+                f"{name}\n"
+                + (f"القسم: {category}\n" if category else "")
+                + f"الحد الأدنى للطلب: {min_qty}، "
+                f"والحد الأقصى: {max_qty}.\n"
+                "السعر لكل 1000، والكمية التي تدخلها هي العدد "
+                "الفعلي المطلوب.\n"
+                "أدخل رابط المنشور أو الصفحة المطلوب تنفيذ "
+                "الخدمة عليها، وتأكد أنه عام.\n"
+                + ("الخدمة قابلة لإعادة التعبئة عند النقص.\n"
+                   if _bool(svc.get("refill")) else "")
+                + "يبدأ التنفيذ عادة خلال دقائق وقد يستغرق "
+                "الاكتمال حسب ضغط الطلبات، وتابع التقدم من "
+                "صفحة طلباتي."
+            )),
             "category": category,
             # _extract_cost_price reads "price" first; rate is the
             # per-1000 cost, kept at 6dp by the pricing pipeline.
