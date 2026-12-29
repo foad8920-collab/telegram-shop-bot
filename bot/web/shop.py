@@ -2876,8 +2876,8 @@ async def _ensure_site_tables(session):
         # المشاهدات والمتابعين (فيسبوك/تيليجرام/...), idempotent.
         _plats = (
             ("خدمات فيسبوك", "📘", ("فيسبوك", "facebook")),
-            ("خدمات تيليجرام", "✈️", ("تيليجرام", "تلجرام", "telegram")),
-            ("خدمات إنستغرام", "📸", ("انستغرام", "إنستغرام", "انستقرام", "instagram")),
+            ("خدمات تيليجرام", "✈️", ("تيليجرام", "تلجرام", "تليجرام", "تلغرام", "تيليغرام", "telegram")),
+            ("خدمات إنستغرام", "📸", ("انستغرام", "إنستغرام", "انستقرام", "إنستقرام", "انستا", "إنستا", "instagram", "insta")),
             ("خدمات تيك توك", "🎵", ("تيك توك", "تيكتوك", "tiktok")),
             ("خدمات يوتيوب", "▶️", ("يوتيوب", "youtube")),
             ("خدمات تويتر/X", "🐦", ("تويتر", "twitter")),
@@ -2887,6 +2887,7 @@ async def _ensure_site_tables(session):
             ("خدمات تويتش", "🎮", ("تويتش", "twitch")),
             ("خدمات لينكدإن", "💼", ("لينكد", "linkedin")),
             ("خدمات سبوتيفاي", "🎧", ("سبوتيفاي", "spotify")),
+            ("شحن ألعاب", "🎮", ("بوبجي", "ببجي", "فري فاير", "فريفاير", "pubg", "free fire", "freefire")),
         )
         _rows = (await session.execute(text(
             "SELECT name FROM local_categories "
@@ -2907,7 +2908,8 @@ async def _ensure_site_tables(session):
                 await session.execute(text(
                     "UPDATE local_categories SET parent = :p "
                     "WHERE name = :n "
-                    "AND parent LIKE '%مشاهدات%'"),
+                    "AND (parent LIKE '%مشاهدات%' "
+                    "OR parent = 'خدمات أخرى متنوعة')"),
                     {"p": _pn, "n": _cn})
         # v270b: everything else -> خدمات أخرى متنوعة
         _left = (await session.execute(text(
@@ -2926,7 +2928,8 @@ async def _ensure_site_tables(session):
                     "UPDATE local_categories "
                     "SET parent = 'خدمات أخرى متنوعة' "
                     "WHERE name = :n "
-                    "AND parent LIKE '%مشاهدات%'"),
+                    "AND (parent LIKE '%مشاهدات%' "
+                    "OR parent = 'خدمات أخرى متنوعة')"),
                     {"n": _r[0]})
         await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_support_messages "
