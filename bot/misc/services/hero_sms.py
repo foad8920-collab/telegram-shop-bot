@@ -645,6 +645,10 @@ class HeroSmsClient:
                     rent_time=_days * 24)
             except HeroSmsError:
                 continue
+            logger.info("HeroSMS rent days=%s type=%s keys=%s",
+                        _days, type(_rent).__name__,
+                        list(_rent)[:5] if isinstance(_rent, dict)
+                        else str(_rent)[:200])
             if isinstance(_rent, dict):
                 for _cid, _svcs in _rent.items():
                     if not isinstance(_svcs, dict):
