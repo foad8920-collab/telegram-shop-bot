@@ -1650,11 +1650,18 @@ async def shop_catalog(request: Request):
                 # uncategorized products; categorized ones live inside
                 # their folder. Search/sort/category views stay flat.
                 if (section == "local" and category_filter
-                        and not tokens and not sort and not available_only):
+                        and not tokens and sort in ("", "name")
+                        and not available_only):
                     local_categories = await _local_category_cards(
                         session, parent=category_filter)
+                if sort == "name" and local_categories:
+                    local_categories = sorted(
+                        local_categories,
+                        key=lambda c: _normalize_ar(
+                            str(c.get("name") or "")))
                 if (section == "local" and not category_filter
-                        and not tokens and not sort and not available_only):
+                        and not tokens and sort in ("", "name")
+                        and not available_only):
                     local_categories = await _local_category_cards(session)
                     if local_categories:
                         # v260 (owner): featured page = folders
@@ -2203,6 +2210,20 @@ async def shop_folders(request: Request):
             folder_cards = [
                 c for c in folder_cards
                 if "خدمات أخرى" not in str(c.get("name") or "")]
+            # v281: sort folders by name, ignoring repeated
+            # leading words (مشاهدات/متابعين...) so the
+            # distinguishing part decides.
+            _fsort = request.query_params.get("sort") or ""
+            if _fsort == "name":
+                def _fkey(c):
+                    _n = _normalize_ar(str(c.get("name") or ""))
+                    for _p in ("مشاهدات", "متابعين", "لايكات",
+                               "اعضاء", "خدمات"):
+                        if _n.startswith(_p):
+                            _n = _n[len(_p):].strip(" -|")
+                            break
+                    return _n
+                folder_cards = sorted(folder_cards, key=_fkey)
             product_cards, pagination = [], None
             # v77: search covers the whole subtree (root search covers
             # every folder, and a folder-name match like واتساب pulls
