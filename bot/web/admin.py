@@ -89,7 +89,7 @@ from bot.database.models.main import (
     Supplier, SupplierProduct, SupplierPricingRule,
     SupplierCategoryMarkup, SupplierPriceOverride,
     SupplierOrder, SupplierSyncLog,
-    LocalSubscription, BotButton, PaymentMethod, PaymentAccount,
+    LocalSubscription, LocalCategory, BotButton, PaymentMethod, PaymentAccount,
     LocalSubscriptionOrder, LocalSubscriptionCode,
     
     User, Role, Categories, Goods, ItemValues,
@@ -2035,9 +2035,77 @@ class SupplierView(ModelView, model=Supplier):
 
 
 
+async def _ensure_local_categories_table(session_maker) -> None:
+    """v242: local_categories is created on first use (no migration)."""
+    async with session_maker() as _s:
+        await _s.execute(text(
+            "CREATE TABLE IF NOT EXISTS local_categories "
+            "(id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE, "
+            "icon TEXT NOT NULL DEFAULT '📂', "
+            "color TEXT NOT NULL DEFAULT '', "
+            "sort_order INTEGER NOT NULL DEFAULT 0, "
+            "is_active BOOLEAN NOT NULL DEFAULT TRUE, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+            "updated_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
+        await _s.commit()
+
+
+class LocalCategoryView(ModelView, model=LocalCategory):
+    """v242: folders for the featured subscriptions section."""
+    name = "فئات المميزة"
+    name_plural = "فئات المميزة"
+    icon = "fa-solid fa-folder-open"
+
+    column_list = [
+        LocalCategory.id,
+        LocalCategory.name,
+        LocalCategory.icon,
+        LocalCategory.sort_order,
+        LocalCategory.is_active,
+    ]
+    column_searchable_list = [LocalCategory.name]
+    column_default_sort = [("sort_order", False), ("id", False)]
+    page_size = 25
+    column_labels = {
+        "name": "اسم الفئة",
+        "icon": "الأيقونة (إيموجي)",
+        "color": "اللون",
+        "sort_order": "الترتيب",
+        "is_active": "مفعّلة",
+    }
+    form_columns = [
+        LocalCategory.name,
+        LocalCategory.icon,
+        LocalCategory.sort_order,
+        LocalCategory.is_active,
+    ]
+
+    async def scaffold_form(self, *args, **kwargs):
+        await _ensure_local_categories_table(self.session_maker)
+        return await super().scaffold_form(*args, **kwargs)
+
+    async def on_model_change(self, data: dict, model: Any,
+                              is_created: bool, request: Request) -> None:
+        data["name"] = (data.get("name") or "").strip()
+        if not data["name"]:
+            raise ValueError("اسم الفئة مطلوب")
+        if data["name"] == "عام":
+            raise ValueError("«عام» محجوزة لغير المصنّف، اختر اسماً آخر")
+        data["icon"] = (data.get("icon") or "").strip() or "📂"
+        # Renaming a folder moves its products with it.
+        _old = (getattr(model, "name", "") or "").strip()
+        if not is_created and _old and _old != data["name"]:
+            async with self.session_maker() as _s:
+                await _s.execute(
+                    text("UPDATE local_subscriptions SET category = :new "
+                         "WHERE category = :old"),
+                    {"new": data["name"], "old": _old})
+                await _s.commit()
+
+
 class LocalSubscriptionView(ModelView, model=LocalSubscription):
-    name = "الاشتراكات المحلية"
-    name_plural = "الاشتراكات المحلية"
+    name = "الاشتراكات المميزة"
+    name_plural = "الاشتراكات المميزة"
     icon = "fa-solid fa-box"
 
     column_list = [
@@ -2169,6 +2237,25 @@ class LocalSubscriptionView(ModelView, model=LocalSubscription):
 
     def __str__(self):
         return self.name or ""
+
+    async def scaffold_form(self, *args, **kwargs):
+        """v242: category becomes a dropdown of managed folders."""
+        await _ensure_local_categories_table(self.session_maker)
+        Form = await super().scaffold_form(*args, **kwargs)
+        async with self.session_maker() as _s:
+            _cats = (await _s.execute(
+                sa_select(LocalCategory.name)
+                .order_by(LocalCategory.sort_order, LocalCategory.id)
+            )).scalars().all()
+        _choices = [("عام", "عام (بدون فئة)")] + [(c, c) for c in _cats]
+
+        class _LocalSubForm(Form):
+            category = SelectField(
+                "الفئة", choices=_choices, validators=[WtfOptional()],
+                description="أنشئ الفئات من صفحة «فئات المميزة».",
+            )
+
+        return _LocalSubForm
 
     async def on_model_change(self, data: dict, model: Any, is_created: bool, request: Request) -> None:
         try:
@@ -2622,6 +2709,7 @@ def create_admin_app(bot: Any = None) -> Starlette:
     admin.add_view(SupplierPriceOverrideAdmin)
     admin.add_view(SupplierOrderAdmin)
     admin.add_view(SupplierSyncLogAdmin)
+    admin.add_view(LocalCategoryView)
     admin.add_view(LocalSubscriptionView)
     admin.add_view(LocalSubscriptionCodeAdmin)
     admin.add_view(LocalSubscriptionOrderAdmin)

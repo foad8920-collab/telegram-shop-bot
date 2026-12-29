@@ -6,6 +6,27 @@
 .search button.search-icon{position:absolute;inset-inline-start:2px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;padding:0}
 .search button.search-icon:hover{color:var(--text)}
 </style>
+<style>
+/* v242: featured category folders, same design as supplier folders (v205) */
+.lcat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:14px;margin:0 0 16px}
+.lcat-card{position:relative;overflow:hidden;display:flex;flex-direction:column;gap:8px;border-radius:24px;padding:18px 16px;background:linear-gradient(160deg,rgba(255,255,255,.07),rgba(255,255,255,.015)),var(--card);border:1px solid rgba(245,197,66,.28);box-shadow:0 14px 34px rgba(0,0,0,.34);color:var(--text);text-decoration:none;transition:transform .18s ease,box-shadow .2s ease,border-color .2s ease}
+.lcat-card::before{content:"";position:absolute;top:0;right:0;left:0;height:4px;background:linear-gradient(90deg,#f5c542,#38bdf8,#8a9a3b)}
+.lcat-card:hover{transform:translateY(-4px);border-color:rgba(245,197,66,.65);box-shadow:0 20px 42px rgba(0,0,0,.42),0 0 0 1px rgba(245,197,66,.18),0 0 28px rgba(245,197,66,.14)}
+.lcat-ico{display:flex;align-items:center;justify-content:center;width:64px;height:64px;border-radius:20px;font-size:2rem;background:linear-gradient(145deg,#f7d154,#e8a812);box-shadow:0 10px 24px rgba(232,168,18,.38),inset 0 1px 0 rgba(255,255,255,.55)}
+.lcat-grid>.lcat-card:nth-child(6n+2) .lcat-ico{background:linear-gradient(145deg,#4ade80,#16a34a);box-shadow:0 10px 24px rgba(22,163,74,.38),inset 0 1px 0 rgba(255,255,255,.55)}
+.lcat-grid>.lcat-card:nth-child(6n+3) .lcat-ico{background:linear-gradient(145deg,#38bdf8,#2563eb);box-shadow:0 10px 24px rgba(37,99,235,.40),inset 0 1px 0 rgba(255,255,255,.55)}
+.lcat-grid>.lcat-card:nth-child(6n+4) .lcat-ico{background:linear-gradient(145deg,#a3b54a,#6b7c2a);box-shadow:0 10px 24px rgba(107,124,42,.42),inset 0 1px 0 rgba(255,255,255,.55)}
+.lcat-grid>.lcat-card:nth-child(6n+5) .lcat-ico{background:linear-gradient(145deg,#fb923c,#ea580c);box-shadow:0 10px 24px rgba(234,88,12,.38),inset 0 1px 0 rgba(255,255,255,.55)}
+.lcat-grid>.lcat-card:nth-child(6n) .lcat-ico{background:linear-gradient(145deg,#2dd4bf,#0d9488);box-shadow:0 10px 24px rgba(13,148,136,.40),inset 0 1px 0 rgba(255,255,255,.55)}
+.lcat-name{font-size:1.12rem;font-weight:800;line-height:1.5;word-break:break-word}
+.lcat-meta{color:#f5c542;font-weight:800;font-size:1rem;margin-top:auto}
+html[data-theme="light"] .lcat-meta{color:#8a6400}
+.lcat-cta{display:inline-flex;align-items:center;align-self:flex-start;min-height:40px;padding:6px 16px;border-radius:999px;background:linear-gradient(135deg,rgba(245,197,66,.22),rgba(245,197,66,.08));border:1px solid rgba(245,197,66,.5);color:#f7d154;font-weight:700;font-size:.92rem}
+html[data-theme="light"] .lcat-cta{color:#8a6400}
+@media(max-width:560px){.lcat-grid{grid-template-columns:repeat(2,1fr);gap:11px}.lcat-card{padding:14px 12px;border-radius:20px}.lcat-ico{width:54px;height:54px;font-size:1.7rem;border-radius:17px}}
+@media(prefers-reduced-motion:reduce){.lcat-card{transition:none}.lcat-card:hover{transform:none}}
+</style>
+
 <h1>المتجر</h1>
 {% if hero_slides %}
 <style>
@@ -221,7 +242,20 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if flat %}
 <section class="group">
-  <h2>{% if section == 'local' %}الاشتراكات المميزة{% else %}النتائج{% endif %}{% if pagination %} ({{ pagination.total }}){% endif %}</h2>
+  <h2>{% if section == 'local' and category_filter %}{{ category_filter }}{% elif section == 'local' %}الاشتراكات المميزة{% else %}النتائج{% endif %}{% if pagination and not (section == 'local' and local_categories) %} ({{ pagination.total }}){% endif %}</h2>
+  {% if section == 'local' and category_filter %}<p><a class="more" href="/shop?section=local">← رجوع إلى الاشتراكات المميزة</a></p>{% endif %}
+{% if local_categories %}
+<div class="lcat-grid">
+  {% for c in local_categories %}
+  <a class="lcat-card" href="{{ c.url }}">
+    <span class="lcat-ico">{{ c.icon }}</span>
+    <span class="lcat-name">{{ c.name }}</span>
+    <span class="lcat-meta">{{ c.count }} منتج</span>
+    <span class="lcat-cta">تصفح القسم ‹</span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
   <div class="grid">
     {% for p in flat_items %}{% include "shop/_card.html" %}{% endfor %}
   </div>
@@ -235,9 +269,21 @@
   {% if not flat_items %}<p class="empty">لا توجد منتجات مطابقة حالياً.</p>{% endif %}
 </section>
 {% else %}
-{% if local_items %}
+{% if local_items or local_categories %}
 <section class="group">
   <h2>الاشتراكات المميزة</h2>
+{% if local_categories %}
+<div class="lcat-grid">
+  {% for c in local_categories %}
+  <a class="lcat-card" href="{{ c.url }}">
+    <span class="lcat-ico">{{ c.icon }}</span>
+    <span class="lcat-name">{{ c.name }}</span>
+    <span class="lcat-meta">{{ c.count }} منتج</span>
+    <span class="lcat-cta">تصفح القسم ‹</span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
   <div class="grid">
     {% for p in local_items %}{% include "shop/_card.html" %}{% endfor %}
   </div>
@@ -253,7 +299,7 @@
   {% if group.has_more %}<a class="more" href="/shop?supplier={{ group.supplier.id }}">عرض كل منتجات {{ group.supplier.name }} ←</a>{% endif %}
 </section>
 {% endfor %}
-{% if not local_items and not supplier_groups %}
+{% if not local_items and not local_categories and not supplier_groups %}
 <p class="empty">لا توجد منتجات مطابقة حالياً.</p>
 {% endif %}
 {% endif %}

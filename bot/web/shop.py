@@ -65,6 +65,7 @@ from bot.database.methods.transactions import (
 from bot.misc import EnvKeys
 from bot.database.models.main import (
     BotRule,
+    LocalCategory,
     LocalSubscription,
     LocalSubscriptionCode,
     LocalSubscriptionOrder,
@@ -1435,6 +1436,7 @@ async def shop_catalog(request: Request):
 
     rates = await _cached_rates()
     local_items, moved_items, supplier_groups, suppliers, categories = [], [], [], [], []
+    local_categories = []
     flat_items, pagination = [], None
     has_more_local = False
     ui = {}
@@ -1588,6 +1590,16 @@ async def shop_catalog(request: Request):
                             prod, rates, supplier_names.get(prod.supplier_id)))
 
                 cards = [c for c in cards if not _is_hidden_card(c)]
+                # v242: plain featured page shows category folders plus
+                # uncategorized products; categorized ones live inside
+                # their folder. Search/sort/category views stay flat.
+                if (section == "local" and not category_filter
+                        and not tokens and not sort and not available_only):
+                    local_categories = await _local_category_cards(session)
+                    if local_categories:
+                        _cat_names = {c["name"] for c in local_categories}
+                        cards = [c for c in cards
+                                 if (c.get("category") or "عام") not in _cat_names]
                 # v79: unique server numbers before search/sort so
                 # names match what folder and detail pages show.
                 await _renumber_server_cards(session, cards)
@@ -1649,7 +1661,14 @@ async def shop_catalog(request: Request):
                 await _renumber_server_cards(session, combined)
                 combined = _available_first(
                     [c for c in combined if not _is_hidden_card(c)])
-                has_more_local = len(combined) > PAGE_SIZE
+                # v242: featured folders first; categorized products
+                # move inside their folder, the rest stay listed.
+                local_categories = await _local_category_cards(session)
+                if local_categories:
+                    _cat_names = {c["name"] for c in local_categories}
+                    combined = [c for c in combined
+                                if (c.get("category") or "عام") not in _cat_names]
+                has_more_local = len(combined) > PAGE_SIZE or bool(local_categories)
                 local_items = combined[:PAGE_SIZE]
 
                 for sup in suppliers:
@@ -1707,7 +1726,7 @@ async def shop_catalog(request: Request):
         return templates.TemplateResponse(
             request, "shop/catalog.html",
             {"title": "منصة اليمن الإلكترونية", "error": "تعذّر تحميل الكتالوج. حاول لاحقاً.",
-             "local_items": [], "moved_items": [], "supplier_groups": [],
+             "local_items": [], "local_categories": [], "moved_items": [], "supplier_groups": [],
              "suppliers": [], "categories": [], "q": q,
              "supplier_filter": supplier_id, "category_filter": "",
              "sort": "", "section": "", "available_only": available_only,
@@ -1734,7 +1753,8 @@ async def shop_catalog(request: Request):
     resp = templates.TemplateResponse(
         request, "shop/catalog.html",
         {"title": "منصة اليمن الإلكترونية", "error": None,
-         "local_items": local_items, "moved_items": moved_items,
+         "local_items": local_items, "local_categories": local_categories,
+         "moved_items": moved_items,
          "supplier_groups": supplier_groups, "suppliers": suppliers,
          "categories": categories, "q": q, "supplier_filter": supplier_id,
          "category_filter": category_filter, "sort": sort, "section": section,
@@ -2354,6 +2374,8 @@ async def shop_auth_telegram(request: Request):
         _AUTH_COOKIE, token, max_age=_AUTH_MAX_AGE, path="/",
         httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax",
     )
+    resp.delete_cookie("shop_admin", path="/shop")
+    resp.delete_cookie("shop_admin", path="/")
     _monitor_site({"telegram_id": tid, "name": verified["name"]}, "سجّل دخول للموقع عبر تليجرام" + _guest_suffix(request), username=request.query_params.get("username"))
     return resp
 
@@ -2436,6 +2458,8 @@ def _login_redirect(tid, name, request=None):
         _AUTH_COOKIE, _issue_auth_cookie(tid, name), max_age=_AUTH_MAX_AGE, path="/",
         httponly=True, secure=EnvKeys.session_cookie_secure(), samesite="lax",
     )
+    resp.delete_cookie("shop_admin", path="/shop")
+    resp.delete_cookie("shop_admin", path="/")
     if request is not None:
         resp.delete_cookie(_NEXT_COOKIE, path="/")
     return resp
@@ -2608,6 +2632,13 @@ def _is_shop_admin(request):
                     return True
             except Exception:
                 pass
+    # v242: a signed-in customer who is not an admin never inherits
+    # admin tools from a leftover settings cookie on the same browser
+    # (offers composer appeared for a test customer account). The
+    # settings cookie only counts with no customer identity; the
+    # owner signs in with his own Telegram account for admin.
+    if auth:
+        return False
     # Second path, unchanged: the settings username/password cookie.
     pw = _shop_admin_password()
     if not pw:
@@ -2681,6 +2712,15 @@ async def _ensure_site_tables(session):
         await session.execute(text(
             "ALTER TABLE site_hero_slides "
             "ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()"))
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS local_categories "
+            "(id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE, "
+            "icon TEXT NOT NULL DEFAULT '📂', "
+            "color TEXT NOT NULL DEFAULT '', "
+            "sort_order INTEGER NOT NULL DEFAULT 0, "
+            "is_active BOOLEAN NOT NULL DEFAULT TRUE, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+            "updated_at TIMESTAMPTZ NOT NULL DEFAULT now())"))
         await session.execute(text(
             "CREATE TABLE IF NOT EXISTS site_support_messages "
             "(id SERIAL PRIMARY KEY, user_id BIGINT NOT NULL, "
@@ -3188,6 +3228,56 @@ async def _hero_slides(session, active_only=True):
     return [{"id": r[0], "title": r[1] or "", "link_url": r[2] or "",
              "duration_sec": _clamp_hero_duration(r[3]),
              "is_active": r[4], "ver": int(r[5] or 0)} for r in rows]
+
+
+async def _local_category_cards(session):
+    """v242: active featured-category folders with live product counts.
+
+    Counts cover local subscriptions plus supplier products moved to
+    local (the two halves of the featured section). Empty folders are
+    hidden from customers. Any failure returns [] so the catalog keeps
+    working exactly as before categories existed.
+    """
+    try:
+        await _ensure_site_tables(session)
+        cats = (await session.execute(
+            select(LocalCategory)
+            .where(LocalCategory.is_active == True)  # noqa: E712
+            .order_by(LocalCategory.sort_order, LocalCategory.id)
+        )).scalars().all()
+        if not cats:
+            return []
+        from sqlalchemy import func as _f
+        counts = {}
+        for name, n in (await session.execute(
+                select(LocalSubscription.category, _f.count())
+                .where(LocalSubscription.is_active == True)  # noqa: E712
+                .group_by(LocalSubscription.category))).all():
+            counts[name or ""] = counts.get(name or "", 0) + int(n)
+        for name, n in (await session.execute(
+                select(SupplierProduct.category, _f.count())
+                .where(
+                    SupplierProduct.show_in_local == True,  # noqa: E712
+                    SupplierProduct.is_visible == True,  # noqa: E712
+                    SupplierProduct.selling_price > 0,
+                )
+                .group_by(SupplierProduct.category))).all():
+            counts[name or ""] = counts.get(name or "", 0) + int(n)
+        cards = []
+        for c in cats:
+            n = counts.get(c.name, 0)
+            if n > 0:
+                cards.append({
+                    "name": c.name,
+                    "icon": c.icon or "📂",
+                    "count": n,
+                    "url": "/shop?section=local&category="
+                           + quote(c.name),
+                })
+        return cards
+    except Exception:
+        logger.exception("local category cards failed")
+        return []
 
 
 async def _hero_ctx(session):

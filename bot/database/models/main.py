@@ -688,6 +688,27 @@ class PaymentAccount(Database.BASE):
 #  Local Subscriptions  Orders & Codes
 # ============================================================
 
+class LocalCategory(Database.BASE):
+    """v242: category folder for featured (local) subscriptions.
+
+    Products keep their free-text ``category`` column; a row here turns
+    that name into a managed folder shown in the shop. ``عام`` stays the
+    uncategorized default and is never a folder.
+    """
+    __tablename__ = 'local_categories'
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    icon: Mapped[str] = mapped_column(String(16), nullable=False, default='📂')
+    color: Mapped[str] = mapped_column(String(32), nullable=False, default='')
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(),
+        onupdate=func.now())
+
+
 class LocalSubscriptionOrder(Database.BASE):
     """Purchase order for a local subscription.
 
