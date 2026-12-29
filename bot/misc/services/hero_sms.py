@@ -653,6 +653,8 @@ class HeroSmsClient:
                 logger.info("HeroSMS rent err %s %s",
                             _rent.get("title"),
                             str(_rent.get("details"))[:200])
+            if isinstance(_rent, dict) and _rent.get("services"):
+                _rent = {187: _rent["services"]}
             if isinstance(_rent, dict):
                 for _cid, _svcs in _rent.items():
                     if not isinstance(_svcs, dict):
