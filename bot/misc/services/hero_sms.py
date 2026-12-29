@@ -639,10 +639,11 @@ class HeroSmsClient:
                 + (f" ({'; '.join(errors[:3])})" if errors else ""))
         # v282: rental numbers, category per duration
         for _days in (1, 3, 7, 30, 90, 180):
+         for _country in [int(c) for c in countries if str(c).isdigit()]:
             try:
                 _rent = await self._call(
                     "getRentServicesAndCountries",
-                    duration=_days * 24, rent_time=_days * 24, country=187)
+                    duration=_days * 24, rent_time=_days * 24, country=_country)
             except HeroSmsError:
                 continue
             logger.info("HeroSMS rent days=%s type=%s keys=%s",
@@ -654,7 +655,7 @@ class HeroSmsClient:
                             _rent.get("title"),
                             str(_rent.get("details"))[:200])
             if isinstance(_rent, dict) and _rent.get("services"):
-                _rent = {187: _rent["services"]}
+                _rent = {_country: _rent["services"]}
             if isinstance(_rent, dict):
                 for _cid, _svcs in _rent.items():
                     if not isinstance(_svcs, dict):
