@@ -61,7 +61,9 @@ def normalize_services(payload) -> list:
             rate = Decimal(str(svc.get("rate")))
         except (InvalidOperation, TypeError, ValueError):
             continue
-        if rate <= 0:
+        if rate <= 0 or rate > 1000:
+            # v262: absurd per-1000 rates overflow the price
+            # column and kill the whole sync; skip them.
             continue
         name = str(svc.get("name") or "").strip() or f"Service {service_id}"
         category = str(svc.get("category") or "").strip() or None
