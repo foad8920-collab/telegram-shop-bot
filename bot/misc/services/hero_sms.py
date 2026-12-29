@@ -44,7 +44,7 @@ CURATED_SERVICES = (
     (("amazon",), ("am",), "Amazon"),
 )
 EXCLUDED_KEYWORDS = ("netflix", "paypal")
-MAX_CATALOG_ROWS = 12000
+MAX_CATALOG_ROWS = 10**9
 ACTIVATION_WINDOW_SECONDS = 20 * 60
 
 
