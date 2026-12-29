@@ -2877,7 +2877,7 @@ async def _ensure_site_tables(session):
         _plats = (
             ("خدمات فيسبوك", "📘", ("فيسبوك", "facebook")),
             ("خدمات تيليجرام", "✈️", ("تيليجرام", "تلجرام", "تليجرام", "تلغرام", "تيليغرام", "telegram")),
-            ("خدمات إنستغرام", "📸", ("انستغرام", "إنستغرام", "انستقرام", "إنستقرام", "انستا", "إنستا", "instagram", "insta")),
+            ("خدمات إنستغرام", "📸", ("انستجرام", "إنستجرام", "انستغرام", "إنستغرام", "انستقرام", "إنستقرام", "انستا", "إنستا", "instagram", "insta")),
             ("خدمات تيك توك", "🎵", ("تيك توك", "تيكتوك", "tiktok")),
             ("خدمات يوتيوب", "▶️", ("يوتيوب", "youtube")),
             ("خدمات تويتر/X", "🐦", ("تويتر", "twitter")),
@@ -2891,7 +2891,8 @@ async def _ensure_site_tables(session):
         )
         _rows = (await session.execute(text(
             "SELECT name FROM local_categories "
-            "WHERE parent LIKE '%مشاهدات%'"))).fetchall()
+            "WHERE parent LIKE '%مشاهدات%' "
+            "OR parent = 'خدمات أخرى متنوعة'"))).fetchall()
         for _i, (_pn, _pic, _keys) in enumerate(_plats):
             _match = [r[0] for r in _rows
                       if r[0] != _pn and any(
@@ -2915,7 +2916,8 @@ async def _ensure_site_tables(session):
         _left = (await session.execute(text(
             "SELECT name FROM local_categories "
             "WHERE parent LIKE '%مشاهدات%' "
-            "AND name NOT LIKE 'خدمات %'"))).fetchall()
+            "AND name NOT LIKE 'خدمات %' "
+            "AND name != 'شحن ألعاب'"))).fetchall()
         if _left:
             await session.execute(text(
                 "INSERT INTO local_categories "
