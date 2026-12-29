@@ -642,7 +642,7 @@ class HeroSmsClient:
          for _country in [int(c) for c in countries if str(c).isdigit()]:
             try:
                 _rent = await self._call(
-                    "getRentServicesAndCountries",
+                    "getRentPrices",
                     duration=_days * 24, rent_time=_days * 24, country=_country)
             except HeroSmsError:
                 continue
