@@ -637,7 +637,52 @@ class HeroSmsClient:
             raise HeroSmsError(
                 "HeroSMS لم يرجع أسعاراً قابلة للقراءة"
                 + (f" ({'; '.join(errors[:3])})" if errors else ""))
+        # v282: rental numbers, category per duration
+        for _days in (1, 3, 7, 30, 90, 180):
+            try:
+                _rent = await self._call(
+                    "getRentServicesAndCountries",
+                    rent_time=_days * 24)
+            except HeroSmsError:
+                continue
+            if isinstance(_rent, dict):
+                for _cid, _svcs in _rent.items():
+                    if not isinstance(_svcs, dict):
+                        continue
+                    _c = countries.get(str(_cid)) or {}
+                    for _code, _info in _svcs.items():
+                        if not isinstance(_info, dict):
+                            continue
+                        _cost = _dec(_info.get("cost")
+                                     or _info.get("price"))
+                        if not _cost:
+                            continue
+                        products.append({
+                            "external_id": (
+                                f"sms-rent-{_code}-{_cid}-{_days}"),
+                            "name": (
+                                f"رقم دائم بالإيجار {_days} يوم - "
+                                f"{_c.get('name','')}"),
+                            "category": f"أرقام دائمة {_days} يوم",
+                            "cost_price": _cost,
+                            "stock": _int_or_none(
+                                _info.get("quant")),
+                            "raw_data": {"rent_days": _days,
+                                         "service": _code,
+                                         "country": _cid},
+                        })
         return products[:MAX_CATALOG_ROWS]
+
+    async def rent_number(self, service_code, country_id, days):
+        data = await self._call(
+            "getRentNumber", service=service_code,
+            country=int(country_id), rent_time=int(days) * 24)
+        return parse_buy_response(data)
+
+    async def prolong_rent(self, activation_id, days):
+        return await self._call(
+            "continueRentNumber", id=str(activation_id),
+            rent_time=int(days) * 24)
 
     async def buy_number(self, service_code, country_id):
         data = await self._call("getNumberV2", service=service_code,
