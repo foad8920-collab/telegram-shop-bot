@@ -2283,6 +2283,30 @@ async def customer_sms_code(call: CallbackQuery) -> None:
             return
         from bot.misc.services.sms_progress import check_sms_order
         decision = await check_sms_order(call.bot, order.id)
+    if decision == "wait" and not is_hero:
+        # v308: customer sees the live order state, like admin.
+        from bot.misc.services.sms_progress import sms_status_detail
+        _d = await sms_status_detail(order.id)
+        if _d:
+            _lines = [
+                "<b>حالة طلبك عند المورد</b>",
+                f"الحالة: {html.escape(_d['status'] or 'pending')}",
+                f"الرقم: <code>{html.escape(_d['phone'])}</code>",
+            ]
+            if _d.get("expires_in") is not None:
+                _lines.append(
+                    f"ينتهي بعد: {_d['expires_in']} ثانية")
+            if _d.get("elapsed") is not None:
+                _lines.append(f"مرّ: {_d['elapsed']} ثانية")
+            if _d.get("message"):
+                _lines.append(
+                    f"رسالة المورد: {html.escape(_d['message'])}")
+            _lines.append(
+                "أدخل الرقم في التطبيق واطلب الكود، وسيصلك هنا "
+                "تلقائياً فور وصوله.")
+            await call.message.answer(
+                NL.join(_lines), parse_mode="HTML")
+            return
     texts = {
         "deliver": "وصل الكود، تجده في رسالة جديدة هنا ✅",
         "wait": "الكود لم يصل بعد. أدخل الرقم في التطبيق واطلب "

@@ -229,6 +229,42 @@ async def fetch_code_again(bot, order_id) -> str:
         return code
     return ""
 
+
+async def sms_status_detail(order_id) -> dict:
+    """Live supplier status for the customer get-code reply:
+    {phone, status, elapsed, expires_in, message} or {}."""
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None:
+            return {}
+        rd = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        sms = dict(rd.get("sms") or {})
+        if not sms.get("external_id"):
+            return {}
+        supplier = await session.get(Supplier, order.supplier_id)
+        phone = str(sms.get("phone") or "")
+    if supplier is None or not supplier.api_key:
+        return {}
+    try:
+        data = await _supplier_call(
+            supplier, "get",
+            params={"action": "getStatus",
+                    "id": str(sms["external_id"])})
+    except Exception:
+        logger.exception("sms status detail failed %s", order_id)
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        "phone": str(data.get("number") or phone),
+        "status": str(data.get("status") or ""),
+        "elapsed": data.get("elapsed"),
+        "expires_in": data.get("expires_in"),
+        "message": str(data.get("message")
+                       or data.get("description") or ""),
+    }
+
 async def _refund_order(order_id, reason_ar) -> Decimal:
     """Full refund to balance once; returns amount (0 if already)."""
     refunded = Decimal("0")
