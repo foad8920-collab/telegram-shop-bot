@@ -6999,6 +6999,25 @@ async def _sms_order_action(request, action):
             "message": messages.get(decision, "الحالة غير معروفة بعد."),
             "reload": decision in ("deliver", "refund_timeout",
                                    "refund_cancel")})
+    if action == "replace":
+        if not is_hero:
+            return JSONResponse({
+                "ok": True, "result": "idle",
+                "message": "الاستبدال متاح لأرقام HeroSMS فقط "
+                           "حالياً."})
+        from bot.misc.services.hero_progress import replace_hero_number
+        result, phone = await replace_hero_number(_shop_bot, order_id)
+        messages = {
+            "replaced": "تم استبدال الرقم ✅ الرقم الجديد في "
+                        "بطاقة الطلب، ومهلة 20 دقيقة جديدة بدأت.",
+            "refund": "تعذر الاستبدال، فأُعيد مبلغك كاملاً لرصيدك.",
+            "idle": "لا يوجد رقم قيد الانتظار لهذا الطلب.",
+            "failed": "تعذر الاستبدال الآن، حاول بعد قليل.",
+        }
+        return JSONResponse({
+            "ok": True, "result": result,
+            "message": messages.get(result, messages["failed"]),
+            "reload": result in ("replaced", "refund")})
     # cancel
     if is_hero:
         if hero.get("state") != "waiting":
@@ -7047,6 +7066,10 @@ async def shop_order_sms_code(request: Request):
 
 async def shop_order_sms_cancel(request: Request):
     return await _sms_order_action(request, "cancel")
+
+
+async def shop_order_sms_replace(request: Request):
+    return await _sms_order_action(request, "replace")
 
 
 async def shop_orders(request: Request):
@@ -11876,6 +11899,7 @@ shop_routes = [
     Route("/shop/orders/supplier/{order_id:int}/smm-refresh", shop_order_smm_refresh, methods=["POST"]),
     Route("/shop/orders/supplier/{order_id:int}/sms-code", shop_order_sms_code, methods=["POST"]),
     Route("/shop/orders/supplier/{order_id:int}/sms-cancel", shop_order_sms_cancel, methods=["POST"]),
+    Route("/shop/orders/supplier/{order_id:int}/sms-replace", shop_order_sms_replace, methods=["POST"]),
     Route("/shop/support", shop_support, methods=["GET", "HEAD"]),
     Route("/shop/offers", shop_offers, methods=["GET", "HEAD"]),
     Route("/shop/offers/badge", shop_offers_badge, methods=["GET"]),

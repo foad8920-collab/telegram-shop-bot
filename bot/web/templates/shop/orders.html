@@ -127,8 +127,10 @@
     <p>أدخل الرقم في التطبيق الآن واطلب الكود، وسيظهر هنا فور وصوله. بمجرد وصول الكود يكتمل الشراء ويُخصم المبلغ، وأي حظر للرقم بعد ذلك خارج ضماننا.</p>
     {% endif %}
     <p>إن لم يصل الكود خلال 20 دقيقة يُعاد مبلغك كاملاً لرصيدك تلقائياً 💙 ويمكنك الإلغاء قبل وصول الكود.</p>
+    <p>⚠️ إن قال التطبيق إن الكود أُرسل إلى جهاز آخر، فالرقم مسجل به حساب من قبل ولن يصل الكود برسالة؛ اضغط «استبدال الرقم» فوراً بلا أي مبلغ إضافي، وتبدأ مهلة 20 دقيقة جديدة.</p>
     <p class="sms-actions">
       <button type="button" class="btn sms-code">📩 جلب الكود</button>
+      <button type="button" class="btn ghost sms-replace">🔄 استبدال الرقم</button>
       <button type="button" class="btn ghost sms-cancel">❌ إلغاء الرقم</button>
     </p>
     <p class="sms-msg" hidden></p>
@@ -258,6 +260,7 @@ document.querySelectorAll('[data-sms-order]').forEach(function (box) {
   }
   act(box.querySelector('.sms-code'), '/sms-code', '⏳ جارٍ جلب الكود...');
   act(box.querySelector('.sms-cancel'), '/sms-cancel', '⏳ جارٍ الإلغاء...');
+  act(box.querySelector('.sms-replace'), '/sms-replace', '⏳ جارٍ استبدال الرقم...');
 });
 </script>
 {% endblock %}

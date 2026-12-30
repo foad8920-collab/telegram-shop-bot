@@ -250,6 +250,123 @@ async def check_hero_order(bot, order_id) -> str:
     return decision
 
 
+
+async def replace_hero_number(bot, order_id):
+    """v316: replace the number inside the same operation.
+
+    Cancel the old activation (confirmed), buy a new number for
+    the same service/country, fresh 20-minute window, no extra
+    charge to the customer. If the new buy fails, refund fully.
+    Returns (result, phone): replaced|refund|idle|failed.
+    """
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None:
+            return "idle", ""
+        rd = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        hero = dict(rd.get("hero") or {})
+        if hero.get("state") != "waiting" or not hero.get(
+                "activation_id"):
+            return "idle", ""
+        supplier = await session.get(Supplier, order.supplier_id)
+        from bot.database.models.main import SupplierProduct
+        product = await session.get(SupplierProduct, order.product_id)
+        user_id = order.user_id
+    if supplier is None or not supplier.api_key or product is None:
+        return "failed", ""
+    parts = str(product.external_id or "").split("-")
+    service = hero.get("service") or (parts[1] if len(parts) > 2 else "")
+    country = parts[2] if len(parts) > 2 else ""
+    if not service or not country:
+        return "failed", ""
+    try:
+        async with HeroSmsClient(supplier.api_url,
+                                 supplier.api_key) as client:
+            confirmed = await client.cancel(hero["activation_id"])
+            if not confirmed:
+                return "failed", ""
+            ok, aid, phone, cost, err = await client.buy_number(
+                service, country)
+    except Exception:
+        logger.exception("hero replace failed order=%s", order_id)
+        return "failed", ""
+    if not ok or not phone:
+        refunded = await _refund_order(
+            order_id, "تعذر استبدال الرقم عند المورد")
+        await _edit_messages(
+            bot, hero,
+            "\n".join([
+                f"↩️ <b>تعذر استبدال رقم الطلب #{order_id}</b>",
+                "أُعيد مبلغك كاملاً إلى رصيدك، والطلب مغلق.",
+            ]),
+            "\n".join([
+                f"↩️ <b>تعذر استبدال رقم الطلب #{order_id}</b>",
+                f"أُعيد ${refunded} لرصيد العميل. الطلب مغلق.",
+            ]))
+        return "refund", ""
+    async with Database().session() as session:
+        fresh = (await session.execute(
+            select(SupplierOrder).where(
+                SupplierOrder.id == order_id)
+            .with_for_update())).scalar_one_or_none()
+        if fresh is None:
+            return "failed", ""
+        rd = dict(fresh.response_data) if isinstance(
+            fresh.response_data, dict) else {}
+        hero = dict(rd.get("hero") or {})
+        hero.update({
+            "activation_id": str(aid), "phone": phone,
+            "service": service, "state": "waiting", "code": "",
+            "bought_at": datetime.now(timezone.utc).isoformat(),
+            "replacements": int(hero.get("replacements") or 0) + 1,
+        })
+        rd["hero"] = hero
+        fresh.response_data = rd
+        fresh.status = "processing"
+        await session.commit()
+    logger.info("hero replaced order=%s phone=%s", order_id, phone)
+    if bot is not None and int(user_id or 0) > 0:
+        try:
+            from aiogram.types import (
+                CopyTextButton, InlineKeyboardButton,
+                InlineKeyboardMarkup)
+            await bot.send_message(int(user_id), "\n".join([
+                f"🔄 <b>تم استبدال رقم طلبك #{order_id}</b>",
+                f"الرقم الجديد: <code>{html.escape(phone)}</code>",
+                "أدخله في التطبيق الآن واطلب الكود، ومهلة "
+                "20 دقيقة جديدة بدأت من الآن.",
+            ]), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(
+                        text="📋 نسخ الرقم",
+                        copy_text=CopyTextButton(text=phone))],
+                    [InlineKeyboardButton(
+                        text="📩 جلب الكود",
+                        callback_data=f"sb_sms_code:{order_id}",
+                        style="primary"),
+                     InlineKeyboardButton(
+                        text="🔄 استبدال الرقم",
+                        callback_data=f"sb_sms_replace:{order_id}"),
+                     InlineKeyboardButton(
+                        text="❌ إلغاء الرقم",
+                        callback_data=f"sb_sms_cancel:{order_id}",
+                        style="danger")]]))
+        except Exception:
+            logger.exception("hero replace notify failed %s", order_id)
+    if bot is not None:
+        for admin_id in _admin_ids():
+            try:
+                await bot.send_message(
+                    admin_id,
+                    f"🔄 استُبدل رقم الطلب #{order_id}: "
+                    f"<code>{html.escape(phone)}</code> "
+                    "(مهلة 20 دقيقة جديدة).",
+                    parse_mode="HTML")
+            except Exception:
+                pass
+    return "replaced", phone
+
 async def _poll_once(bot) -> int:
     async with Database().session() as session:
         rows = (await session.execute(

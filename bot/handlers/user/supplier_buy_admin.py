@@ -1551,6 +1551,9 @@ def _sms_customer_markup(order_id, phone=""):
             text="📩 جلب الكود",
             callback_data=f"sb_sms_code:{order_id}", style="primary"),
         InlineKeyboardButton(
+            text="🔄 استبدال الرقم",
+            callback_data=f"sb_sms_replace:{order_id}"),
+        InlineKeyboardButton(
             text="❌ إلغاء الرقم",
             callback_data=f"sb_sms_cancel:{order_id}", style="danger"),
     ])
@@ -1569,6 +1572,10 @@ def _sms_customer_text(order_id, phone, service) -> str:
         "إن لم يصل الكود خلال 20 دقيقة يُعاد مبلغك كاملاً "
         "لرصيدك تلقائياً 💙 ويمكنك الإلغاء قبل وصول الكود "
         "من الزر أسفل الرسالة.",
+        "⚠️ إن قال التطبيق إن الكود أُرسل إلى جهاز آخر، "
+        "فالرقم مسجل به حساب من قبل ولن يصل الكود برسالة؛ "
+        "اضغط «استبدال الرقم» فوراً بلا أي مبلغ إضافي، "
+        "وتبدأ مهلة 20 دقيقة جديدة.",
     ])
 
 
@@ -2370,6 +2377,30 @@ async def customer_sms_code(call: CallbackQuery) -> None:
     }
     await call.message.answer(
         texts.get(decision, "الحالة غير معروفة بعد، حاول بعد قليل."))
+
+
+@router.callback_query(F.data.startswith("sb_sms_replace:"))
+async def customer_sms_replace(call: CallbackQuery) -> None:
+    await _safe_answer(call)
+    order, supplier, is_hero = await _sms_customer_order(call)
+    if order is None:
+        return
+    if not is_hero:
+        await call.message.answer(
+            "الاستبدال متاح لأرقام HeroSMS فقط حالياً. "
+            "يمكنك الإلغاء واسترداد مبلغك كاملاً.")
+        return
+    from bot.misc.services.hero_progress import replace_hero_number
+    result, phone = await replace_hero_number(call.bot, order.id)
+    texts = {
+        "replaced": "تم استبدال الرقم ✅ تجد الرقم الجديد "
+                    "في رسالة جديدة هنا.",
+        "refund": "تعذر الاستبدال، فأُعيد مبلغك كاملاً لرصيدك.",
+        "idle": "لا يوجد رقم قيد الانتظار لهذا الطلب.",
+        "failed": "تعذر الاستبدال الآن، حاول بعد قليل أو ألغِ "
+                  "الرقم واسترد مبلغك.",
+    }
+    await call.message.answer(texts.get(result, texts["failed"]))
 
 
 @router.callback_query(F.data.startswith("sb_sms_cancel:"))
