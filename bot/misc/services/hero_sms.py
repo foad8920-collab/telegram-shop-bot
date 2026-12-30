@@ -680,6 +680,7 @@ class HeroSmsClient:
                                 f"sms-rent-{_code}-{_cid}-{_days}"),
                             "name": (
                                 f"رقم إيجار {_days} يوم - "
+                                f"{curated.get(_code, _code)} - "
                                 f"{_c.get('name','')}"),
                             "category": f"أرقام إيجار {_days} يوم",
                             "cost_price": float(_cost),
