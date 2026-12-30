@@ -7175,7 +7175,12 @@ async def shop_orders(request: Request):
                 "status_class": _sup_cls,
                 "payment_method": _sup_pm,
                 "payment_label": _PAYMENT_METHOD_AR.get(_sup_pm, _sup_pm),
-                "delivered": content or o.delivered_content,
+                # v306: SupplierOrder has no delivered_content
+                # column; v301 crashed /shop/orders for every
+                # supplier order without response content.
+                "delivered": content or (
+                    f"{_sms['phone']}\n{_sms['code']}"
+                    if _sms and _sms.get("code") else None),
                 "sms": _sms,
                 "product_url": (f"/shop/product/supplier/{o.supplier_id}/{o.product_id}"
                                 if p is not None else None),
