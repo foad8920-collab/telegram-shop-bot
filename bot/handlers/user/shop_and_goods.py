@@ -669,44 +669,39 @@ async def _load_featured():
     return items, supplier_items
 
 
-def _featured_categories(items, supplier_items):
-    cats = {}
+def _featured_main(items, supplier_items):
+    # v330: same shape as the site - main sections first.
+    mains = {"عام": [], "أرقام التفعيل": {},
+             "المشاهدات والمتابعين": {}}
     for sub in items:
-        cats.setdefault(sub.category or "عام", []).append(
-            ("local", sub))
+        mains["عام"].append(("local", sub))
     for prod in supplier_items:
-        cats.setdefault(prod.category or "عام", []).append(
-            ("supplier", prod))
-    return cats
+        if prod.supplier_id == 9:
+            mains["أرقام التفعيل"].setdefault(
+                prod.category or "عام", []).append(
+                ("supplier", prod))
+        elif prod.supplier_id == 10:
+            mains["المشاهدات والمتابعين"].setdefault(
+                prod.category or "عام", []).append(
+                ("supplier", prod))
+        else:
+            mains["عام"].append(("supplier", prod))
+    return mains
 
 
-def _featured_categories_keyboard(cats, page=0):
-    # v327: 210 categories also exceeded Telegram markup size.
+def _main_keyboard(mains):
     rows = []
-    names = list(cats)
-    per = 20
-    pages = max(1, (len(names) + per - 1) // per)
-    page = max(0, min(page, pages - 1))
-    for idx in range(page * per, min(len(names), (page + 1) * per)):
-        name = names[idx]
-        entries = cats[name]
-        label = name if len(name) <= 45 else name[:44] + "…"
-        rows.append([InlineKeyboardButton(
-            text=f"📁 {label} ({len(entries)})",
-            callback_data=f"local_cat:{idx}:0", style="primary")])
-    nav = []
-    if page > 0:
-        nav.append(InlineKeyboardButton(
-            text="⬅️ السابق",
-            callback_data=f"local_cats:{page - 1}",
-            style="primary"))
-    if page + 1 < pages:
-        nav.append(InlineKeyboardButton(
-            text="التالي ➡️",
-            callback_data=f"local_cats:{page + 1}",
-            style="primary"))
-    if nav:
-        rows.append(nav)
+    for key, name in (("general", "عام"),
+                      ("sms", "أرقام التفعيل"),
+                      ("views", "المشاهدات والمتابعين")):
+        value = mains[name]
+        count = (len(value) if isinstance(value, list)
+                 else sum(len(v) for v in value.values()))
+        if count:
+            rows.append([InlineKeyboardButton(
+                text=f"📁 {name} ({count})",
+                callback_data=f"local_main:{key}:0",
+                style="primary")])
     rows.append([InlineKeyboardButton(
         text="🔎 البحث في الاشتراكات المميزة",
         callback_data="local_search", style="primary")])
@@ -714,6 +709,65 @@ def _featured_categories_keyboard(cats, page=0):
         text="🔙 رجوع", callback_data="back_to_menu",
         style="primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _subcats_keyboard(key, cats, page=0):
+    rows = []
+    names = list(cats)
+    per = 20
+    pages = max(1, (len(names) + per - 1) // per)
+    page = max(0, min(page, pages - 1))
+    for idx in range(page * per,
+                     min(len(names), (page + 1) * per)):
+        name = names[idx]
+        label = name if len(name) <= 45 else name[:44] + "…"
+        rows.append([InlineKeyboardButton(
+            text=f"📁 {label} ({len(cats[name])})",
+            callback_data=f"local_sub:{key}:{idx}:0",
+            style="primary")])
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(
+            text="⬅️ السابق",
+            callback_data=f"local_main:{key}:{page - 1}",
+            style="primary"))
+    if page + 1 < pages:
+        nav.append(InlineKeyboardButton(
+            text="التالي ➡️",
+            callback_data=f"local_main:{key}:{page + 1}",
+            style="primary"))
+    if nav:
+        rows.append(nav)
+    rows.append([InlineKeyboardButton(
+        text="🔙 الأقسام الرئيسية", callback_data="shop_local",
+        style="primary")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _entries_keyboard(entries, back_cb, page_cb, page=0):
+    per = 20
+    pages = max(1, (len(entries) + per - 1) // per)
+    page = max(0, min(page, pages - 1))
+    chunk = entries[page * per:(page + 1) * per]
+    local_chunk = [e for kind, e in chunk if kind == "local"]
+    sup_chunk = [e for kind, e in chunk if kind == "supplier"]
+    kb = _local_subscriptions_keyboard(local_chunk, sup_chunk)
+    rows = list(kb.inline_keyboard[:-2])
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(
+            text="⬅️ السابق",
+            callback_data=page_cb(page - 1), style="primary"))
+    if page + 1 < pages:
+        nav.append(InlineKeyboardButton(
+            text="التالي ➡️",
+            callback_data=page_cb(page + 1), style="primary"))
+    if nav:
+        rows.append(nav)
+    rows.append([InlineKeyboardButton(
+        text="🔙 رجوع", callback_data=back_cb,
+        style="primary")])
+    return InlineKeyboardMarkup(inline_keyboard=rows), page, pages
 
 
 @router.callback_query(F.data == "shop_local")
@@ -747,78 +801,70 @@ async def shop_local_handler(call: CallbackQuery, state: FSMContext):
 
     # v326: thousands of featured rows in one keyboard exceeded
     # Telegram's request size; show categories first.
-    cats = _featured_categories(items, supplier_items)
+    mains = _featured_main(items, supplier_items)
     await call.message.edit_text(
-        "<b>الاشتراكات المميزة:</b>\nاختر القسم:",
+        "<b>الاشتراكات المميزة:</b>\nاختر القسم الرئيسي:",
         parse_mode="HTML",
-        reply_markup=_featured_categories_keyboard(cats))
+        reply_markup=_main_keyboard(mains))
 
 
-@router.callback_query(F.data.startswith("local_cats:"))
-async def local_categories_handler(call: CallbackQuery):
+@router.callback_query(F.data.startswith("local_main:"))
+async def local_main_handler(call: CallbackQuery):
     try:
         await call.answer()
     except TelegramBadRequest:
         pass
     try:
-        page = int(call.data.split(":")[1])
+        _tag, key, page_s = call.data.split(":")
+        page = int(page_s)
     except Exception:
-        page = 0
+        return
     items, supplier_items = await _load_featured()
-    cats = _featured_categories(items, supplier_items)
+    mains = _featured_main(items, supplier_items)
+    if key == "general":
+        kb, page, pages = _entries_keyboard(
+            mains["عام"], "shop_local",
+            lambda p: f"local_main:general:{p}", page)
+        await call.message.edit_text(
+            f"<b>عام</b>\nصفحة {page + 1} من {pages} — "
+            "اختر الاشتراك:",
+            parse_mode="HTML", reply_markup=kb)
+        return
+    name = ("أرقام التفعيل" if key == "sms"
+            else "المشاهدات والمتابعين")
     await call.message.edit_text(
-        "<b>الاشتراكات المميزة:</b>\nاختر القسم:",
+        f"<b>{name}</b>\nاختر القسم:",
         parse_mode="HTML",
-        reply_markup=_featured_categories_keyboard(cats, page))
+        reply_markup=_subcats_keyboard(key, mains[name], page))
 
 
-@router.callback_query(F.data.startswith("local_cat:"))
-async def local_category_handler(call: CallbackQuery):
+@router.callback_query(F.data.startswith("local_sub:"))
+async def local_sub_handler(call: CallbackQuery):
     try:
         await call.answer()
     except TelegramBadRequest:
         pass
     try:
-        _tag, idx_s, page_s = call.data.split(":")
+        _tag, key, idx_s, page_s = call.data.split(":")
         idx, page = int(idx_s), int(page_s)
     except Exception:
         return
     items, supplier_items = await _load_featured()
-    cats = _featured_categories(items, supplier_items)
+    mains = _featured_main(items, supplier_items)
+    name = ("أرقام التفعيل" if key == "sms"
+            else "المشاهدات والمتابعين")
+    cats = mains[name]
     names = list(cats)
     if idx < 0 or idx >= len(names):
         return
-    name = names[idx]
-    entries = cats[name]
-    per = 20
-    pages = max(1, (len(entries) + per - 1) // per)
-    page = max(0, min(page, pages - 1))
-    chunk = entries[page * per:(page + 1) * per]
-    local_chunk = [e for kind, e in chunk if kind == "local"]
-    sup_chunk = [e for kind, e in chunk if kind == "supplier"]
-    kb = _local_subscriptions_keyboard(local_chunk, sup_chunk)
-    rows = list(kb.inline_keyboard[:-2])
-    nav = []
-    if page > 0:
-        nav.append(InlineKeyboardButton(
-            text="⬅️ السابق",
-            callback_data=f"local_cat:{idx}:{page - 1}",
-            style="primary"))
-    if page + 1 < pages:
-        nav.append(InlineKeyboardButton(
-            text="التالي ➡️",
-            callback_data=f"local_cat:{idx}:{page + 1}",
-            style="primary"))
-    if nav:
-        rows.append(nav)
-    rows.append([InlineKeyboardButton(
-        text="🔙 الأقسام", callback_data="shop_local",
-        style="primary")])
+    sub_name = names[idx]
+    kb, page, pages = _entries_keyboard(
+        cats[sub_name], f"local_main:{key}:0",
+        lambda p: f"local_sub:{key}:{idx}:{p}", page)
     await call.message.edit_text(
-        f"<b>{name}</b>\nصفحة {page + 1} من {pages} — "
+        f"<b>{sub_name}</b>\nصفحة {page + 1} من {pages} — "
         "اختر الاشتراك:",
-        parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        parse_mode="HTML", reply_markup=kb)
 
 
 @router.callback_query(F.data == "local_sub_out_of_stock")
