@@ -695,6 +695,13 @@ def _supplier_stock(prod):
         return {"state": "ok", "badge": "غير محدود", "ribbon": None,
                 "stock_text": "غير محدود", "qty": None,
                 "unlimited": True}
+    if str(getattr(prod, "external_id", "") or "").startswith("sms-"):
+        # v321: supplier number counts are inflated fiction
+        # (183611 shown, none actually buyable); show plain
+        # availability, never the fake count.
+        return {"state": "ok", "badge": "متوفر", "ribbon": None,
+                "stock_text": "متوفر", "qty": stock,
+                "unlimited": False}
     ribbon = "مخزون قليل" if stock <= LOW_STOCK_MAX else None
     return {"state": "low" if ribbon else "ok", "badge": f"المتوفر {stock}",
             "ribbon": ribbon, "stock_text": f"المتوفر {stock}",

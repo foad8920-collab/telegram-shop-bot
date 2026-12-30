@@ -704,8 +704,11 @@ class HeroSmsClient:
             rent_time=int(days) * 24)
 
     async def buy_number(self, service_code, country_id):
+        # v321: without operator the API answered NO_NUMBERS for
+        # Indonesia while the supplier site sold it at once.
         data = await self._call("getNumberV2", service=service_code,
-                                country=int(country_id))
+                                country=int(country_id),
+                                operator="any")
         return parse_buy_response(data)
 
     async def status(self, activation_id):

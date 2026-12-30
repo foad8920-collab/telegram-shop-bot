@@ -1795,9 +1795,13 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
             from bot.misc.services.hero_sms import HeroSmsClient
             async with HeroSmsClient(supplier.api_url,
                                      supplier.api_key) as _hero:
-                _ok, _aid, _phone, _cost, _err = \
-                    await _hero.buy_number(payload["service"],
-                                           payload["country"])
+                for _try in range(3):
+                    _ok, _aid, _phone, _cost, _err = \
+                        await _hero.buy_number(payload["service"],
+                                               payload["country"])
+                    if _ok or "لا أرقام متوفرة" not in str(_err):
+                        break
+                    await asyncio.sleep(3)
             data = ({"success": True, "activation_id": _aid,
                      "number": _phone, "cost": _cost} if _ok
                     else {"success": False, "error": _err})
@@ -1865,6 +1869,16 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
                 saved.update({"autobuy": "failed", "section": section,
                               "payload": payload, "response": data})
                 fresh.error_message = error_text
+                if "لا أرقام متوفرة" in str(error_text):
+                    # v321: supplier says no numbers although the
+                    # catalog shows stock; hide until next sync
+                    # brings real stock back.
+                    from bot.database.models.main import SupplierProduct as _SP
+                    _prod = await session.get(_SP, fresh.product_id)
+                    if _prod is not None:
+                        _prod.is_visible = False
+                        _prod.is_available = False
+                        _prod.stock = 0
             fresh.response_data = saved
             await session.commit()
 
