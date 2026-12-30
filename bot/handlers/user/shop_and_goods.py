@@ -680,12 +680,33 @@ def _featured_categories(items, supplier_items):
     return cats
 
 
-def _featured_categories_keyboard(cats):
+def _featured_categories_keyboard(cats, page=0):
+    # v327: 210 categories also exceeded Telegram markup size.
     rows = []
-    for idx, (name, entries) in enumerate(cats.items()):
+    names = list(cats)
+    per = 20
+    pages = max(1, (len(names) + per - 1) // per)
+    page = max(0, min(page, pages - 1))
+    for idx in range(page * per, min(len(names), (page + 1) * per)):
+        name = names[idx]
+        entries = cats[name]
+        label = name if len(name) <= 45 else name[:44] + "…"
         rows.append([InlineKeyboardButton(
-            text=f"📁 {name} ({len(entries)})",
+            text=f"📁 {label} ({len(entries)})",
             callback_data=f"local_cat:{idx}:0", style="primary")])
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(
+            text="⬅️ السابق",
+            callback_data=f"local_cats:{page - 1}",
+            style="primary"))
+    if page + 1 < pages:
+        nav.append(InlineKeyboardButton(
+            text="التالي ➡️",
+            callback_data=f"local_cats:{page + 1}",
+            style="primary"))
+    if nav:
+        rows.append(nav)
     rows.append([InlineKeyboardButton(
         text="🔎 البحث في الاشتراكات المميزة",
         callback_data="local_search", style="primary")])
@@ -731,6 +752,24 @@ async def shop_local_handler(call: CallbackQuery, state: FSMContext):
         "<b>الاشتراكات المميزة:</b>\nاختر القسم:",
         parse_mode="HTML",
         reply_markup=_featured_categories_keyboard(cats))
+
+
+@router.callback_query(F.data.startswith("local_cats:"))
+async def local_categories_handler(call: CallbackQuery):
+    try:
+        await call.answer()
+    except TelegramBadRequest:
+        pass
+    try:
+        page = int(call.data.split(":")[1])
+    except Exception:
+        page = 0
+    items, supplier_items = await _load_featured()
+    cats = _featured_categories(items, supplier_items)
+    await call.message.edit_text(
+        "<b>الاشتراكات المميزة:</b>\nاختر القسم:",
+        parse_mode="HTML",
+        reply_markup=_featured_categories_keyboard(cats, page))
 
 
 @router.callback_query(F.data.startswith("local_cat:"))
