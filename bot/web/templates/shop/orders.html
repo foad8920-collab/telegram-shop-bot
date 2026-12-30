@@ -130,7 +130,7 @@
     <p>⚠️ إن قال التطبيق إن الكود أُرسل إلى جهاز آخر، فالرقم مسجل به حساب من قبل ولن يصل الكود برسالة؛ اضغط «استبدال الرقم» فوراً بلا أي مبلغ إضافي، وتبدأ مهلة 20 دقيقة جديدة.</p>
     <p class="sms-actions">
       <button type="button" class="btn sms-code">📩 جلب الكود</button>
-      <button type="button" class="btn ghost sms-replace">🔄 استبدال الرقم</button>
+      <button type="button" class="btn ghost sms-replace" data-wait="{{ o.sms.replace_wait or 0 }}"{% if o.sms.replace_wait %} disabled{% endif %}>🔄 استبدال الرقم{% if o.sms.replace_wait %} (بعد {{ o.sms.replace_wait }} ثانية){% endif %}</button>
       <button type="button" class="btn ghost sms-cancel">❌ إلغاء الرقم</button>
     </p>
     <p class="sms-msg" hidden></p>
@@ -260,7 +260,23 @@ document.querySelectorAll('[data-sms-order]').forEach(function (box) {
   }
   act(box.querySelector('.sms-code'), '/sms-code', '⏳ جارٍ جلب الكود...');
   act(box.querySelector('.sms-cancel'), '/sms-cancel', '⏳ جارٍ الإلغاء...');
-  act(box.querySelector('.sms-replace'), '/sms-replace', '⏳ جارٍ استبدال الرقم...');
+  var rep = box.querySelector('.sms-replace');
+  if (rep) {
+    var wait = parseInt(rep.getAttribute('data-wait') || '0', 10);
+    if (wait > 0) {
+      var timer = setInterval(function () {
+        wait -= 1;
+        if (wait <= 0) {
+          clearInterval(timer);
+          rep.disabled = false;
+          rep.textContent = '🔄 استبدال الرقم';
+        } else {
+          rep.textContent = '🔄 استبدال الرقم (بعد ' + wait + ' ثانية)';
+        }
+      }, 1000);
+    }
+  }
+  act(rep, '/sms-replace', '⏳ جارٍ استبدال الرقم...');
 });
 </script>
 {% endblock %}

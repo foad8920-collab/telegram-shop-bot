@@ -6957,11 +6957,23 @@ def _sms_order_info(order, product):
     if not service:
         parts = str(product.external_id or "").split("-")
         service = parts[1] if len(parts) > 1 else ""
+    wait = 0
+    try:
+        from datetime import datetime as _dt, timezone as _tz
+        bought = _dt.fromisoformat(
+            str(state.get("bought_at") or "").replace("Z", "+00:00"))
+        if bought.tzinfo is None:
+            bought = bought.replace(tzinfo=_tz.utc)
+        elapsed = (_dt.now(_tz.utc) - bought).total_seconds()
+        wait = max(0, int(120 - elapsed))
+    except Exception:
+        wait = 0
     return {
         "state": str(state.get("state") or "waiting"),
         "phone": str(state.get("phone") or ""),
         "code": str(state.get("code") or ""),
         "wa": service in ("wa", "whatsapp"),
+        "replace_wait": wait,
     }
 
 
