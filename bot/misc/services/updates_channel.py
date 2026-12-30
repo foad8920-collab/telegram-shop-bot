@@ -274,6 +274,10 @@ async def format_supplier_update(ev: dict) -> str:
     _title_ar, _title_en = _event_title(ev.get("name"), ev.get("category"))
     lines_ar = [header_ar, f"\U0001F3F7\U0000FE0F <b>{_html.escape(_title_ar, quote=False)}</b>"]
     lines_en = [header_en, f"\U0001F3F7\U0000FE0F <b>{_html.escape(_title_en, quote=False)}</b>"]
+    _cat = str(ev.get("category") or "").strip()
+    if _cat:
+        lines_ar.append(f"\U0001F4C2 الفئة: <b>{_html.escape(_cat, quote=False)}</b>")
+        lines_en.append(f"\U0001F4C2 Category: <b>{_html.escape(_cat, quote=False)}</b>")
     _display = ""
     try:
         _sid = ev.get("supplier_id")
@@ -358,6 +362,10 @@ async def format_local_update(ev: dict) -> str:
             header_en = "\U0001F504 <b>Product Updated</b>"
     lines_ar = [header_ar, f"\U0001F3F7\U0000FE0F <b>{name}</b>"]
     lines_en = [header_en, f"\U0001F3F7\U0000FE0F <b>{name}</b>"]
+    _cat = str(ev.get("category") or "").strip()
+    if _cat:
+        lines_ar.append(f"\U0001F4C2 الفئة: <b>{_html.escape(_cat, quote=False)}</b>")
+        lines_en.append(f"\U0001F4C2 Category: <b>{_html.escape(_cat, quote=False)}</b>")
     lines_ar.append(f"\U0001F3EA المصدر: <b>الاشتراكات المميزة</b>")
     lines_en.append(f"\U0001F3EA Source: <b>Featured Subscriptions</b>")
     if price_new is not None:
