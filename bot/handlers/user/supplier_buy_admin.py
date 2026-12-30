@@ -1796,10 +1796,11 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
             from bot.misc.services.hero_sms import HeroSmsClient
             async with HeroSmsClient(supplier.api_url,
                                      supplier.api_key) as _hero:
-                for _try in range(3):
+                for _try in range(4):
                     _ok, _aid, _phone, _cost, _err = \
-                        await _hero.buy_number(payload["service"],
-                                               payload["country"])
+                        await _hero.buy_number(
+                            payload["service"], payload["country"],
+                            operator="any" if _try % 2 == 0 else "")
                     if _ok or "لا أرقام متوفرة" not in str(_err):
                         break
                     await asyncio.sleep(3)
