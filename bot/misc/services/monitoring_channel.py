@@ -67,17 +67,22 @@ def format_monitoring_post(*, user_id, username=None, first_name=None,
     date_s = now.strftime("%d/%m/%Y")
     name = (first_name or "").strip() or "-"
     user_line = "@" + username if username else "بدون معرف"
+    # v312: every value tap-to-copy (<code>), as before;
+    # the name keeps its support-chat link beside it.
+    def _c(v):
+        return "<code>" + html.escape(str(v)) + "</code>"
     lines = [
         "\U0001F441\uFE0F مراقبة نشاط",
-        "\U0001F464 الاسم: " + _support_name_link(user_id, name),
-        "\U0001F194 المعرف: <code>" + str(user_id) + "</code>",
-        "\U0001F4AC اسم المستخدم: " + html.escape(user_line),
-        "\U0001F4CB الإجراء: " + html.escape(action_ar),
+        "\U0001F464 الاسم: " + _c(name) + " "
+        + _support_name_link(user_id, "دعم"),
+        "\U0001F194 المعرف: " + _c(user_id),
+        "\U0001F4AC اسم المستخدم: " + _c(user_line),
+        "\U0001F4CB الإجراء: " + _c(action_ar),
     ]
     if target:
-        lines.append("\U0001F3AF الهدف: " + html.escape(str(target)))
-    lines.append("\U0001F550 الوقت: " + time_s)
-    lines.append("\U0001F4C5 التاريخ: " + date_s)
+        lines.append("\U0001F3AF الهدف: " + _c(target))
+    lines.append("\U0001F550 الوقت: " + _c(time_s))
+    lines.append("\U0001F4C5 التاريخ: " + _c(date_s))
     return chr(10).join(lines)
 
 
