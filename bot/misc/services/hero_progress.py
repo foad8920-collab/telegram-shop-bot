@@ -192,6 +192,7 @@ async def check_hero_order(bot, order_id) -> str:
                         parse_mode="HTML")
                 except Exception:
                     pass
+        hero = {**hero, "code": code, "phone": phone}
         await _edit_messages(
             bot, hero,
             "\n".join([

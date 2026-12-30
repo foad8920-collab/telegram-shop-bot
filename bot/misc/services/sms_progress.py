@@ -139,12 +139,17 @@ async def _edit_admin_message(bot, sms, text, order_id=None) -> None:
         # v307: after delivery the get-code button stays, so a
         # wrong/expired code can be requested again.
         from aiogram.types import (
-            InlineKeyboardButton, InlineKeyboardMarkup)
-        markup = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(
-                text="📩 جلب الكود مرة أخرى",
-                callback_data=f"sb_autobuy_status:{order_id}",
-                style="primary")]])
+            CopyTextButton, InlineKeyboardButton,
+            InlineKeyboardMarkup)
+        _row = [InlineKeyboardButton(
+            text="📩 جلب الكود مرة أخرى",
+            callback_data=f"sb_autobuy_status:{order_id}",
+            style="primary")]
+        if sms.get("code"):
+            _row.insert(0, InlineKeyboardButton(
+                text="📋 نسخ الكود",
+                copy_text=CopyTextButton(text=str(sms["code"]))))
+        markup = InlineKeyboardMarkup(inline_keyboard=[_row])
     try:
         await bot.edit_message_text(
             text, chat_id=int(chat_id), message_id=int(message_id),
@@ -168,12 +173,21 @@ async def _edit_customer_message(bot, sms, text, order_id=None,
     markup = None
     if keep_code_button and order_id is not None:
         from aiogram.types import (
-            InlineKeyboardButton, InlineKeyboardMarkup)
-        markup = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(
-                text="📩 جلب الكود مرة أخرى",
-                callback_data=f"sb_sms_code:{order_id}",
-                style="primary")]])
+            CopyTextButton, InlineKeyboardButton,
+            InlineKeyboardMarkup)
+        _row = [InlineKeyboardButton(
+            text="📩 جلب الكود مرة أخرى",
+            callback_data=f"sb_sms_code:{order_id}",
+            style="primary")]
+        if sms.get("code"):
+            _row.insert(0, InlineKeyboardButton(
+                text="📋 نسخ الكود",
+                copy_text=CopyTextButton(text=str(sms["code"]))))
+        if sms.get("phone"):
+            _row.insert(0, InlineKeyboardButton(
+                text="📋 نسخ الرقم",
+                copy_text=CopyTextButton(text=str(sms["phone"]))))
+        markup = InlineKeyboardMarkup(inline_keyboard=[_row])
     try:
         await bot.edit_message_text(
             text, chat_id=int(chat_id), message_id=int(message_id),

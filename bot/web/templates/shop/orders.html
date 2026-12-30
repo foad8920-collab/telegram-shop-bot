@@ -109,7 +109,8 @@
   {% if o.sms %}
   <div class="sms-box" data-sms-order="{{ o.id }}">
     <p class="smm-title">📱 <b>رقم التفعيل</b></p>
-    {% if o.sms.phone %}<p class="sms-phone">{{ o.sms.phone }}</p>{% endif %}
+    {% if o.sms.phone %}<p class="sms-phone">{{ o.sms.phone }}</p>
+    <p class="sms-actions"><button type="button" class="btn ghost" data-copy="{{ o.sms.phone }}">📋 نسخ الرقم</button></p>{% endif %}
     {% if o.sms.state == "waiting" %}
     {% if o.sms.wa %}
     <p class="sms-instructions"><b>تعليمات حماية الرقم من السحب أو الحظر:</b>
@@ -133,6 +134,7 @@
     <p class="sms-msg" hidden></p>
     {% elif o.sms.state == "delivered" %}
     <p>✅ وصل الكود واكتمل طلبك. الكود: <b class="sms-phone">{{ o.sms.code }}</b></p>
+    <p class="sms-actions"><button type="button" class="btn" data-copy="{{ o.sms.code }}">📋 نسخ الكود</button></p>
     {% elif o.sms.state == "refunded" %}
     <p>💙 أُلغي الرقم وأُعيد مبلغك كاملاً إلى رصيدك.</p>
     {% elif o.sms.state == "pending" %}

@@ -10,7 +10,8 @@ from decimal import Decimal
 
 from aiogram import Router, F, Bot
 from aiogram.types import (
-    CallbackQuery, Message, InlineKeyboardButton, InlineKeyboardMarkup,
+    CallbackQuery, CopyTextButton, Message, InlineKeyboardButton,
+    InlineKeyboardMarkup,
 )
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -1538,15 +1539,22 @@ _GENERIC_INSTRUCTIONS = NL.join([
 ])
 
 
-def _sms_customer_markup(order_id):
-    return InlineKeyboardMarkup(inline_keyboard=[[
+def _sms_customer_markup(order_id, phone=""):
+    rows = []
+    if phone:
+        # v315: one-tap copy of the number for the customer.
+        rows.append([InlineKeyboardButton(
+            text="📋 نسخ الرقم",
+            copy_text=CopyTextButton(text=str(phone)))])
+    rows.append([
         InlineKeyboardButton(
             text="📩 جلب الكود",
             callback_data=f"sb_sms_code:{order_id}", style="primary"),
         InlineKeyboardButton(
             text="❌ إلغاء الرقم",
             callback_data=f"sb_sms_cancel:{order_id}", style="danger"),
-    ]])
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _sms_customer_text(order_id, phone, service) -> str:
@@ -1939,7 +1947,7 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
                     _sms_customer_text(
                         order_id, _phone, payload.get("service")),
                     parse_mode="HTML",
-                    reply_markup=_sms_customer_markup(order_id))
+                    reply_markup=_sms_customer_markup(order_id, _phone))
                 async with Database().session() as session:
                     fresh = await session.get(SupplierOrder, order_id)
                     if fresh is not None:
@@ -1987,7 +1995,7 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
                     _sms_customer_text(
                         order_id, _phone, payload.get("service")),
                     parse_mode="HTML",
-                    reply_markup=_sms_customer_markup(order_id))
+                    reply_markup=_sms_customer_markup(order_id, _phone))
                 # v307: customer message rewritten on code /
                 # cancel so buttons always match the real state.
                 async with Database().session() as session:
