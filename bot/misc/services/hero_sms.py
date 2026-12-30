@@ -638,8 +638,8 @@ class HeroSmsClient:
                 "HeroSMS لم يرجع أسعاراً قابلة للقراءة"
                 + (f" ({'; '.join(errors[:3])})" if errors else ""))
         # v282: rental numbers, category per duration
-        for _days in (30, 60, 90, 180):
-         for _country in (16,):
+        for _days in (1, 3, 7):
+         for _country in list(countries)[:220]:
             try:
                 _rent = await self._call(
                     "getRentServicesAndCountries",
@@ -667,6 +667,8 @@ class HeroSmsClient:
                         continue
                     _c = countries.get(str(_cid)) or {}
                     for _code, _info in _svcs.items():
+                        if _code not in curated:
+                            continue
                         if not isinstance(_info, dict):
                             continue
                         _cost = _dec(_info.get("cost")
@@ -677,9 +679,9 @@ class HeroSmsClient:
                             "external_id": (
                                 f"sms-rent-{_code}-{_cid}-{_days}"),
                             "name": (
-                                f"رقم دائم بالإيجار {_days} يوم - "
+                                f"رقم إيجار {_days} يوم - "
                                 f"{_c.get('name','')}"),
-                            "category": f"أرقام دائمة {_days} يوم",
+                            "category": f"أرقام إيجار {_days} يوم",
                             "cost_price": float(_cost),
                             "stock": _int_or_none(
                                 _info.get("quant")
@@ -687,6 +689,7 @@ class HeroSmsClient:
                                 or _info.get("quantity")
                                 or 999),
                             "raw_data": {"rent_days": _days,
+                                         "hero_sms": True,
                                          "service": _code,
                                          "country": _cid},
                         })

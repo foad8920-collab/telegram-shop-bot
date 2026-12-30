@@ -1232,6 +1232,14 @@ def _autobuy_plan(order, product, supplier=None):
             detail.append(f"شروط العرض: {html.escape(terms[:500])}")
         return plan(payload, total, detail=detail)
 
+    if section == "sms" and len(parts) > 4 and parts[1] == "rent":
+        return plan({"action": "getRentNumber",
+                     "service": parts[2],
+                     "country": int(parts[3]),
+                     "rent_days": int(parts[4])},
+                    unit_cost, endpoint="hero_sms",
+                    detail=[f"إيجار <b>{parts[4]} يوم</b>، "
+                            "الكود يصل العميل خلال مدة الإيجار."])
     if section == "sms":
         service = str(raw.get("service_code") or
                       (parts[1] if len(parts) > 1 else "")).strip()
@@ -1797,6 +1805,13 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
             async with HeroSmsClient(supplier.api_url,
                                      supplier.api_key) as _hero:
                 for _try in range(8):
+                    if payload.get("rent_days"):
+                        _ok, _aid, _phone, _cost, _err = \
+                            await _hero.rent_number(
+                                payload["service"],
+                                payload["country"],
+                                payload["rent_days"])
+                        break
                     _ok, _aid, _phone, _cost, _err = \
                         await _hero.buy_number(
                             payload["service"], payload["country"],
@@ -1953,6 +1968,7 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
                         "activation_id": str(external_id),
                         "phone": _phone,
                         "service": str(payload.get("service") or ""),
+                        "rent_days": int(payload.get("rent_days") or 0),
                         "bought_at": datetime.now(
                             timezone.utc).isoformat(),
                         "state": "waiting",
