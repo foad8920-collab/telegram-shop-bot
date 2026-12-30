@@ -151,6 +151,14 @@ async def supplier_send_content_start(call: CallbackQuery, state: FSMContext) ->
 
         product = await session.get(SupplierProduct, order.product_id)
         product_name = str(product.name) if product else ""
+        # v300: numbers are delivered by the system with get-code /
+        # cancel buttons; manual paste marked them delivered early.
+        if product is not None and _autobuy_section(
+                product.external_id) == "sms":
+            await call.answer(
+                "طلبات الأرقام تُسلَّم تلقائياً للعميل مع زرّي جلب "
+                "الكود والإلغاء، ولا تُرسل يدوياً.", show_alert=True)
+            return
 
     await state.update_data(admin_order_id=order_id, admin_buyer_id=buyer_id)
     await state.set_state(SupplierBuy.waiting_delivery_content)
@@ -1503,9 +1511,77 @@ def _autobuy_validate(order, product, supplier=None):
     return ""
 
 
+# v300: customer-facing SMS number message. Supplier rule: the
+# deduction happens after the code arrives; cancelling before the
+# code is not a completed purchase. The customer gets the number,
+# clean instructions and his own get-code / cancel buttons; the
+# order stays processing until the code is delivered.
+_WA_INSTRUCTIONS = NL.join([
+    "<b>تعليمات حماية الرقم من السحب أو الحظر:</b>",
+    "1️⃣ لا تراسل منه إلا بعد مرور 24 ساعة.",
+    "2️⃣ لا تدخل أي مجموعات إلا بعد 8 أيام.",
+    "3️⃣ تجنب المراسلة الكثيرة وإرسال الصور والفيديوهات في البداية.",
+    "4️⃣ فعّل التحقق بخطوتين في واتساب فور التفعيل.",
+    "5️⃣ تجنب وضع صورة شخصية لمدة 5 أيام.",
+    "6️⃣ تجنب نقل الرقم إلى واتساب آخر خلال 24 ساعة من التفعيل.",
+    "7️⃣ لا ترسل أي رسالة لرقم غير مسجل في هاتفك.",
+    "",
+    "تنبيه: بمجرد وصول الكود إليك يكتمل الشراء ويُخصم المبلغ، "
+    "وأي حظر أو سحب للرقم بعد ذلك خارج ضماننا، لأن سببه شركة "
+    "واتساب. اتبع التعليمات لتحافظ على رقمك.",
+])
+
+_GENERIC_INSTRUCTIONS = NL.join([
+    "أدخل الرقم في التطبيق الآن واطلب الكود، وسيصلك هنا.",
+    "بمجرد وصول الكود يكتمل الشراء ويُخصم المبلغ، وأي حظر "
+    "للرقم بعد ذلك خارج ضماننا.",
+])
+
+
+def _sms_customer_markup(order_id):
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text="📩 جلب الكود",
+            callback_data=f"sb_sms_code:{order_id}", style="primary"),
+        InlineKeyboardButton(
+            text="❌ إلغاء الرقم",
+            callback_data=f"sb_sms_cancel:{order_id}", style="danger"),
+    ]])
+
+
+def _sms_customer_text(order_id, phone, service) -> str:
+    wa = str(service or "").strip().lower() in (
+        "wa", "whatsapp", "واتساب")
+    return NL.join([
+        f"📱 <b>رقم التفعيل لطلبك #{order_id} جاهز</b>",
+        f"الرقم: <code>{html.escape(str(phone))}</code>",
+        "",
+        _WA_INSTRUCTIONS if wa else _GENERIC_INSTRUCTIONS,
+        "",
+        "إن لم يصل الكود خلال 20 دقيقة يُعاد مبلغك كاملاً "
+        "لرصيدك تلقائياً 💙 ويمكنك الإلغاء قبل وصول الكود "
+        "من الزر أسفل الرسالة.",
+    ])
+
+
+def _sms_phone_from(data, delivery) -> str:
+    if isinstance(data, dict):
+        for key in ("number", "phone", "phoneNumber"):
+            value = str(data.get(key) or "").strip()
+            if value:
+                return value
+    for line in str(delivery or "").splitlines():
+        line = line.strip()
+        if line and all(c in "+0123456789 " for c in line):
+            return line.replace(" ", "")
+    return str(delivery or "").strip().splitlines()[0] \
+        if str(delivery or "").strip() else ""
+
+
+
 def _autobuy_result_markup(order_id, section):
     # SMM has no content to send: customer tracks progress himself.
-    rows = [] if section == "smm" else [[InlineKeyboardButton(
+    rows = [] if section in ("smm", "sms") else [[InlineKeyboardButton(
         text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
         callback_data=f"sb_send_content:{order_id}", style="success")]]
     label = ("📩 جلب الرقم والكود" if section == "wa-ready" else
@@ -1711,7 +1787,9 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
                      "number": _phone, "cost": _cost} if _ok
                     else {"success": False, "error": _err})
             raise _PanelDone()
-        timeout = aiohttp.ClientTimeout(total=30)
+        # v300: Bot Rise can take >30s to answer a purchase; a
+        # timeout here once refunded a purchase that had executed.
+        timeout = aiohttp.ClientTimeout(total=90)
         headers = {"Authorization": f"Bearer {supplier.api_key}",
                    "Content-Type": "application/json",
                    "Accept": "application/json"}
@@ -1731,7 +1809,9 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
         pass
     except Exception as e:
         logger.exception("autobuy failed order=%s", order_id)
-        network_error = str(e)
+        # v300: str(TimeoutError()) is "" and used to fall through
+        # to a clean-rejection refund. Never leave this empty.
+        network_error = str(e) or type(e).__name__
 
     if network_error:
         await call.message.answer(NL.join([
@@ -1742,6 +1822,15 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
         ]), parse_mode="HTML")
         return
 
+    if data is None:
+        # v300: no supplier answer at all = unknown, never refund.
+        await call.message.answer(NL.join([
+            f"<b>لم يصل رد من المورد لشراء الطلب #{order_id}</b>",
+            "قد يكون الشراء تم والخصم حدث. تحقق من طلباتك عند "
+            "المورد أولاً، ولن يسمح النظام بمحاولة ثانية حتى "
+            "تتحقق يدوياً.",
+        ]), parse_mode="HTML")
+        return
     ok, external_id, delivery, error_text = _autobuy_parse_response(data)
     # review = charge may have happened; never mark retryable.
     review = isinstance(data, dict) and str(data.get("status")) == "review"
@@ -1841,15 +1930,47 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
             logger.exception("hero state save failed order=%s", order_id)
         if int(order.user_id or 0) > 0:
             try:
-                await call.bot.send_message(order.user_id, NL.join([
-                    f"📱 <b>رقم التفعيل لطلبك #{order_id} جاهز</b>",
-                    f"الرقم: <code>{html.escape(_phone)}</code>",
-                    "أدخل الرقم في التطبيق الآن واطلب الكود، "
-                    "وسيصلك الكود هنا خلال 20 دقيقة.",
-                    "إن لم يصل الكود يُعاد مبلغك كاملاً لرصيدك تلقائياً 💙",
-                ]), parse_mode="HTML")
+                await call.bot.send_message(
+                    order.user_id,
+                    _sms_customer_text(
+                        order_id, _phone, payload.get("service")),
+                    parse_mode="HTML",
+                    reply_markup=_sms_customer_markup(order_id))
             except Exception:
                 logger.exception("hero number notify failed %s", order_id)
+    if plan["endpoint"] == "sms" and ok:
+        # v300: Bot Rise number -> sms_progress poller delivers the
+        # code / auto-refunds; customer gets number + buttons now.
+        _phone = _sms_phone_from(data, delivery)
+        try:
+            async with Database().session() as session:
+                fresh = await session.get(SupplierOrder, order_id)
+                if fresh is not None:
+                    saved = dict(fresh.response_data) if isinstance(
+                        fresh.response_data, dict) else {}
+                    saved["sms"] = {
+                        "external_id": str(external_id),
+                        "phone": _phone,
+                        "service": str(payload.get("service") or ""),
+                        "bought_at": datetime.now(
+                            timezone.utc).isoformat(),
+                        "state": "waiting",
+                    }
+                    fresh.response_data = saved
+                    fresh.status = "processing"
+                    await session.commit()
+        except Exception:
+            logger.exception("sms state save failed order=%s", order_id)
+        if int(order.user_id or 0) > 0 and _phone:
+            try:
+                await call.bot.send_message(
+                    order.user_id,
+                    _sms_customer_text(
+                        order_id, _phone, payload.get("service")),
+                    parse_mode="HTML",
+                    reply_markup=_sms_customer_markup(order_id))
+            except Exception:
+                logger.exception("sms number notify failed %s", order_id)
     status_line = ""
     if isinstance(data, dict) and data.get("status"):
         status_line = f"حالة المورد: <b>{html.escape(str(data['status']))}</b>"
@@ -2029,8 +2150,23 @@ async def supplier_autobuy_cancel_number(call: CallbackQuery) -> None:
                if _refunded > 0 else "."),
             parse_mode="HTML")
         return
+    # v300: orders with sms state cancel + refund in one path.
+    _rd = order.response_data if isinstance(
+        order.response_data, dict) else {}
+    if (_rd.get("sms") or {}).get("state") == "waiting":
+        from bot.misc.services.sms_progress import cancel_sms_order
+        _result = await cancel_sms_order(
+            call.bot, order_id, by_customer=False)
+        await call.message.answer(
+            f"إلغاء رقم الطلب #{order_id}: "
+            + ("أُلغي عند المورد وأُعيد مبلغ العميل كاملاً."
+               if _result == "refunded" else
+               "لم يؤكد المورد الإلغاء بعد، ولم يُعاد مال العميل. "
+               "تحقق من طلباتك عنده."),
+            parse_mode="HTML")
+        return
     try:
-        timeout = aiohttp.ClientTimeout(total=30)
+        timeout = aiohttp.ClientTimeout(total=60)
         headers = {"Authorization": f"Bearer {supplier.api_key}",
                    "Content-Type": "application/json",
                    "Accept": "application/json"}
@@ -2065,3 +2201,102 @@ async def supplier_autobuy_cancel_number(call: CallbackQuery) -> None:
             f"<b>رفض المورد إلغاء رقم الطلب #{order_id}</b>",
             f"السبب: {html.escape(error_text)}"]), parse_mode="HTML",
             reply_markup=_autobuy_result_markup(order_id, "sms"))
+
+
+# ============================================================
+#  v300: CUSTOMER SMS BUTTONS (get code / cancel number)
+# ============================================================
+
+async def _sms_customer_order(call):
+    """(order, supplier, is_hero) for the owning customer only."""
+    order_id = _autobuy_order_id(call)
+    if order_id is None:
+        await call.answer("معرّف غير صالح.", show_alert=True)
+        return None, None, False
+    order, product, supplier = await _autobuy_load(order_id)
+    if order is None:
+        await call.answer("الطلب غير موجود.", show_alert=True)
+        return None, None, False
+    if int(order.user_id or 0) != int(call.from_user.id):
+        await call.answer("هذا الطلب ليس لك.", show_alert=True)
+        return None, None, False
+    from bot.misc.services.hero_sms import is_hero_sms_url
+    is_hero = bool(supplier is not None
+                   and is_hero_sms_url(supplier.api_url))
+    return order, supplier, is_hero
+
+
+@router.callback_query(F.data.startswith("sb_sms_code:"))
+async def customer_sms_code(call: CallbackQuery) -> None:
+    await _safe_answer(call)
+    order, supplier, is_hero = await _sms_customer_order(call)
+    if order is None:
+        return
+    if is_hero:
+        from bot.misc.services.hero_progress import check_hero_order
+        decision = await check_hero_order(call.bot, order.id)
+    else:
+        from bot.misc.services.sms_progress import check_sms_order
+        decision = await check_sms_order(call.bot, order.id)
+    texts = {
+        "deliver": "وصل الكود، تجده في رسالة جديدة هنا ✅",
+        "wait": "الكود لم يصل بعد. أدخل الرقم في التطبيق واطلب "
+                "الكود، وسيصلك هنا تلقائياً فور وصوله.",
+        "refund_timeout": "انتهت المهلة وأُعيد مبلغك كاملاً لرصيدك.",
+        "refund_cancel": "أُلغي الرقم وأُعيد مبلغك كاملاً لرصيدك.",
+        "idle": "لا يوجد رقم قيد الانتظار لهذا الطلب.",
+        "missing": "الطلب غير موجود.",
+    }
+    await call.message.answer(
+        texts.get(decision, "الحالة غير معروفة بعد، حاول بعد قليل."))
+
+
+@router.callback_query(F.data.startswith("sb_sms_cancel:"))
+async def customer_sms_cancel(call: CallbackQuery) -> None:
+    await _safe_answer(call)
+    order, supplier, is_hero = await _sms_customer_order(call)
+    if order is None:
+        return
+    if is_hero:
+        from bot.misc.services.hero_sms import HeroSmsClient
+        from bot.misc.services.hero_progress import _refund_order
+        rd = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        hero = dict(rd.get("hero") or {})
+        if hero.get("state") != "waiting":
+            await call.message.answer(
+                "لا يوجد رقم قيد الانتظار لهذا الطلب.")
+            return
+        confirmed = False
+        try:
+            async with HeroSmsClient(supplier.api_url,
+                                     supplier.api_key) as _hero:
+                confirmed = await _hero.cancel(
+                    hero.get("activation_id"))
+        except Exception:
+            logger.exception("hero customer cancel failed %s",
+                             order.id)
+        if not confirmed:
+            await call.message.answer(
+                "طلبنا الإلغاء من المورد ولم يؤكده بعد. "
+                "إن لم يصل كود خلال المهلة يُعاد مبلغك تلقائياً.")
+            return
+        refunded = await _refund_order(
+            order.id, "ألغى العميل الرقم قبل وصول الكود")
+        await call.message.answer(
+            "💙 تم إلغاء الرقم وأُعيد مبلغك كاملاً إلى رصيدك."
+            if refunded > 0 else "تم إلغاء الرقم.")
+        return
+    from bot.misc.services.sms_progress import cancel_sms_order
+    result = await cancel_sms_order(
+        call.bot, order.id, by_customer=True)
+    texts = {
+        "refunded": "💙 تم إلغاء الرقم وأُعيد مبلغك كاملاً إلى رصيدك.",
+        "cancel_pending": "طلبنا الإلغاء من المورد ولم يؤكده بعد. "
+                          "سنعلمك فور تأكيده، وإن لم يصل كود خلال "
+                          "المهلة يُعاد مبلغك تلقائياً.",
+        "idle": "لا يوجد رقم قيد الانتظار لهذا الطلب.",
+        "missing": "الطلب غير موجود.",
+    }
+    await call.message.answer(
+        texts.get(result, "تعذر الإلغاء الآن، حاول بعد قليل."))

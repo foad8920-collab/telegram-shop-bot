@@ -1,0 +1,423 @@
+"""v300: Bot Rise SMS activation polling, code delivery, refund.
+
+Mirror of hero_progress for supplier 8 numbers. State lives in
+supplier_orders.response_data["sms"]:
+{external_id, phone, service, bought_at, state: waiting|delivered|
+refunded|cancelled, code}. Poller runs every 20s for waiting
+orders: code -> deliver to customer + admins, order completed;
+20-min timeout / supplier cancel -> cancelNumber at supplier,
+full refund to customer balance, gentle Arabic notice.
+Supplier rule (his text): deduction happens after the code
+arrives; cancelling before the code is not a completed purchase.
+Nothing is bought here: purchase happens only on admin confirm
+in supplier_buy_admin.
+"""
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import re
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import aiohttp
+from sqlalchemy import select
+
+from bot.database.main import Database
+from bot.database.models.main import (
+    Operations, Supplier, SupplierOrder, User,
+)
+
+logger = logging.getLogger(__name__)
+POLL_SECONDS = 20
+WINDOW_SECONDS = 20 * 60
+_task = None
+
+_CODE_KEYS = ("code", "sms_code", "otp", "activation_code",
+              "smsCode", "verification_code")
+_CANCEL_WORDS = ("cancel", "expired", "refund", "failed",
+                 "rejected", "timeout")
+
+
+def _admin_ids():
+    try:
+        from bot.misc import EnvKeys
+        raw = getattr(EnvKeys, "ADMINS", None) or []
+        if isinstance(raw, (list, tuple, set)):
+            return [int(x) for x in raw
+                    if str(x).strip().lstrip("-").isdigit()]
+        return [int(x) for x in
+                str(raw).replace(",", " ").split()
+                if x.strip().lstrip("-").isdigit()]
+    except Exception:
+        return []
+
+
+def _sms_url(supplier_api_url) -> str:
+    url = str(supplier_api_url or "").strip()
+    if "/Ayma/" in url:
+        return url.split("/Ayma/")[0] + "/Ayma/api_sms.php"
+    return url.split("?")[0]
+
+
+def _elapsed(sms: dict) -> float:
+    try:
+        bought = datetime.fromisoformat(str(sms.get("bought_at")))
+        if bought.tzinfo is None:
+            bought = bought.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - bought).total_seconds()
+    except Exception:
+        return 0.0
+
+
+def parse_sms_status(data):
+    """(state, code): waiting|code|cancelled|unknown.
+
+    Defensive: Bot Rise status shape is not documented for us, so
+    accept code under several keys (also nested) and cancelled
+    wording in status/state/message. Shape keys are logged by the
+    caller so the real format can be pinned from Render logs.
+    """
+    if isinstance(data, str):
+        text = data.strip()
+        if text.startswith("STATUS_OK") and ":" in text:
+            return "code", text.split(":", 1)[1].strip()
+        m = re.search(r"(?:code|otp)[:\s]*([0-9]{4,8})", text, re.I)
+        if m:
+            return "code", m.group(1)
+        low = text.lower()
+        if any(w in low for w in _CANCEL_WORDS):
+            return "cancelled", ""
+        return "unknown", ""
+    if not isinstance(data, dict):
+        return "unknown", ""
+    for key in _CODE_KEYS:
+        value = data.get(key)
+        if value is not None and str(value).strip():
+            return "code", str(value).strip()
+    for nest_key in ("data", "order", "activation", "result"):
+        nested = data.get(nest_key)
+        if isinstance(nested, dict):
+            state, code = parse_sms_status(nested)
+            if state != "unknown":
+                return state, code
+    status = str(data.get("status") or data.get("state")
+                 or "").strip().lower()
+    if any(w in status for w in _CANCEL_WORDS):
+        return "cancelled", ""
+    if status in ("pending", "waiting", "active", "processing",
+                  "in_progress", "new"):
+        return "waiting", ""
+    ok = data.get("success")
+    if ok is None:
+        ok = data.get("ok")
+    if ok and not status:
+        return "waiting", ""
+    return "unknown", ""
+
+
+async def _refund_order(order_id, reason_ar) -> Decimal:
+    """Full refund to balance once; returns amount (0 if already)."""
+    refunded = Decimal("0")
+    async with Database().session() as session:
+        order = (await session.execute(
+            select(SupplierOrder).where(SupplierOrder.id == order_id)
+            .with_for_update())).scalar_one_or_none()
+        if order is None:
+            return refunded
+        rd = dict(order.response_data) if isinstance(
+            order.response_data, dict) else {}
+        sms = dict(rd.get("sms") or {})
+        if sms.get("state") == "refunded" or rd.get("refunded"):
+            return refunded
+        amount = Decimal(str(rd.get("total_usd") or "0"))
+        if amount > 0:
+            user = (await session.execute(
+                select(User).where(User.telegram_id == order.user_id)
+                .with_for_update())).scalar_one_or_none()
+            if user is not None:
+                user.balance = Decimal(str(user.balance or 0)) + amount
+                session.add(Operations(user_id=order.user_id,
+                                       operation_value=amount))
+                refunded = amount
+        rd["refunded"] = str(amount)
+        sms["state"] = "refunded"
+        sms["refund_reason"] = reason_ar
+        rd["sms"] = sms
+        order.response_data = rd
+        order.status = "rejected"
+        await session.commit()
+    return refunded
+
+
+async def _supplier_call(supplier, method, **kw):
+    timeout = aiohttp.ClientTimeout(total=60)
+    headers = {"Authorization": f"Bearer {supplier.api_key}",
+               "Accept": "application/json"}
+    url = _sms_url(supplier.api_url)
+    async with aiohttp.ClientSession(timeout=timeout) as http:
+        if method == "get":
+            async with http.get(url, params=kw.get("params"),
+                                headers=headers) as resp:
+                return await resp.json(content_type=None)
+        headers["Content-Type"] = "application/json"
+        async with http.post(url, json=kw.get("payload"),
+                             headers=headers) as resp:
+            return await resp.json(content_type=None)
+
+
+async def cancel_sms_at_supplier(supplier, external_id) -> bool:
+    """True only when the supplier confirms the cancellation."""
+    data = await _supplier_call(
+        supplier, "post",
+        payload={"action": "cancelNumber", "id": str(external_id)})
+    logger.info("sms cancel order ext=%s resp_keys=%s ok=%s",
+                external_id,
+                list(data.keys()) if isinstance(data, dict)
+                else type(data).__name__,
+                (data.get("success") if isinstance(data, dict)
+                 else data))
+    if isinstance(data, dict):
+        ok = data.get("success")
+        if ok is None:
+            ok = data.get("ok")
+        if ok:
+            return True
+        status = str(data.get("status") or "").lower()
+        return any(w in status for w in _CANCEL_WORDS)
+    return any(w in str(data).lower() for w in _CANCEL_WORDS)
+
+
+async def check_sms_order(bot, order_id) -> str:
+    """One poll for one order. Returns decision taken:
+    deliver|wait|refund_timeout|refund_cancel|idle|missing."""
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None:
+            return "missing"
+        rd = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        sms = dict(rd.get("sms") or {})
+        if sms.get("state") != "waiting" or not sms.get("external_id"):
+            return "idle"
+        supplier = await session.get(Supplier, order.supplier_id)
+        user_id = order.user_id
+        phone = str(sms.get("phone") or "")
+    if supplier is None or not supplier.api_key:
+        return "idle"
+    state, code = "unknown", ""
+    try:
+        data = await _supplier_call(
+            supplier, "get",
+            params={"action": "getStatus",
+                    "id": str(sms["external_id"])})
+        logger.info("sms status order=%s keys=%s status=%s",
+                    order_id,
+                    list(data.keys()) if isinstance(data, dict)
+                    else type(data).__name__,
+                    data.get("status") if isinstance(data, dict)
+                    else str(data)[:80])
+        state, code = parse_sms_status(data)
+    except Exception:
+        logger.exception("sms status failed order=%s", order_id)
+        state = "waiting"
+    elapsed = _elapsed(sms)
+    if state == "code" and code:
+        decision = "deliver"
+    elif state == "cancelled":
+        decision = "refund_cancel"
+    elif elapsed > WINDOW_SECONDS:
+        decision = "refund_timeout"
+    else:
+        return "wait"
+
+    if decision == "deliver":
+        async with Database().session() as session:
+            fresh = (await session.execute(
+                select(SupplierOrder)
+                .where(SupplierOrder.id == order_id)
+                .with_for_update())).scalar_one_or_none()
+            if fresh is None:
+                return decision
+            rd = dict(fresh.response_data) if isinstance(
+                fresh.response_data, dict) else {}
+            sms = dict(rd.get("sms") or {})
+            if sms.get("state") == "delivered":
+                return decision
+            sms.update({"state": "delivered", "code": code})
+            rd["sms"] = sms
+            fresh.response_data = rd
+            fresh.delivered_content = f"{phone}\n{code}"
+            fresh.status = "completed"
+            fresh.completed_at = datetime.now(timezone.utc)
+            await session.commit()
+        text = "\n".join([
+            f"✅ <b>وصل كود التفعيل لطلبك #{order_id}</b>",
+            f"الرقم: <code>{html.escape(phone)}</code>",
+            f"الكود: <code>{html.escape(code)}</code>",
+            "استخدمه الآن، وشكراً لثقتك بمنصة اليمن الإلكترونية 🌟",
+        ])
+        if bot is not None and int(user_id or 0) > 0:
+            try:
+                await bot.send_message(int(user_id), text,
+                                       parse_mode="HTML")
+            except Exception:
+                logger.exception("sms code notify failed %s", order_id)
+        if bot is not None:
+            for admin_id in _admin_ids():
+                try:
+                    await bot.send_message(
+                        admin_id,
+                        f"📩 كود رقم الطلب #{order_id}: "
+                        f"<code>{html.escape(code)}</code> "
+                        f"(الرقم {html.escape(phone)}) — سُلّم للعميل.",
+                        parse_mode="HTML")
+                except Exception:
+                    pass
+        return decision
+
+    # refund path: cancel at supplier first (best effort), then refund
+    try:
+        await cancel_sms_at_supplier(supplier, sms["external_id"])
+    except Exception:
+        logger.exception("sms cancel on refund failed %s", order_id)
+    reason = ("انتهت مهلة 20 دقيقة دون وصول كود"
+              if decision == "refund_timeout"
+              else "أُلغي الرقم عند المورد")
+    refunded = await _refund_order(order_id, reason)
+    if bot is not None and int(user_id or 0) > 0 and refunded > 0:
+        try:
+            await bot.send_message(int(user_id), "\n".join([
+                "💙 <b>عذراً يا غالي، لم يصل كود التفعيل.</b>",
+                "تمت إعادة مبلغك كاملاً إلى رصيدك في المتجر فوراً.",
+                "يمكنك تجربة دولة أخرى، أو التواصل مع الدعم الفني:",
+                "https://yemen-subscriptions-bot.onrender.com/shop/support",
+            ]), parse_mode="HTML")
+        except Exception:
+            pass
+    if bot is not None:
+        for admin_id in _admin_ids():
+            try:
+                await bot.send_message(
+                    admin_id,
+                    f"↩️ رقم طلب #{order_id}: {reason}، "
+                    f"أُعيد ${refunded} لرصيد العميل.",
+                    parse_mode="HTML")
+            except Exception:
+                pass
+    return decision
+
+
+async def cancel_sms_order(bot, order_id, by_customer=True) -> str:
+    """Customer/admin cancel before code. Returns:
+    refunded|cancel_pending|idle|missing. Refund only after the
+    supplier confirms cancellation, so a late code cannot charge
+    us after the customer was refunded."""
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None:
+            return "missing"
+        rd = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        sms = dict(rd.get("sms") or {})
+        if sms.get("state") != "waiting" or not sms.get("external_id"):
+            return "idle"
+        supplier = await session.get(Supplier, order.supplier_id)
+        user_id = order.user_id
+    if supplier is None or not supplier.api_key:
+        return "idle"
+    confirmed = False
+    try:
+        confirmed = await cancel_sms_at_supplier(
+            supplier, sms["external_id"])
+    except Exception:
+        logger.exception("sms customer cancel failed %s", order_id)
+    if not confirmed:
+        if bot is not None:
+            for admin_id in _admin_ids():
+                try:
+                    await bot.send_message(
+                        admin_id,
+                        f"⚠️ طلب إلغاء رقم الطلب #{order_id} "
+                        f"({'العميل' if by_customer else 'المشرف'}) "
+                        "لم يؤكده المورد بعد. تحقق من طلباتك عنده، "
+                        "ولم يُعاد مال العميل بعد.",
+                        parse_mode="HTML")
+                except Exception:
+                    pass
+        return "cancel_pending"
+    refunded = await _refund_order(
+        order_id, "ألغى العميل الرقم قبل وصول الكود"
+        if by_customer else "ألغى المشرف الرقم قبل وصول الكود")
+    if bot is not None and int(user_id or 0) > 0 and refunded > 0:
+        try:
+            await bot.send_message(int(user_id), "\n".join([
+                "💙 <b>تم إلغاء رقم التفعيل.</b>",
+                "أُعيد مبلغك كاملاً إلى رصيدك في المتجر فوراً.",
+            ]), parse_mode="HTML")
+        except Exception:
+            pass
+    if bot is not None:
+        for admin_id in _admin_ids():
+            try:
+                await bot.send_message(
+                    admin_id,
+                    f"↩️ أُلغي رقم الطلب #{order_id} عند المورد "
+                    f"وأُعيد ${refunded} لرصيد العميل.",
+                    parse_mode="HTML")
+            except Exception:
+                pass
+    return "refunded"
+
+
+async def _poll_once(bot) -> int:
+    async with Database().session() as session:
+        rows = (await session.execute(
+            select(SupplierOrder).where(
+                SupplierOrder.external_order_id.isnot(None),
+                SupplierOrder.status.in_(("pending", "processing")),
+            ).order_by(SupplierOrder.id).limit(200))).scalars().all()
+        ids = [o.id for o in rows
+               if isinstance(o.response_data, dict)
+               and (o.response_data.get("sms") or {}).get("state")
+               == "waiting"][:20]
+    for oid in ids:
+        try:
+            await check_sms_order(bot, oid)
+        except Exception:
+            logger.exception("sms poll failed order=%s", oid)
+        await asyncio.sleep(1)
+    return len(ids)
+
+
+async def _loop(bot):
+    await asyncio.sleep(30)
+    while True:
+        try:
+            await _poll_once(bot)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("sms poll loop error")
+        await asyncio.sleep(POLL_SECONDS)
+
+
+def start_sms_poller(bot) -> None:
+    global _task
+    if _task is not None and not _task.done():
+        return
+    _task = asyncio.get_running_loop().create_task(_loop(bot))
+    logger.info("Bot Rise SMS poller started (every %ss)",
+                POLL_SECONDS)
+
+
+async def stop_sms_poller() -> None:
+    global _task
+    if _task is not None:
+        _task.cancel()
+        try:
+            await _task
+        except asyncio.CancelledError:
+            pass
+        _task = None

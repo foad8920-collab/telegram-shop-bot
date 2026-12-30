@@ -311,6 +311,13 @@ async def _startup(dp: Dispatcher, bot: Bot, ctx: AppContext, storage) -> None:
     except Exception as e:
         logging.error(f"Failed to start HeroSMS poller: {e}")
 
+    # Bot Rise SMS poller (code delivery / auto-refund, v300)
+    try:
+        from bot.misc.services.sms_progress import start_sms_poller
+        start_sms_poller(bot)
+    except Exception as e:
+        logging.error(f"Failed to start SMS poller: {e}")
+
     # Start activity cleanup scheduler (auto-delete > 30 days)
     try:
         get_activity_cleanup_scheduler().start()
@@ -371,6 +378,12 @@ async def _shutdown(ctx: AppContext, bot: Bot) -> None:
     try:
         from bot.misc.services.hero_progress import stop_hero_poller
         await stop_hero_poller()
+    except Exception:
+        pass
+
+    try:
+        from bot.misc.services.sms_progress import stop_sms_poller
+        await stop_sms_poller()
     except Exception:
         pass
 
