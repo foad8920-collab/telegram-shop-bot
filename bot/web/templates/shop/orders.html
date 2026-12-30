@@ -28,6 +28,12 @@
 .smm-link{word-break:break-all;direction:ltr;text-align:left}
 .smm-pct{font-weight:800;font-size:1.1rem;text-align:center;margin:2px 0}
 .smm-sep{border:0;border-top:1px solid var(--card-border);margin:8px 0}
+.sms-box{background:var(--card);border:1px solid var(--card-border);border-radius:10px;padding:10px 12px;margin:8px 0}
+.sms-phone{direction:ltr;text-align:left;font-size:1.15rem;font-weight:800;word-break:break-all}
+.sms-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.sms-actions .btn{flex:1 1 140px;min-height:44px}
+.sms-msg{margin-top:8px;font-weight:700}
+.sms-instructions{white-space:pre-line;line-height:1.9}
 .orders-pager{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
 .orders-pager a{flex:1 1 140px;min-height:44px;display:flex;align-items:center;justify-content:center;text-align:center}
 .orders-pager .pager-page{flex:1 1 100%;text-align:center;color:var(--muted,#9aa)}
@@ -98,6 +104,40 @@
     <p class="smm-banner" hidden></p>
     {% endif %}
     {% if o.smm.started and not (o.smm.progress and o.smm.progress.status in ("completed", "partial", "cancelled")) %}<button type="button" class="btn smm-refresh">🔄 تحديث الحالة</button>{% endif %}
+  </div>
+  {% endif %}
+  {% if o.sms %}
+  <div class="sms-box" data-sms-order="{{ o.id }}">
+    <p class="smm-title">📱 <b>رقم التفعيل</b></p>
+    {% if o.sms.phone %}<p class="sms-phone">{{ o.sms.phone }}</p>{% endif %}
+    {% if o.sms.state == "waiting" %}
+    {% if o.sms.wa %}
+    <p class="sms-instructions"><b>تعليمات حماية الرقم من السحب أو الحظر:</b>
+1️⃣ لا تراسل منه إلا بعد مرور 24 ساعة.
+2️⃣ لا تدخل أي مجموعات إلا بعد 8 أيام.
+3️⃣ تجنب المراسلة الكثيرة وإرسال الصور والفيديوهات في البداية.
+4️⃣ فعّل التحقق بخطوتين في واتساب فور التفعيل.
+5️⃣ تجنب وضع صورة شخصية لمدة 5 أيام.
+6️⃣ تجنب نقل الرقم إلى واتساب آخر خلال 24 ساعة من التفعيل.
+7️⃣ لا ترسل أي رسالة لرقم غير مسجل في هاتفك.
+
+تنبيه: بمجرد وصول الكود إليك يكتمل الشراء ويُخصم المبلغ، وأي حظر أو سحب للرقم بعد ذلك خارج ضماننا، لأن سببه شركة واتساب.</p>
+    {% else %}
+    <p>أدخل الرقم في التطبيق الآن واطلب الكود، وسيظهر هنا فور وصوله. بمجرد وصول الكود يكتمل الشراء ويُخصم المبلغ، وأي حظر للرقم بعد ذلك خارج ضماننا.</p>
+    {% endif %}
+    <p>إن لم يصل الكود خلال 20 دقيقة يُعاد مبلغك كاملاً لرصيدك تلقائياً 💙 ويمكنك الإلغاء قبل وصول الكود.</p>
+    <p class="sms-actions">
+      <button type="button" class="btn sms-code">📩 جلب الكود</button>
+      <button type="button" class="btn ghost sms-cancel">❌ إلغاء الرقم</button>
+    </p>
+    <p class="sms-msg" hidden></p>
+    {% elif o.sms.state == "delivered" %}
+    <p>✅ وصل الكود واكتمل طلبك. الكود: <b class="sms-phone">{{ o.sms.code }}</b></p>
+    {% elif o.sms.state == "refunded" %}
+    <p>💙 أُلغي الرقم وأُعيد مبلغك كاملاً إلى رصيدك.</p>
+    {% elif o.sms.state == "pending" %}
+    <p>⏳ طلبك قيد المراجعة، وسيظهر الرقم هنا فور شرائه من المورد.</p>
+    {% endif %}
   </div>
   {% endif %}
   {% if o.delivered %}
@@ -193,6 +233,29 @@ document.querySelectorAll('[data-smm-order]').forEach(function (box) {
       .catch(function () { btn.textContent = 'تعذر التحديث، حاول لاحقاً'; })
       .finally(function () { btn.disabled = false; });
   });
+});
+</script>
+
+<script>
+document.querySelectorAll('[data-sms-order]').forEach(function (box) {
+  var msg = box.querySelector('.sms-msg');
+  function act(btn, path, busy) {
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      var old = btn.textContent;
+      btn.disabled = true; btn.textContent = busy;
+      fetch('/shop/orders/supplier/' + box.getAttribute('data-sms-order') + path, {method: 'POST'})
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (msg) { msg.hidden = false; msg.textContent = (d && (d.message || d.error)) || 'تعذر التنفيذ، حاول لاحقاً'; }
+          if (d && d.reload) { setTimeout(function () { location.reload(); }, 1200); }
+        })
+        .catch(function () { if (msg) { msg.hidden = false; msg.textContent = 'تعذر التنفيذ، حاول لاحقاً'; } })
+        .finally(function () { btn.disabled = false; btn.textContent = old; });
+    });
+  }
+  act(box.querySelector('.sms-code'), '/sms-code', '⏳ جارٍ جلب الكود...');
+  act(box.querySelector('.sms-cancel'), '/sms-cancel', '⏳ جارٍ الإلغاء...');
 });
 </script>
 {% endblock %}

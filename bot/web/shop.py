@@ -6918,6 +6918,129 @@ async def shop_order_smm_refresh(request: Request):
                          "error": error})
 
 
+def _sms_order_info(order, product):
+    """v301: customer SMS number state for the orders page."""
+    if product is None or not str(
+            product.external_id or "").startswith("sms-"):
+        return None
+    rd = order.response_data if isinstance(
+        order.response_data, dict) else {}
+    state = dict(rd.get("sms") or rd.get("hero") or {})
+    if not state:
+        return {"state": "pending", "phone": "", "code": "",
+                "wa": False}
+    service = str(state.get("service") or "").strip().lower()
+    if not service:
+        parts = str(product.external_id or "").split("-")
+        service = parts[1] if len(parts) > 1 else ""
+    return {
+        "state": str(state.get("state") or "waiting"),
+        "phone": str(state.get("phone") or ""),
+        "code": str(state.get("code") or ""),
+        "wa": service in ("wa", "whatsapp"),
+    }
+
+
+async def _sms_order_action(request, action):
+    """POST sms-code / sms-cancel — own orders only (v301)."""
+    auth = _shop_auth(request)
+    if auth is None:
+        return JSONResponse({"ok": False, "error": "سجل الدخول أولاً."},
+                            status_code=401)
+    try:
+        order_id = int(request.path_params["order_id"])
+    except (KeyError, TypeError, ValueError):
+        return JSONResponse({"ok": False, "error": "طلب غير صالح."},
+                            status_code=400)
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None or order.user_id != auth["telegram_id"]:
+            return JSONResponse(
+                {"ok": False, "error": "الطلب غير موجود."},
+                status_code=404)
+        product = await session.get(SupplierProduct, order.product_id)
+        supplier = await session.get(Supplier, order.supplier_id)
+        if not (product is not None and str(
+                product.external_id or "").startswith("sms-")):
+            return JSONResponse(
+                {"ok": False, "error": "لا يوجد رقم لهذا الطلب."},
+                status_code=400)
+        rd = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        hero = dict(rd.get("hero") or {})
+    from bot.misc.services.hero_sms import is_hero_sms_url
+    is_hero = bool(supplier is not None
+                   and is_hero_sms_url(supplier.api_url))
+    if action == "code":
+        if is_hero:
+            from bot.misc.services.hero_progress import check_hero_order
+            decision = await check_hero_order(_shop_bot, order_id)
+        else:
+            from bot.misc.services.sms_progress import check_sms_order
+            decision = await check_sms_order(_shop_bot, order_id)
+        messages = {
+            "deliver": "وصل الكود ✅ تجده في بطاقة الطلب.",
+            "wait": "الكود لم يصل بعد. أدخل الرقم في التطبيق واطلب "
+                    "الكود، وسيظهر هنا تلقائياً فور وصوله.",
+            "refund_timeout": "انتهت المهلة وأُعيد مبلغك كاملاً لرصيدك.",
+            "refund_cancel": "أُلغي الرقم وأُعيد مبلغك كاملاً لرصيدك.",
+            "idle": "لا يوجد رقم قيد الانتظار لهذا الطلب.",
+        }
+        return JSONResponse({
+            "ok": True, "decision": decision,
+            "message": messages.get(decision, "الحالة غير معروفة بعد."),
+            "reload": decision in ("deliver", "refund_timeout",
+                                   "refund_cancel")})
+    # cancel
+    if is_hero:
+        if hero.get("state") != "waiting":
+            return JSONResponse({
+                "ok": True, "result": "idle",
+                "message": "لا يوجد رقم قيد الانتظار لهذا الطلب."})
+        from bot.misc.services.hero_sms import HeroSmsClient
+        from bot.misc.services.hero_progress import _refund_order
+        confirmed = False
+        try:
+            async with HeroSmsClient(supplier.api_url,
+                                     supplier.api_key) as _hero:
+                confirmed = await _hero.cancel(
+                    hero.get("activation_id"))
+        except Exception:
+            logger.exception("site hero cancel failed %s", order_id)
+        if not confirmed:
+            return JSONResponse({
+                "ok": True, "result": "cancel_pending",
+                "message": "طلبنا الإلغاء من المورد ولم يؤكده بعد. "
+                           "إن لم يصل كود خلال المهلة يُعاد مبلغك "
+                           "تلقائياً."})
+        await _refund_order(order_id, "ألغى العميل الرقم قبل وصول الكود")
+        return JSONResponse({
+            "ok": True, "result": "refunded", "reload": True,
+            "message": "تم إلغاء الرقم وأُعيد مبلغك كاملاً إلى رصيدك."})
+    from bot.misc.services.sms_progress import cancel_sms_order
+    result = await cancel_sms_order(_shop_bot, order_id,
+                                    by_customer=True)
+    messages = {
+        "refunded": "تم إلغاء الرقم وأُعيد مبلغك كاملاً إلى رصيدك.",
+        "cancel_pending": "طلبنا الإلغاء من المورد ولم يؤكده بعد. "
+                          "إن لم يصل كود خلال المهلة يُعاد مبلغك "
+                          "تلقائياً.",
+        "idle": "لا يوجد رقم قيد الانتظار لهذا الطلب.",
+    }
+    return JSONResponse({
+        "ok": True, "result": result,
+        "message": messages.get(result, "تعذر الإلغاء الآن."),
+        "reload": result == "refunded"})
+
+
+async def shop_order_sms_code(request: Request):
+    return await _sms_order_action(request, "code")
+
+
+async def shop_order_sms_cancel(request: Request):
+    return await _sms_order_action(request, "cancel")
+
+
 async def shop_orders(request: Request):
     """Real orders page: local + supplier orders, newest first."""
     auth = _shop_auth(request)
@@ -7024,6 +7147,11 @@ async def shop_orders(request: Request):
             _sup_status_ar = _SUPPLIER_STATUS_AR.get(_sup_st, _sup_st)
             if _sup_st == "pending" and _sup_pm == "wallet":
                 _sup_status_ar = "قيد المراجعة"
+            _sms = _sms_order_info(o, p)
+            if _sms and _sms["state"] == "waiting":
+                _sup_status_ar = "قيد التفعيل — بانتظار الكود"
+            elif _sms and _sms["state"] == "refunded":
+                _sup_status_ar = "أُلغي وأُعيد مبلغك"
             if _sup_st == "completed":
                 _sup_cls = "delivered"
             elif _sup_st in ("pending", "processing"):
@@ -7042,11 +7170,13 @@ async def shop_orders(request: Request):
                 "status": o.status or "pending",
                 "status_ar": _sup_status_ar,
                 "needs_data": False, "field_label": None, "field_type": None,
-                "waiting": (o.status or "pending") == "pending",
+                "waiting": ((o.status or "pending") == "pending"
+                            or bool(_sms and _sms["state"] == "waiting")),
                 "status_class": _sup_cls,
                 "payment_method": _sup_pm,
                 "payment_label": _PAYMENT_METHOD_AR.get(_sup_pm, _sup_pm),
-                "delivered": content,
+                "delivered": content or o.delivered_content,
+                "sms": _sms,
                 "product_url": (f"/shop/product/supplier/{o.supplier_id}/{o.product_id}"
                                 if p is not None else None),
                 "track_url": _track_url("supplier", o.id),
@@ -11731,6 +11861,8 @@ shop_routes = [
     Route("/shop/wallet/topup-photo", shop_wallet_topup_photo, methods=["POST"]),
     Route("/shop/orders", shop_orders, methods=["GET", "HEAD"]),
     Route("/shop/orders/supplier/{order_id:int}/smm-refresh", shop_order_smm_refresh, methods=["POST"]),
+    Route("/shop/orders/supplier/{order_id:int}/sms-code", shop_order_sms_code, methods=["POST"]),
+    Route("/shop/orders/supplier/{order_id:int}/sms-cancel", shop_order_sms_cancel, methods=["POST"]),
     Route("/shop/support", shop_support, methods=["GET", "HEAD"]),
     Route("/shop/offers", shop_offers, methods=["GET", "HEAD"]),
     Route("/shop/offers/badge", shop_offers_badge, methods=["GET"]),
