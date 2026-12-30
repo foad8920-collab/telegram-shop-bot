@@ -84,6 +84,13 @@ async def _refund_order(order_id, reason_ar) -> Decimal:
             order.response_data, dict) else {}
         hero = dict(rd.get("hero") or {})
         if hero.get("state") == "refunded" or rd.get("refunded"):
+            # v328: close the order even when money already
+            # returned, or the poller repeats the notice forever.
+            hero["state"] = "refunded"
+            rd["hero"] = hero
+            order.response_data = rd
+            order.status = "rejected"
+            await session.commit()
             return refunded
         amount = Decimal(str(rd.get("total_usd") or "0"))
         if amount > 0:
@@ -378,6 +385,7 @@ async def replace_hero_number(bot, order_id):
             "replacing": False,
         })
         rd["hero"] = hero
+        rd.pop("refunded", None)
         fresh.response_data = rd
         fresh.status = "processing"
         await session.commit()
