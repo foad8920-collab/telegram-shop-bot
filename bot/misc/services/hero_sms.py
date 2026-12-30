@@ -698,13 +698,13 @@ class HeroSmsClient:
     async def rent_number(self, service_code, country_id, days):
         data = await self._call(
             "getRentNumber", service=service_code,
-            country=int(country_id), rent_time=int(days) * 24)
+            country=int(country_id), duration=int(days) * 24)
         return parse_buy_response(data)
 
     async def prolong_rent(self, activation_id, days):
         return await self._call(
             "continueRentNumber", id=str(activation_id),
-            rent_time=int(days) * 24)
+            duration=int(days) * 24)
 
     async def buy_number(self, service_code, country_id,
                          operator="any", max_price=None):
