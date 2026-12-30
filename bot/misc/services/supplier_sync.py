@@ -462,47 +462,38 @@ def _sms_fetch_is_partial(fetched_available: int,
 def _sms_cleanup_plan(partial: bool, seen_sms: int) -> tuple:
     """(run_stale_hide, run_purge) for this sync.
 
-    Stale-hide additionally keeps its old >=100 seen floor so
-    an SMS outage can never hide the section; purge of hidden
-    duplicates only runs on a full fetch.
+    v305 (user decision 2026-12-30): stale-hide runs on every
+    sync with no seen floor, partial fetch included, even if
+    one subscription remains. Customer trust in every offer
+    beats catalog size; this supplier is secondary until a
+    trusted one replaces it. Purge of hidden duplicates only
+    runs on a full fetch.
     """
     if partial:
-        return (False, False)
-    return (seen_sms >= 100, True)
+        return (True, False)
+    return (True, True)
 
 
-def _sms_stale_ids(rows, seen_sms, now, protected_ids=()) -> list:
-    """Visible sms-* ids a FULL fetch may hide.
+def _sms_stale_ids(rows, seen_sms, now, protected_ids=(),
+                   partial=False) -> list:
+    """Visible sms-* ids this sync hides: everything not seen.
 
-    rows: (id, external_id, last_synced_at) of visible sms-*
-    rows. A card not seen is stale when its service+country
-    group was fetched (merged away / delisted) or it has not
-    refreshed for over 24 hours (whole group absent). Seen
-    cards and manual-ON products (visibility overrides) are
-    never hidden here.
+    v305 (user decision 2026-12-30): the store mirrors the
+    supplier every sync, partial fetch included. A server or
+    country absent from the fetch hides at once, even when the
+    fetch collapsed, because a customer buying a stopped offer
+    and being rejected costs more trust than a smaller honest
+    catalog. Hiding is reversible: the next sync that sees the
+    product shows it again. No exception: manual-ON overrides
+    do not keep a number the supplier no longer offers.
     """
-    seen_groups = {
-        "-".join(ext.split("-")[:3])
-        for ext in seen_sms
-        if len(ext.split("-")) >= 3
-    }
-    protected = set(protected_ids or ())
     stale = []
     for row_id, ext, last in rows:
         ext = str(ext or "")
-        if ext in seen_sms or row_id in protected:
+        if ext in seen_sms:
             continue
-        group = "-".join(ext.split("-")[:3])
-        if last is not None and last.tzinfo is None:
-            last = last.replace(tzinfo=timezone.utc)
-        old = (
-            last is None
-            or (now - last).total_seconds() > 24 * 3600
-        )
-        if group in seen_groups or old:
-            stale.append(row_id)
+        stale.append(row_id)
     return stale
-
 
 async def _sms_partial_alert(supplier_id: int, partial: bool,
                              fetched: int, saved: int, bot) -> None:
@@ -963,8 +954,8 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
         if _sms_partial_fetch:
             logger.warning(
                 "SMS fetch partial (fetched available=%d, saved "
-                "visible=%d, flagged=%s): skipping SMS stale-hide "
-                "and purge this sync",
+                "visible=%d, flagged=%s): dead-server hide only, "
+                "purge skipped this sync",
                 _sms_fetched_available, _sms_saved_visible,
                 "sms-" in (preserve_prefixes or ()))
         await _sms_partial_alert(
@@ -1424,9 +1415,9 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                 _sms_partial_fetch, len(_seen_sms))
             if _sms_partial_fetch:
                 logger.warning(
-                    "SMS stale cleanup skipped: partial fetch "
-                    "(seen=%d, saved visible=%d); saved numbers "
-                    "kept until a full fetch",
+                    "SMS partial fetch (seen=%d, saved visible=%d); "
+                    "hiding every number absent from this fetch, "
+                    "fetched groups, purge skipped",
                     len(_seen_sms), _sms_saved_visible)
             if _run_stale:
                 try:
@@ -1448,7 +1439,8 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                     _stale_ids = _sms_stale_ids(
                         [(_r.id, _r.external_id, _r.last_synced_at)
                          for _r in _rows],
-                        _seen_sms, now, _protected_ids)
+                        _seen_sms, now, _protected_ids,
+                        partial=_sms_partial_fetch)
                     _hid_total = 0
                     for _i in range(0, len(_stale_ids), 500):
                         _chunk = _stale_ids[_i:_i + 500]
