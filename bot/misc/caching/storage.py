@@ -36,40 +36,45 @@ class ResilientRedisStorage(RedisStorage):
             logging.warning(
                 "Redis FSM %s failed (%s) - using in-memory fallback", op, exc)
 
-    async def _run(self, op, coro, fallback_coro):
+    async def _run(self, op, coro_factory, fallback_factory):
+        # Factories, not coroutines: creating the fallback coroutine
+        # eagerly and never awaiting it on Redis success raised
+        # "coroutine was never awaited" on every FSM read (v303).
         try:
-            return await asyncio.wait_for(coro, FSM_OP_TIMEOUT)
+            return await asyncio.wait_for(
+                coro_factory(), FSM_OP_TIMEOUT)
         except Exception as exc:
             self._warn(op, exc)
-            return await fallback_coro
+            return await fallback_factory()
 
     async def get_state(self, key):
         return await self._run(
-            "get_state", super().get_state(key),
-            self._fallback.get_state(key))
+            "get_state", lambda: super().get_state(key),
+            lambda: self._fallback.get_state(key))
 
     async def set_state(self, key, state=None):
         # Mirror to fallback too so a mid-flow outage keeps the state.
         await self._fallback.set_state(key, state)
         return await self._run(
-            "set_state", super().set_state(key, state),
-            asyncio.sleep(0))
+            "set_state", lambda: super().set_state(key, state),
+            lambda: asyncio.sleep(0))
 
     async def get_data(self, key):
         return await self._run(
-            "get_data", super().get_data(key),
-            self._fallback.get_data(key))
+            "get_data", lambda: super().get_data(key),
+            lambda: self._fallback.get_data(key))
 
     async def set_data(self, key, data):
         await self._fallback.set_data(key, data)
         return await self._run(
-            "set_data", super().set_data(key, data), asyncio.sleep(0))
+            "set_data", lambda: super().set_data(key, data),
+            lambda: asyncio.sleep(0))
 
     async def update_data(self, key, data):
         await self._fallback.update_data(key, data)
         return await self._run(
-            "update_data", super().update_data(key, data),
-            self._fallback.get_data(key))
+            "update_data", lambda: super().update_data(key, data),
+            lambda: self._fallback.get_data(key))
 
 
 async def get_redis_storage() -> Optional[RedisStorage]:
