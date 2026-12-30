@@ -1,6 +1,7 @@
 """Supplier order  admin handlers (send content + reject)."""
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 
@@ -1835,7 +1836,7 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
     if network_error:
         await call.message.answer(NL.join([
             f"<b>انقطع الاتصال بالمورد أثناء شراء الطلب #{order_id}</b>",
-            "قد يكون الشراء تم والخصم حدث. تحقق من طلباتك عند Bot Rise أولاً.",
+            "قد يكون الشراء تم والخصم حدث. تحقق من طلباتك عند المورد أولاً.",
             "لن يسمح النظام بمحاولة ثانية حتى تتحقق يدوياً.",
             f"<code>{html.escape(network_error[:300])}</code>",
         ]), parse_mode="HTML")
