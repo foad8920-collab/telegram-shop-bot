@@ -43,7 +43,12 @@ _CANCEL_WORDS = ("cancel", "expired", "refund", "failed",
 def _admin_ids():
     try:
         from bot.misc import EnvKeys
+        # v310: ADMINS may not exist; OWNER_ID is the admin.
         raw = getattr(EnvKeys, "ADMINS", None) or []
+        owner = getattr(EnvKeys, "OWNER_ID", None)
+        if owner:
+            raw = list(raw) + [owner] if isinstance(
+                raw, (list, tuple, set)) else [raw, owner]
         if isinstance(raw, (list, tuple, set)):
             return [int(x) for x in raw
                     if str(x).strip().lstrip("-").isdigit()]
