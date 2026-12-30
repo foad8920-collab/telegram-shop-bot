@@ -1796,7 +1796,7 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
             from bot.misc.services.hero_sms import HeroSmsClient
             async with HeroSmsClient(supplier.api_url,
                                      supplier.api_key) as _hero:
-                for _try in range(4):
+                for _try in range(8):
                     _ok, _aid, _phone, _cost, _err = \
                         await _hero.buy_number(
                             payload["service"], payload["country"],
