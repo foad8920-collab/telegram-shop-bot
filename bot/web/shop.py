@@ -9146,6 +9146,110 @@ async def shop_settings_customers_balance(request: Request):
                          "balance": after})
 
 
+
+async def shop_settings_customers_movements(request: Request):
+    """GET admin-only: every movement of one customer (v318).
+
+    Operations (top-ups, refunds, admin edits), supplier orders
+    and local orders merged newest first, so a balance question
+    is answered from one list instead of guessing.
+    """
+    if not await _is_shop_admin_async(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    try:
+        uid = int(request.query_params.get("user_id") or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    if not uid:
+        return JSONResponse(
+            {"ok": False, "error": "عميل غير صالح."}, status_code=400)
+    items = []
+    async with Database().session() as session:
+        user = await session.get(User, uid)
+        if user is None:
+            return JSONResponse(
+                {"ok": False, "error": "العميل غير موجود."},
+                status_code=404)
+        rates = await get_currency_rates()
+        balance = _customer_balance_view(user.balance, rates)
+        name = await _customer_name(session, uid, user)
+        rows = (await session.execute(text(
+            "SELECT id, operation_value, operation_time "
+            "FROM operations WHERE user_id = :u "
+            "ORDER BY id DESC LIMIT 200"), {"u": uid})).all()
+        for oid, value, when in rows:
+            v = Decimal(str(value or 0))
+            items.append({
+                "when": when, "kind": "حركة رصيد",
+                "title": ("إضافة للرصيد" if v > 0
+                          else "خصم من الرصيد"),
+                "amount": f"{v:+.2f}$", "status": ""})
+        rows = (await session.execute(text(
+            "SELECT o.id, o.status, o.quantity, o.created_at, "
+            "p.name, o.response_data->>'total_usd', "
+            "o.response_data->>'payment_method', "
+            "o.response_data->>'refunded' "
+            "FROM supplier_orders o "
+            "LEFT JOIN supplier_products p ON p.id = o.product_id "
+            "WHERE o.user_id = :u ORDER BY o.id DESC LIMIT 200"),
+            {"u": uid})).all()
+        for oid, status, qty, when, pname, total, method, refunded in rows:
+            items.append({
+                "when": when, "kind": "طلب مورد",
+                "title": f"#{oid} {pname or ''} ×{qty or 1}",
+                "amount": f"-{Decimal(str(total or 0)):.2f}$"
+                          if total else "",
+                "status": str(status or "")
+                          + (" · رُدّ " + str(refunded) + "$"
+                             if refunded else "")
+                          + (f" · {method}" if method else "")})
+        rows = (await session.execute(text(
+            "SELECT o.id, o.status, o.quantity, o.created_at, "
+            "o.total_price, s.name "
+            "FROM local_subscription_orders o "
+            "LEFT JOIN local_subscriptions s "
+            "ON s.id = o.subscription_id "
+            "WHERE o.user_id = :u ORDER BY o.id DESC LIMIT 200"),
+            {"u": uid})).all()
+        for oid, status, qty, when, total, sname in rows:
+            items.append({
+                "when": when, "kind": "طلب مميزة",
+                "title": f"#{oid} {sname or ''} ×{qty or 1}",
+                "amount": f"-{Decimal(str(total or 0)):.2f}$",
+                "status": str(status or "")})
+        rows = (await session.execute(text(
+            "SELECT id, status, amount_requested, amount_received, "
+            "created_at, admin_notes FROM top_up_requests "
+            "WHERE user_id = :u ORDER BY id DESC LIMIT 200"),
+            {"u": uid})).all()
+        for oid, status, requested, received, when, notes in rows:
+            amount = received if received is not None else requested
+            items.append({
+                "when": when, "kind": "طلب شحن",
+                "title": f"شحن رصيد #{oid}",
+                "amount": f"+{Decimal(str(amount or 0)):.2f}$",
+                "status": str(status or "")
+                          + (f" · {notes}" if notes else "")})
+        rows = (await session.execute(text(
+            "SELECT id, method, amount_usd, used_for, verified_at "
+            "FROM verified_transactions WHERE user_id = :u "
+            "ORDER BY id DESC LIMIT 200"), {"u": uid})).all()
+        for oid, method, amount, used_for, when in rows:
+            items.append({
+                "when": when, "kind": "شحن تلقائي",
+                "title": f"شحن {method or ''}",
+                "amount": f"+{Decimal(str(amount or 0)):.2f}$",
+                "status": str(used_for or "")})
+    items.sort(key=lambda x: x["when"] or 0, reverse=True)
+    out = [{
+        "when": _fmt_dt(x["when"]) or "",
+        "kind": x["kind"], "title": x["title"],
+        "amount": x["amount"], "status": x["status"],
+    } for x in items[:300]]
+    return JSONResponse({
+        "ok": True, "name": name, "user_id": uid,
+        "balance": balance, "items": out})
+
 async def shop_settings_customers_block(request: Request):
     """POST admin-only stop / unstop = the v207 site-wide block.
 
@@ -11973,6 +12077,7 @@ shop_routes = [
     Route("/shop/settings/customers", shop_settings_customers, methods=["GET"]),
     Route("/shop/settings/customers/balance", shop_settings_customers_balance, methods=["POST"]),
     Route("/shop/settings/customers/block", shop_settings_customers_block, methods=["POST"]),
+    Route("/shop/settings/customers/movements", shop_settings_customers_movements, methods=["GET"]),
     Route("/shop/settings/support/delete-conversation", shop_settings_support_delete_conversation, methods=["POST"]),
     Route("/shop/track/{token}", shop_track, methods=["GET", "HEAD"]),
     Route("/shop/buy/local/{sub_id:int}", shop_buy_local, methods=["POST"]),

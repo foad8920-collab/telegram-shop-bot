@@ -58,6 +58,11 @@
 .cu-foot .btn:disabled{opacity:.45}
 .cu-toast{display:none;position:fixed;bottom:86px;left:50%;transform:translateX(-50%);background:#12351f;border:1px solid #1d7a3d;color:#b7f0c9;padding:12px 18px;border-radius:12px;z-index:300;font-size:15px;max-width:92vw;text-align:center}
 .cu-toast.show{display:block}
+.cu-mov{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.cu-mov-item{border:1px solid var(--card-border);border-radius:10px;padding:10px 12px;line-height:1.8;font-size:14px}
+.cu-mov-item .top{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.cu-mov-item .amt{font-weight:800;direction:ltr}
+.cu-mov-item .meta{color:var(--muted);font-size:12.5px}
 </style>
 <p><button type="button" class="btn ghost" onclick="history.back()">← رجوع للصفحة السابقة</button> <a class="btn ghost" href="/shop">المتجر</a></p>
 <h1>👥 العملاء</h1>
@@ -92,6 +97,7 @@
 <div class="cu-actions">
 <a class="btn ghost" href="/shop/settings/support/chat/{{ c.user_id }}">💬 الدعم</a>
 <button type="button" class="btn cu-edit">💰 تعديل الرصيد</button>
+<button type="button" class="btn ghost cu-movements">🧾 الحركات</button>
 <button type="button" class="btn ghost cu-stop" data-stopped="{{ 1 if c.stopped else 0 }}">{% if c.stopped %}✅ إلغاء الإيقاف{% else %}🚫 إيقاف العميل{% endif %}</button>
 </div>
 </article>
@@ -137,6 +143,18 @@
 <div class="cu-foot">
 <button type="button" class="btn ghost" id="cuBlockCancel">إلغاء</button>
 <button type="button" class="btn" id="cuBlockConfirm">تأكيد</button>
+</div>
+</div>
+</div>
+<div class="cu-overlay" id="cuMovOverlay" role="dialog" aria-modal="true" aria-labelledby="cuMovTitle">
+<div class="cu-sheet" style="max-width:640px">
+<h2 id="cuMovTitle">🧾 حركات العميل</h2>
+<div class="who" id="cuMovWho"></div>
+<div class="cu-ba" id="cuMovBalance"></div>
+<div class="cu-err" id="cuMovErr"></div>
+<div class="cu-mov" id="cuMovList"></div>
+<div class="cu-foot" style="margin-top:14px">
+<button type="button" class="btn" id="cuMovClose">إغلاق</button>
 </div>
 </div>
 </div>
@@ -361,8 +379,59 @@ blockConfirm.addEventListener('click',function(){
     blockErr.classList.add('show');
   });
 });
+/* --- movements modal --- */
+var movOverlay=document.getElementById('cuMovOverlay');
+var movList=document.getElementById('cuMovList');
+var movErr=document.getElementById('cuMovErr');
+function closeMovements(){movOverlay.classList.remove('open');}
+document.querySelectorAll('.cu-movements').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var card=btn.closest('.cu-card');
+    document.getElementById('cuMovWho').textContent=
+      card.getAttribute('data-name')+' · المعرف: '+card.getAttribute('data-uid');
+    document.getElementById('cuMovBalance').textContent='جارٍ جلب الحركات...';
+    movList.innerHTML='';movErr.classList.remove('show');
+    movOverlay.classList.add('open');
+    fetch('/shop/settings/customers/movements?user_id='+
+      encodeURIComponent(card.getAttribute('data-uid')))
+    .then(function(r){return r.json();}).then(function(out){
+      if(!out||!out.ok){
+        movErr.textContent=(out&&out.error)||'تعذّر جلب الحركات.';
+        movErr.classList.add('show');return;
+      }
+      document.getElementById('cuMovBalance').textContent=
+        'الرصيد الحالي: 💵 '+out.balance.usd+' · 🇾🇪 '+
+        out.balance.yer+' · 🇸🇦 '+out.balance.sar+
+        ' · '+out.items.length+' حركة';
+      if(!out.items.length){
+        movList.innerHTML='<div class="cu-empty">لا حركات مسجلة لهذا العميل.</div>';
+        return;
+      }
+      out.items.forEach(function(it){
+        var div=document.createElement('div');
+        div.className='cu-mov-item';
+        var top=document.createElement('div');top.className='top';
+        var title=document.createElement('b');title.textContent=it.title;
+        var amt=document.createElement('span');amt.className='amt';
+        amt.textContent=it.amount||'';
+        top.appendChild(title);top.appendChild(amt);
+        var meta=document.createElement('div');meta.className='meta';
+        meta.textContent=it.kind+' · '+it.when+
+          (it.status?' · '+it.status:'');
+        div.appendChild(top);div.appendChild(meta);
+        movList.appendChild(div);
+      });
+    }).catch(function(){
+      movErr.textContent='تعذّر الاتصال — حاول مجدداً.';
+      movErr.classList.add('show');
+    });
+  });
+});
+document.getElementById('cuMovClose').addEventListener('click',closeMovements);
+movOverlay.addEventListener('click',function(e){
+  if(e.target===movOverlay)closeMovements();});
 document.addEventListener('keydown',function(e){
-  if(e.key==='Escape'){closeBalance();closeBlock();}
+  if(e.key==='Escape'){closeBalance();closeBlock();closeMovements();}
 });
 })();
 </script>
