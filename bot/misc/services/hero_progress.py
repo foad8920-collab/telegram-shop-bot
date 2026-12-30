@@ -313,14 +313,32 @@ async def replace_hero_number(bot, order_id):
         async with HeroSmsClient(supplier.api_url,
                                  supplier.api_key) as client:
             confirmed = await client.cancel(hero["activation_id"])
-            if not confirmed:
-                await _clear_replacing(order_id)
-                return "failed", ""
-            ok, aid, phone, cost, err = await client.buy_number(
-                service, country)
             logger.info(
-                "hero replace buy order=%s ok=%s err=%s",
-                order_id, ok, err)
+                "hero replace cancel order=%s confirmed=%s",
+                order_id, confirmed)
+            if not confirmed:
+                # v320: cancel may have worked at the supplier
+                # while its reply format was not recognised;
+                # verify by status before giving up, otherwise
+                # the poller refunds and the purchase is lost.
+                state, _code = await client.status(
+                    hero["activation_id"])
+                logger.info(
+                    "hero replace verify order=%s state=%s",
+                    order_id, state)
+                if state != "cancelled":
+                    await _clear_replacing(order_id)
+                    return "failed", ""
+            ok, aid, phone, cost, err = False, "", "", "", ""
+            for _try in range(3):
+                ok, aid, phone, cost, err = await client.buy_number(
+                    service, country)
+                logger.info(
+                    "hero replace buy order=%s try=%s ok=%s err=%s",
+                    order_id, _try + 1, ok, err)
+                if ok and phone:
+                    break
+                await asyncio.sleep(3)
     except Exception:
         logger.exception("hero replace failed order=%s", order_id)
         await _clear_replacing(order_id)
