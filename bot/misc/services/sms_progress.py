@@ -465,14 +465,59 @@ async def check_sms_order(bot, order_id) -> str:
                     pass
         return decision
 
-    # refund path: cancel at supplier first (best effort), then refund
+    # v309 (user rule): NO refund before the supplier cancel
+    # is confirmed, manual or timeout. Unconfirmed: order
+    # stays waiting, poller retries the supplier cancel every
+    # cycle, refund lands only after confirmation.
+    _supplier_cancelled = False
     try:
-        await cancel_sms_at_supplier(supplier, sms["external_id"])
+        _supplier_cancelled = await cancel_sms_at_supplier(
+            supplier, sms["external_id"])
     except Exception:
         logger.exception("sms cancel on refund failed %s", order_id)
     reason = ("انتهت مهلة 20 دقيقة دون وصول كود"
               if decision == "refund_timeout"
               else "أُلغي الرقم عند المورد")
+    if not _supplier_cancelled:
+        _notified = bool(sms.get("cancel_pending_notified"))
+        async with Database().session() as session:
+            fresh = await session.get(SupplierOrder, order_id)
+            if fresh is not None:
+                rd = dict(fresh.response_data) if isinstance(
+                    fresh.response_data, dict) else {}
+                sms2 = dict(rd.get("sms") or {})
+                sms2["supplier_cancel_pending"] = True
+                sms2["cancel_pending_notified"] = True
+                rd["sms"] = sms2
+                fresh.response_data = rd
+                await session.commit()
+        logger.warning(
+            "sms supplier cancel pending order=%s ext=%s",
+            order_id, sms.get("external_id"))
+        if bot is not None and not _notified:
+            if int(user_id or 0) > 0:
+                try:
+                    await bot.send_message(int(user_id), "\n".join([
+                        "💙 <b>انتهت مهلة الكود لطلبك "
+                        f"#{order_id}.</b>",
+                        "طلبنا إلغاء الرقم عند المورد، وبمجرد "
+                        "تأكيده يُعاد مبلغك كاملاً إلى رصيدك "
+                        "فوراً وسنعلمك هنا.",
+                    ]), parse_mode="HTML")
+                except Exception:
+                    pass
+            for admin_id in _admin_ids():
+                try:
+                    await bot.send_message(
+                        admin_id,
+                        f"⚠️ انتهت مهلة رقم الطلب #{order_id} "
+                        "والمورد لم يؤكد الإلغاء بعد. لم يُعاد "
+                        "مال العميل، والمتابعة تعيد المحاولة "
+                        "حتى يتأكد الإلغاء عنده.",
+                        parse_mode="HTML")
+                except Exception:
+                    pass
+        return "cancel_pending"
     refunded = await _refund_order(order_id, reason)
     if bot is not None and int(user_id or 0) > 0 and refunded > 0:
         try:
@@ -583,6 +628,52 @@ async def cancel_sms_order(bot, order_id, by_customer=True) -> str:
     return "refunded"
 
 
+
+async def _retry_supplier_cancel(bot, order_id) -> None:
+    """Retry an unconfirmed supplier cancel after timeout refund."""
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None:
+            return
+        rd = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        sms = dict(rd.get("sms") or {})
+        if not sms.get("supplier_cancel_pending") or not sms.get(
+                "external_id"):
+            return
+        supplier = await session.get(Supplier, order.supplier_id)
+    if supplier is None or not supplier.api_key:
+        return
+    confirmed = await cancel_sms_at_supplier(
+        supplier, sms["external_id"])
+    if not confirmed:
+        return
+    # Refund only now, after supplier confirmation (v309).
+    refunded = await _refund_order(
+        order_id, "تأكد إلغاء الرقم عند المورد")
+    async with Database().session() as session:
+        fresh = await session.get(SupplierOrder, order_id)
+        if fresh is not None:
+            rd = dict(fresh.response_data) if isinstance(
+                fresh.response_data, dict) else {}
+            sms2 = dict(rd.get("sms") or {})
+            sms2.pop("supplier_cancel_pending", None)
+            sms2["supplier_cancelled"] = True
+            rd["sms"] = sms2
+            fresh.response_data = rd
+            await session.commit()
+    logger.info("sms supplier cancel confirmed order=%s", order_id)
+    if bot is not None:
+        for admin_id in _admin_ids():
+            try:
+                await bot.send_message(
+                    admin_id,
+                    f"✅ تأكد إلغاء رقم الطلب #{order_id} عند "
+                    "المورد بعد إعادة المحاولة.",
+                    parse_mode="HTML")
+            except Exception:
+                pass
+
 async def _poll_once(bot) -> int:
     async with Database().session() as session:
         rows = (await session.execute(
@@ -594,11 +685,29 @@ async def _poll_once(bot) -> int:
                if isinstance(o.response_data, dict)
                and (o.response_data.get("sms") or {}).get("state")
                == "waiting"][:20]
+        # v309: refunded orders whose supplier cancel is still
+        # unconfirmed keep retrying until it lands there.
+        retry_rows = (await session.execute(
+            select(SupplierOrder).where(
+                SupplierOrder.status == "rejected",
+            ).order_by(SupplierOrder.id.desc()).limit(100))
+        ).scalars().all()
+        retry_ids = [o.id for o in retry_rows
+                     if isinstance(o.response_data, dict)
+                     and (o.response_data.get("sms") or {}).get(
+                         "supplier_cancel_pending")][:10]
     for oid in ids:
         try:
             await check_sms_order(bot, oid)
         except Exception:
             logger.exception("sms poll failed order=%s", oid)
+        await asyncio.sleep(1)
+    for oid in retry_ids:
+        try:
+            await _retry_supplier_cancel(bot, oid)
+        except Exception:
+            logger.exception(
+                "sms supplier cancel retry failed order=%s", oid)
         await asyncio.sleep(1)
     return len(ids)
 
