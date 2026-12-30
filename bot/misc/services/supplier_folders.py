@@ -137,6 +137,11 @@ async def load_tree(session, supplier_id: int) -> tuple:
                 SupplierProduct.supplier_id == supplier_id,
                 SupplierProduct.is_visible == True,  # noqa: E712
                 SupplierProduct.show_in_local == False,  # noqa: E712
+                # v304: count only sellable offers, matching
+                # folder_products, so a country folder with no
+                # real offer hides instead of opening empty, and
+                # returns by itself when offers come back.
+                SupplierProduct.selling_price > 0,
                 SupplierProduct.folder_id.isnot(None),
             )
             .group_by(SupplierProduct.folder_id)

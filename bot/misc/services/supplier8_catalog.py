@@ -212,7 +212,12 @@ def _get_engine(kind: str):
             timeout=3 if read else 5,
             command_timeout=5 if read else 30,
             # Safe behind a transaction pooler; catalog is small.
+            # v304: SQLAlchemy's own prepared-statement cache must
+            # be off too, else asyncpg raises "prepared statement
+            # does not exist" through PgBouncer and supplier-8
+            # folders render empty while counts still show.
             statement_cache_size=0,
+            prepared_statement_cache_size=0,
             server_settings={"lc_messages": "C"},
         )
     elif "+aiosqlite" in async_url:
