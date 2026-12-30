@@ -1919,9 +1919,13 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
                     saved["hero"] = {
                         "activation_id": str(external_id),
                         "phone": _phone,
+                        "service": str(payload.get("service") or ""),
                         "bought_at": datetime.now(
                             timezone.utc).isoformat(),
                         "state": "waiting",
+                        # v314: same as supplier 8 (v307).
+                        "admin_chat_id": call.message.chat.id,
+                        "admin_message_id": call.message.message_id,
                     }
                     fresh.response_data = saved
                     fresh.status = "processing"
@@ -1930,12 +1934,23 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
             logger.exception("hero state save failed order=%s", order_id)
         if int(order.user_id or 0) > 0:
             try:
-                await call.bot.send_message(
+                _sent = await call.bot.send_message(
                     order.user_id,
                     _sms_customer_text(
                         order_id, _phone, payload.get("service")),
                     parse_mode="HTML",
                     reply_markup=_sms_customer_markup(order_id))
+                async with Database().session() as session:
+                    fresh = await session.get(SupplierOrder, order_id)
+                    if fresh is not None:
+                        saved = dict(fresh.response_data) if isinstance(
+                            fresh.response_data, dict) else {}
+                        hero2 = dict(saved.get("hero") or {})
+                        hero2["customer_chat_id"] = _sent.chat.id
+                        hero2["customer_message_id"] = _sent.message_id
+                        saved["hero"] = hero2
+                        fresh.response_data = saved
+                        await session.commit()
             except Exception:
                 logger.exception("hero number notify failed %s", order_id)
     if plan["endpoint"] == "sms" and ok:
@@ -2266,6 +2281,33 @@ async def customer_sms_code(call: CallbackQuery) -> None:
     if order is None:
         return
     if is_hero:
+        _rd = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        _hero = dict(_rd.get("hero") or {})
+        if _hero.get("state") == "delivered":
+            # v314: re-request the code, like supplier 8.
+            from bot.misc.services.hero_sms import HeroSmsClient
+            _code = ""
+            try:
+                async with HeroSmsClient(
+                        supplier.api_url,
+                        supplier.api_key) as _h:
+                    _st, _code = await _h.status(
+                        _hero.get("activation_id"))
+            except Exception:
+                logger.exception(
+                    "hero code again failed %s", order.id)
+            _code = _code or str(_hero.get("code") or "")
+            await call.message.answer(
+                NL.join([
+                    f"📩 <b>كود رقم الطلب #{order.id}</b>",
+                    f"الرقم: <code>{html.escape(str(_hero.get('phone') or ''))}</code>",
+                    f"الكود: <code>{html.escape(_code)}</code>",
+                ]) if _code else
+                "المورد لم يرجع كوداً جديداً الآن. جرّب بعد "
+                "قليل، أو راجع الدعم الفني.",
+                parse_mode="HTML")
+            return
         from bot.misc.services.hero_progress import check_hero_order
         decision = await check_hero_order(call.bot, order.id)
     else:
@@ -2357,6 +2399,20 @@ async def customer_sms_cancel(call: CallbackQuery) -> None:
         await call.message.answer(
             "💙 تم إلغاء الرقم وأُعيد مبلغك كاملاً إلى رصيدك."
             if refunded > 0 else "تم إلغاء الرقم.")
+        from bot.misc.services.hero_progress import _edit_messages
+        await _edit_messages(
+            call.bot, hero,
+            NL.join([
+                f"❌ <b>أُلغي رقم الطلب #{order.id}</b>",
+                f"الرقم: <code>{html.escape(str(hero.get('phone') or ''))}</code>",
+                "أُعيد مبلغك كاملاً إلى رصيدك، والطلب مغلق.",
+            ]),
+            NL.join([
+                f"❌ <b>أُلغي رقم الطلب #{order.id} من العميل</b>",
+                f"الرقم: <code>{html.escape(str(hero.get('phone') or ''))}</code>",
+                f"أُعيد ${refunded} لرصيد العميل. الطلب مغلق، "
+                "لا إجراء آخر ولا جلب كود.",
+            ]))
         return
     from bot.misc.services.sms_progress import cancel_sms_order
     result = await cancel_sms_order(

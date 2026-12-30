@@ -5043,7 +5043,9 @@ def _supplier_start_param(supplier_id, external_id):
 def _is_botrise_autobuy(supplier_id, external_id) -> bool:
     """Auto-purchase: all Bot Rise sections."""
     ext = str(external_id or "")
-    if ext.startswith("smm-"):
+    if ext.startswith(("smm-", "sms-")):
+        # v314: activation numbers auto-buy from any supplier
+        # (Bot Rise 8 and HeroSMS 9 alike), featured or not.
         return True
     return (
         int(supplier_id or 0) == 8
@@ -5783,6 +5785,8 @@ async def shop_buy_supplier(request: Request):
         supplier_note = "<b>ملاحظة: هذا المنتج منقول إلى الاشتراكات المميزة، لذلك لن يظهر في قسم الموردين في البوت. اشترِه من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
     else:
         supplier_note = "<b>اشترِ المنتج من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
+    if str(product_external_id or "").startswith("sms-"):
+        supplier_note = "<b>رقم تفعيل: اضغط شراء من المورد الآن، فيصل الرقم للعميل مع زرّي جلب الكود والإلغاء تلقائياً.</b>"
     admin_text = "\n".join([
         f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
         "====================",
@@ -5808,8 +5812,8 @@ async def shop_buy_supplier(request: Request):
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
-        if not str(product_external_id or "").startswith("smm-"):
-            if not str(product_external_id or "").startswith("smm-"):
+        if not str(product_external_id or "").startswith(("smm-", "sms-")):
+            if not str(product_external_id or "").startswith(("smm-", "sms-")):
                 rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -6256,6 +6260,8 @@ async def shop_buy_supplier_txid(request: Request):
         supplier_note = "<b>ملاحظة: هذا المنتج منقول إلى الاشتراكات المميزة، لذلك لن يظهر في قسم الموردين في البوت. اشترِه من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
     else:
         supplier_note = "<b>اشترِ المنتج من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
+    if str(product_external_id or "").startswith("sms-"):
+        supplier_note = "<b>رقم تفعيل: اضغط شراء من المورد الآن، فيصل الرقم للعميل مع زرّي جلب الكود والإلغاء تلقائياً.</b>"
     admin_text = "\n".join([
         f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
         "====================",
@@ -6281,8 +6287,8 @@ async def shop_buy_supplier_txid(request: Request):
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
-        if not str(product_external_id or "").startswith("smm-"):
-            if not str(product_external_id or "").startswith("smm-"):
+        if not str(product_external_id or "").startswith(("smm-", "sms-")):
+            if not str(product_external_id or "").startswith(("smm-", "sms-")):
                 rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -6661,6 +6667,8 @@ async def shop_buy_supplier_photo(request: Request):
         supplier_note = "<b>ملاحظة: هذا المنتج منقول إلى الاشتراكات المميزة، لذلك لن يظهر في قسم الموردين في البوت. اشترِه من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
     else:
         supplier_note = "<b>اشترِ المنتج من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
+    if str(product_external_id or "").startswith("sms-"):
+        supplier_note = "<b>رقم تفعيل: اضغط شراء من المورد الآن، فيصل الرقم للعميل مع زرّي جلب الكود والإلغاء تلقائياً.</b>"
     admin_text = "\n".join([
         f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
         "====================",
@@ -6686,8 +6694,8 @@ async def shop_buy_supplier_photo(request: Request):
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"), style="primary")])
-        if not str(product_external_id or "").startswith("smm-"):
-            if not str(product_external_id or "").startswith("smm-"):
+        if not str(product_external_id or "").startswith(("smm-", "sms-")):
+            if not str(product_external_id or "").startswith(("smm-", "sms-")):
                 rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}", style="success")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}", style="danger")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -6701,7 +6709,7 @@ async def shop_buy_supplier_photo(request: Request):
             bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
             if bot_handle:
                 rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
-            if not str(product_external_id or "").startswith("smm-"):
+            if not str(product_external_id or "").startswith(("smm-", "sms-")):
                 rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
             rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
             keyboard = InlineKeyboardMarkup(inline_keyboard=rows)

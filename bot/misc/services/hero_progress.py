@@ -59,6 +59,18 @@ def _elapsed(hero: dict) -> float:
         return 0.0
 
 
+
+async def _edit_messages(bot, hero, customer_text, admin_text,
+                         order_id=None):
+    """v314: hero messages follow state like supplier 8."""
+    from bot.misc.services.sms_progress import (
+        _edit_admin_message, _edit_customer_message)
+    await _edit_customer_message(
+        bot, hero, customer_text, order_id=order_id,
+        keep_code_button=order_id is not None)
+    await _edit_admin_message(
+        bot, hero, admin_text, order_id=order_id)
+
 async def _refund_order(order_id, reason_ar) -> Decimal:
     """Full refund to balance once; returns amount (0 if already)."""
     refunded = Decimal("0")
@@ -121,17 +133,19 @@ async def check_hero_order(bot, order_id) -> str:
                 except Exception:
                     pass
             elif decision in ("refund_timeout", "refund_cancel"):
+                # v314 user rule: no refund before the supplier
+                # cancel is confirmed; poller retries.
+                _confirmed = False
                 try:
-                    await client.cancel(hero["activation_id"])
+                    _confirmed = await client.cancel(
+                        hero["activation_id"])
                 except Exception:
                     pass
+                if not _confirmed and decision == "refund_timeout":
+                    return "cancel_pending"
     except Exception:
         logger.exception("hero status failed order=%s", order_id)
-        # Supplier unreachable past the window: still refund.
-        decision = purchase_decision(
-            "waiting", "", _elapsed(hero))
-        if decision != "refund_timeout":
-            return "wait"
+        return "wait"
 
     if decision == "wait":
         return decision
@@ -178,6 +192,21 @@ async def check_hero_order(bot, order_id) -> str:
                         parse_mode="HTML")
                 except Exception:
                     pass
+        await _edit_messages(
+            bot, hero,
+            "\n".join([
+                f"✅ <b>وصل كود رقم الطلب #{order_id}</b>",
+                f"الرقم: <code>{html.escape(phone)}</code>",
+                f"الكود: <code>{html.escape(code)}</code>",
+                "اكتمل الشراء بوصول الكود، فلا إلغاء بعد الآن. "
+                "إن احتجت كوداً آخر اضغط الزر.",
+            ]),
+            "\n".join([
+                f"✅ <b>وصل كود رقم الطلب #{order_id} وسُلّم للعميل</b>",
+                f"الرقم: <code>{html.escape(phone)}</code>",
+                f"الكود: <code>{html.escape(code)}</code>",
+            ]),
+            order_id=order_id)
         return decision
 
     reason = ("انتهت مهلة 20 دقيقة دون وصول كود"
@@ -204,6 +233,19 @@ async def check_hero_order(bot, order_id) -> str:
                     parse_mode="HTML")
             except Exception:
                 pass
+    await _edit_messages(
+        bot, hero,
+        "\n".join([
+            f"↩️ <b>انتهى رقم الطلب #{order_id} دون كود</b>",
+            f"الرقم: <code>{html.escape(phone)}</code>",
+            "أُعيد مبلغك كاملاً إلى رصيدك، والطلب مغلق.",
+        ]),
+        "\n".join([
+            f"↩️ <b>انتهى رقم الطلب #{order_id} دون كود</b>",
+            f"الرقم: <code>{html.escape(phone)}</code>",
+            f"{reason}، وأُعيد ${refunded} لرصيد العميل.",
+            "الطلب مغلق، لا إجراء آخر.",
+        ]))
     return decision
 
 
