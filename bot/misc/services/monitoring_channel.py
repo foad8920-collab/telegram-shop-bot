@@ -108,7 +108,19 @@ async def _worker(bot):
                         wait = _MONITORING_MIN_GAP - (time.monotonic() - _last_sent_mono)
                         if wait > 0:
                             await asyncio.sleep(wait)
-                        await bot.send_message(chat_id, text)
+                        # v311: posts carry HTML (name link,
+                        # <code> id); without parse_mode the
+                        # raw tags showed in the channel.
+                        try:
+                            await bot.send_message(
+                                chat_id, text, parse_mode="HTML")
+                        except TelegramBadRequest:
+                            # Unescaped text in an alert: send
+                            # plain, never drop the post.
+                            import re as _re
+                            plain = html.unescape(_re.sub(
+                                r"<[^>]+>", "", text))
+                            await bot.send_message(chat_id, plain)
                         _last_sent_mono = time.monotonic()
                         ok = True
                         break
