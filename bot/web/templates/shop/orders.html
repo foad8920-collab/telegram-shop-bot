@@ -131,7 +131,7 @@
     <p class="sms-actions">
       <button type="button" class="btn sms-code">📩 جلب الكود</button>
       <button type="button" class="btn ghost sms-replace" data-wait="{{ o.sms.replace_wait or 0 }}"{% if o.sms.replace_wait %} disabled{% endif %}>🔄 استبدال الرقم{% if o.sms.replace_wait %} (بعد {{ o.sms.replace_wait }} ثانية){% endif %}</button>
-      <button type="button" class="btn ghost sms-cancel">❌ إلغاء الرقم</button>
+      <button type="button" class="btn ghost sms-cancel" data-wait="{{ o.sms.replace_wait or 0 }}"{% if o.sms.replace_wait %} disabled{% endif %}>❌ إلغاء الرقم{% if o.sms.replace_wait %} (بعد {{ o.sms.replace_wait }} ثانية){% endif %}</button>
     </p>
     <p class="sms-msg" hidden></p>
     {% elif o.sms.state == "delivered" %}
@@ -277,6 +277,22 @@ document.querySelectorAll('[data-sms-order]').forEach(function (box) {
     }
   }
   act(rep, '/sms-replace', '⏳ جارٍ استبدال الرقم...');
+  var can = box.querySelector('.sms-cancel');
+  if (can) {
+    var cwait = parseInt(can.getAttribute('data-wait') || '0', 10);
+    if (cwait > 0) {
+      var ctimer = setInterval(function () {
+        cwait -= 1;
+        if (cwait <= 0) {
+          clearInterval(ctimer);
+          can.disabled = false;
+          can.textContent = '❌ إلغاء الرقم';
+        } else {
+          can.textContent = '❌ إلغاء الرقم (بعد ' + cwait + ' ثانية)';
+        }
+      }, 1000);
+    }
+  }
 });
 </script>
 {% endblock %}

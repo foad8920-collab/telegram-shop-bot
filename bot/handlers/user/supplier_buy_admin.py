@@ -2439,6 +2439,22 @@ async def customer_sms_cancel(call: CallbackQuery) -> None:
             await call.message.answer(
                 "لا يوجد رقم قيد الانتظار لهذا الطلب.")
             return
+        # v325: supplier refuses cancel before two minutes.
+        try:
+            _bought = datetime.fromisoformat(
+                str(hero.get("bought_at") or "").replace(
+                    "Z", "+00:00"))
+            if _bought.tzinfo is None:
+                _bought = _bought.replace(tzinfo=timezone.utc)
+            _elapsed = (datetime.now(timezone.utc)
+                        - _bought).total_seconds()
+        except Exception:
+            _elapsed = 999
+        if _elapsed < 120:
+            await call.message.answer(
+                "الإلغاء متاح بعد دقيقتين من شراء الرقم أو "
+                "استبداله. انتظر قليلاً ثم حاول مرة أخرى.")
+            return
         confirmed = False
         try:
             async with HeroSmsClient(supplier.api_url,

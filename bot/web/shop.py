@@ -7057,6 +7057,23 @@ async def _sms_order_action(request, action):
             "reload": result in ("replaced", "refund")})
     # cancel
     if is_hero:
+        # v325: supplier refuses cancel before two minutes.
+        try:
+            from datetime import datetime as _dt, timezone as _tz
+            _bought = _dt.fromisoformat(
+                str(hero.get("bought_at") or "").replace(
+                    "Z", "+00:00"))
+            if _bought.tzinfo is None:
+                _bought = _bought.replace(tzinfo=_tz.utc)
+            _elapsed = (_dt.now(_tz.utc) - _bought).total_seconds()
+        except Exception:
+            _elapsed = 999
+        if _elapsed < 120:
+            return JSONResponse({
+                "ok": True, "result": "cooldown",
+                "message": "الإلغاء متاح بعد دقيقتين من شراء "
+                           "الرقم أو استبداله. انتظر قليلاً ثم "
+                           "حاول مرة أخرى."})
         if hero.get("state") != "waiting":
             return JSONResponse({
                 "ok": True, "result": "idle",
