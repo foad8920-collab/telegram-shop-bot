@@ -1800,7 +1800,9 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
                     _ok, _aid, _phone, _cost, _err = \
                         await _hero.buy_number(
                             payload["service"], payload["country"],
-                            operator="any" if _try % 2 == 0 else "")
+                            operator="any" if _try % 2 == 0 else "",
+                            max_price=(float(product.selling_price or 0) or None)
+                            if _try >= 2 else None)
                     if _ok or "لا أرقام متوفرة" not in str(_err):
                         break
                     await asyncio.sleep(3)

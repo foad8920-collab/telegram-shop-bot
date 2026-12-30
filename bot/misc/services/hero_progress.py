@@ -333,7 +333,9 @@ async def replace_hero_number(bot, order_id):
             for _try in range(4):
                 ok, aid, phone, cost, err = await client.buy_number(
                     service, country,
-                    operator="any" if _try % 2 == 0 else "")
+                    operator="any" if _try % 2 == 0 else "",
+                    max_price=(float(product.selling_price or 0) or None)
+                    if _try >= 2 else None)
                 logger.info(
                     "hero replace buy order=%s try=%s ok=%s err=%s",
                     order_id, _try + 1, ok, err)
