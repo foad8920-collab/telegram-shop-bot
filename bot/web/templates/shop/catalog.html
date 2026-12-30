@@ -304,9 +304,11 @@ html[data-theme="light"] .lcat-cta{color:#8a6400}
 {% endif %}
 {% endif %}
 <p class="empty" id="noFavs" hidden>لا توجد منتجات مفضلة بعد. اضغط القلب على أي بطاقة لحفظها هنا.</p>
-{% endblock %}
 <script>
 // v280: remember sort per section/category only
+// v313: script must live INSIDE the content block; outside it
+// Jinja discards it, saveSort was undefined and the sort
+// select never submitted.
 function sortKey(){var q=new URLSearchParams(location.search);
  return 'sort:'+location.pathname+':'+(q.get('section')||'')+':'+(q.get('category')||'');}
 function saveSort(el){try{localStorage.setItem(sortKey(),el.value);}catch(e){}}
@@ -315,3 +317,4 @@ function saveSort(el){try{localStorage.setItem(sortKey(),el.value);}catch(e){}}
  var v=null;try{v=localStorage.getItem(sortKey());}catch(e){}
  if(v){q.set('sort',v);location.replace(location.pathname+'?'+q.toString());}})();
 </script>
+{% endblock %}
