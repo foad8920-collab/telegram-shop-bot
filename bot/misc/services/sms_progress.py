@@ -168,25 +168,54 @@ async def _supplier_call(supplier, method, **kw):
 
 
 async def cancel_sms_at_supplier(supplier, external_id) -> bool:
-    """True only when the supplier confirms the cancellation."""
+    """True only when the supplier order itself shows cancelled.
+
+    v302 live lesson (order #49): Bot Rise answered success to
+    cancelNumber while its own order stayed "waiting for code"
+    with no refund. A success reply alone is not confirmation:
+    verify with getStatus twice before believing it.
+    """
     data = await _supplier_call(
         supplier, "post",
         payload={"action": "cancelNumber", "id": str(external_id)})
-    logger.info("sms cancel order ext=%s resp_keys=%s ok=%s",
-                external_id,
-                list(data.keys()) if isinstance(data, dict)
-                else type(data).__name__,
-                (data.get("success") if isinstance(data, dict)
-                 else data))
-    if isinstance(data, dict):
-        ok = data.get("success")
-        if ok is None:
-            ok = data.get("ok")
-        if ok:
+    logger.info(
+        "sms cancel ext=%s resp_keys=%s ok=%s status=%s msg=%s",
+        external_id,
+        list(data.keys()) if isinstance(data, dict)
+        else type(data).__name__,
+        (data.get("success") if isinstance(data, dict) else data),
+        data.get("status") if isinstance(data, dict) else "",
+        str(data.get("message") or "")[:120]
+        if isinstance(data, dict) else "")
+    state, _code = parse_sms_status(data)
+    if state == "cancelled":
+        return True
+    for attempt in (1, 2):
+        await asyncio.sleep(5)
+        try:
+            status_data = await _supplier_call(
+                supplier, "get",
+                params={"action": "getStatus",
+                        "id": str(external_id)})
+        except Exception:
+            logger.exception(
+                "sms cancel verify failed ext=%s", external_id)
+            continue
+        vstate, _vcode = parse_sms_status(status_data)
+        logger.info(
+            "sms cancel verify ext=%s attempt=%s state=%s "
+            "status=%s keys=%s",
+            external_id, attempt, vstate,
+            status_data.get("status")
+            if isinstance(status_data, dict) else str(status_data)[:80],
+            list(status_data.keys())
+            if isinstance(status_data, dict)
+            else type(status_data).__name__)
+        if vstate == "cancelled":
             return True
-        status = str(data.get("status") or "").lower()
-        return any(w in status for w in _CANCEL_WORDS)
-    return any(w in str(data).lower() for w in _CANCEL_WORDS)
+        if vstate == "code":
+            return False
+    return False
 
 
 async def check_sms_order(bot, order_id) -> str:

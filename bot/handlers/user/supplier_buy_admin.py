@@ -2165,43 +2165,42 @@ async def supplier_autobuy_cancel_number(call: CallbackQuery) -> None:
                "تحقق من طلباتك عنده."),
             parse_mode="HTML")
         return
+    # v302: legacy orders use the same verified cancel; the
+    # supplier's success reply alone proved false on order #49.
+    from bot.misc.services.sms_progress import cancel_sms_at_supplier
     try:
-        timeout = aiohttp.ClientTimeout(total=60)
-        headers = {"Authorization": f"Bearer {supplier.api_key}",
-                   "Content-Type": "application/json",
-                   "Accept": "application/json"}
-        payload = {"action": "cancelNumber",
-                   "id": str(order.external_order_id)}
-        async with aiohttp.ClientSession(timeout=timeout) as http:
-            async with http.post(_autobuy_sms_url(supplier.api_url),
-                                 json=payload, headers=headers) as resp:
-                data = await resp.json(content_type=None)
+        confirmed = await cancel_sms_at_supplier(
+            supplier, order.external_order_id)
     except Exception as e:
         logger.exception("Bot Rise sms cancel failed order=%s", order_id)
         await call.message.answer(
             f"تعذر الإلغاء عند المورد: <code>{html.escape(str(e)[:300])}</code>",
             parse_mode="HTML")
         return
-    ok, _eid, _d, error_text = _autobuy_parse_response(data)
-    if ok:
+    if confirmed:
         async with Database().session() as session:
             fresh = await session.get(SupplierOrder, order_id)
             if fresh is not None:
                 saved = dict(fresh.response_data) if isinstance(
                     fresh.response_data, dict) else {}
-                saved.update({"autobuy": "failed", "cancel_response": data})
+                saved.update({"autobuy": "failed",
+                              "cancel_verified": True})
                 fresh.response_data = saved
                 fresh.external_order_id = None
                 await session.commit()
         await call.message.answer(
-            f"تم إلغاء الرقم عند المورد للطلب #{order_id}. "
-            "يمكنك إعادة الشراء التلقائي أو اليدوي.", parse_mode="HTML")
+            f"تم إلغاء الرقم عند المورد للطلب #{order_id} "
+            "وتأكدنا من حالته عنده. يمكنك إعادة الشراء "
+            "التلقائي أو اليدوي.", parse_mode="HTML")
     else:
         await call.message.answer(NL.join([
-            f"<b>رفض المورد إلغاء رقم الطلب #{order_id}</b>",
-            f"السبب: {html.escape(error_text)}"]), parse_mode="HTML",
+            f"<b>أُرسل إلغاء رقم الطلب #{order_id} للمورد "
+            "ولم يؤكده بعد</b>",
+            "الطلب ما زال ظاهراً عنده قيد المعالجة، فلا تعتبر "
+            "الرقم ملغياً. تابعه بتذكرة دعم المورد برقم طلبه، "
+            "وردّ عميلك أو بدّل له من عندك دون انتظار المورد."]),
+            parse_mode="HTML",
             reply_markup=_autobuy_result_markup(order_id, "sms"))
-
 
 # ============================================================
 #  v300: CUSTOMER SMS BUTTONS (get code / cancel number)
