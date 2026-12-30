@@ -2399,6 +2399,8 @@ async def customer_sms_replace(call: CallbackQuery) -> None:
         "idle": "لا يوجد رقم قيد الانتظار لهذا الطلب.",
         "failed": "تعذر الاستبدال الآن، حاول بعد قليل أو ألغِ "
                   "الرقم واسترد مبلغك.",
+        "cooldown": "الاستبدال متاح بعد دقيقتين من شراء الرقم. "
+                    "انتظر قليلاً ثم حاول مرة أخرى.",
     }
     await call.message.answer(texts.get(result, texts["failed"]))
 

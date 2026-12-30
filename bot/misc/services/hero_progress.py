@@ -147,6 +147,8 @@ async def check_hero_order(bot, order_id) -> str:
         logger.exception("hero status failed order=%s", order_id)
         return "wait"
 
+    logger.info("hero check order=%s state=%s decision=%s",
+                order_id, state, decision)
     if decision == "wait":
         return decision
     if decision == "deliver":
@@ -251,6 +253,20 @@ async def check_hero_order(bot, order_id) -> str:
 
 
 
+
+async def _clear_replacing(order_id) -> None:
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None:
+            return
+        rd = dict(order.response_data) if isinstance(
+            order.response_data, dict) else {}
+        hero = dict(rd.get("hero") or {})
+        hero["replacing"] = False
+        rd["hero"] = hero
+        order.response_data = rd
+        await session.commit()
+
 async def replace_hero_number(bot, order_id):
     """v316: replace the number inside the same operation.
 
@@ -269,27 +285,45 @@ async def replace_hero_number(bot, order_id):
         if hero.get("state") != "waiting" or not hero.get(
                 "activation_id"):
             return "idle", ""
+        # v317: supplier allows replacement only after 2 minutes
+        # from purchase; also block double-clicks.
+        if hero.get("replacing"):
+            return "cooldown", ""
+        _elapsed_s = _elapsed(hero)
+        if _elapsed_s < 120:
+            return "cooldown", str(int(120 - _elapsed_s))
+        hero["replacing"] = True
+        rd["hero"] = hero
+        order.response_data = rd
+        await session.commit()
         supplier = await session.get(Supplier, order.supplier_id)
         from bot.database.models.main import SupplierProduct
         product = await session.get(SupplierProduct, order.product_id)
         user_id = order.user_id
     if supplier is None or not supplier.api_key or product is None:
+        await _clear_replacing(order_id)
         return "failed", ""
     parts = str(product.external_id or "").split("-")
     service = hero.get("service") or (parts[1] if len(parts) > 2 else "")
     country = parts[2] if len(parts) > 2 else ""
     if not service or not country:
+        await _clear_replacing(order_id)
         return "failed", ""
     try:
         async with HeroSmsClient(supplier.api_url,
                                  supplier.api_key) as client:
             confirmed = await client.cancel(hero["activation_id"])
             if not confirmed:
+                await _clear_replacing(order_id)
                 return "failed", ""
             ok, aid, phone, cost, err = await client.buy_number(
                 service, country)
+            logger.info(
+                "hero replace buy order=%s ok=%s err=%s",
+                order_id, ok, err)
     except Exception:
         logger.exception("hero replace failed order=%s", order_id)
+        await _clear_replacing(order_id)
         return "failed", ""
     if not ok or not phone:
         refunded = await _refund_order(
@@ -320,6 +354,7 @@ async def replace_hero_number(bot, order_id):
             "service": service, "state": "waiting", "code": "",
             "bought_at": datetime.now(timezone.utc).isoformat(),
             "replacements": int(hero.get("replacements") or 0) + 1,
+            "replacing": False,
         })
         rd["hero"] = hero
         fresh.response_data = rd

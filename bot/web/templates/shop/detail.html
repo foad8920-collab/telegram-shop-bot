@@ -230,6 +230,12 @@
         }
         q.addEventListener("input", upd);
         upd();
+        var form = submit.closest("form");
+        if (form) form.addEventListener("submit", function () {
+          if (submit.disabled) return false;
+          submit.disabled = true;
+          submit.textContent = "⏳ جارٍ الشراء...";
+        });
       })();
     </script>
     </div>

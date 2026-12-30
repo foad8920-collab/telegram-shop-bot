@@ -5733,6 +5733,22 @@ async def shop_buy_supplier(request: Request):
             if not _smm_qty_ok(product, qty):
                 return _fail("invalid_qty")
             unit, total = _supplier_order_total(product, qty)
+            # v317: double-click must not buy twice. Same user,
+            # product and quantity within 15 seconds returns the
+            # existing order instead of charging again.
+            from datetime import datetime as _dt, timezone as _tz, timedelta as _td
+            _recent = (await session.execute(
+                select(SupplierOrder).where(
+                    SupplierOrder.user_id == tid,
+                    SupplierOrder.product_id == product_id,
+                    SupplierOrder.quantity == qty,
+                    SupplierOrder.status.in_(("pending", "processing")),
+                    SupplierOrder.created_at >= _dt.now(_tz.utc) - _td(seconds=15),
+                ).order_by(SupplierOrder.id.desc()).limit(1)
+            )).scalar_one_or_none()
+            if _recent is not None:
+                return _buy_redirect(
+                    f"/shop/orders?bought=supplier:{_recent.id}")
             balance = Decimal(str(user.balance or 0))
             if balance < total:
                 return _fail("insufficient")
@@ -7013,6 +7029,8 @@ async def _sms_order_action(request, action):
             "refund": "تعذر الاستبدال، فأُعيد مبلغك كاملاً لرصيدك.",
             "idle": "لا يوجد رقم قيد الانتظار لهذا الطلب.",
             "failed": "تعذر الاستبدال الآن، حاول بعد قليل.",
+            "cooldown": "الاستبدال متاح بعد دقيقتين من شراء "
+                        "الرقم. انتظر قليلاً ثم حاول مرة أخرى.",
         }
         return JSONResponse({
             "ok": True, "result": result,
