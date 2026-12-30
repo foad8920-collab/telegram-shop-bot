@@ -649,6 +649,52 @@ def _local_subscriptions_keyboard(items: list, supplier_items: list | None = Non
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+
+async def _load_featured():
+    async with Database().session() as session:
+        result = await session.execute(
+            select(LocalSubscription)
+            .options(selectinload(LocalSubscription.codes))
+            .where(LocalSubscription.is_active == True)  # noqa: E712
+            .order_by(LocalSubscription.id))
+        items = result.scalars().all()
+        sup_result = await session.execute(
+            select(SupplierProduct)
+            .where(SupplierProduct.show_in_local == True,  # noqa: E712
+                   SupplierProduct.is_visible == True,  # noqa: E712
+                   SupplierProduct.is_blocked == False)  # noqa: E712
+            .order_by(SupplierProduct.selling_price,
+                      SupplierProduct.id))
+        supplier_items = sup_result.scalars().all()
+    return items, supplier_items
+
+
+def _featured_categories(items, supplier_items):
+    cats = {}
+    for sub in items:
+        cats.setdefault(sub.category or "عام", []).append(
+            ("local", sub))
+    for prod in supplier_items:
+        cats.setdefault(prod.category or "عام", []).append(
+            ("supplier", prod))
+    return cats
+
+
+def _featured_categories_keyboard(cats):
+    rows = []
+    for idx, (name, entries) in enumerate(cats.items()):
+        rows.append([InlineKeyboardButton(
+            text=f"📁 {name} ({len(entries)})",
+            callback_data=f"local_cat:{idx}:0", style="primary")])
+    rows.append([InlineKeyboardButton(
+        text="🔎 البحث في الاشتراكات المميزة",
+        callback_data="local_search", style="primary")])
+    rows.append([InlineKeyboardButton(
+        text="🔙 رجوع", callback_data="back_to_menu",
+        style="primary")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 @router.callback_query(F.data == "shop_local")
 async def shop_local_handler(call: CallbackQuery, state: FSMContext):
     """Display active local subscriptions from the database."""
@@ -658,20 +704,7 @@ async def shop_local_handler(call: CallbackQuery, state: FSMContext):
         pass
 
     try:
-        async with Database().session() as session:
-            result = await session.execute(
-                select(LocalSubscription)
-                .options(selectinload(LocalSubscription.codes))
-                .where(LocalSubscription.is_active == True)  # noqa: E712
-                .order_by(LocalSubscription.id)
-            )
-            items = result.scalars().all()
-            sup_result = await session.execute(
-                select(SupplierProduct)
-                .where(SupplierProduct.show_in_local == True, SupplierProduct.is_visible == True, SupplierProduct.is_blocked == False)  # noqa: E712
-                .order_by(SupplierProduct.id)
-            )
-            supplier_items = sup_result.scalars().all()
+        items, supplier_items = await _load_featured()
     except Exception as e:
         logger.exception("Failed to load local subscriptions: %s", e)
         await call.message.edit_text(
@@ -691,12 +724,62 @@ async def shop_local_handler(call: CallbackQuery, state: FSMContext):
         )
         return
 
+    # v326: thousands of featured rows in one keyboard exceeded
+    # Telegram's request size; show categories first.
+    cats = _featured_categories(items, supplier_items)
     await call.message.edit_text(
-        ("<b>Available Featured Subscriptions:</b>\nChoose the subscription you want to buy:"
-         if get_current_locale() == "en" else " <b>الاشتراكات المميزة المتوفرة:</b>\nاختر الاشتراك الذي تريد شراءه:"),
+        "<b>الاشتراكات المميزة:</b>\nاختر القسم:",
         parse_mode="HTML",
-        reply_markup=_local_subscriptions_keyboard(items, supplier_items)
-    )
+        reply_markup=_featured_categories_keyboard(cats))
+
+
+@router.callback_query(F.data.startswith("local_cat:"))
+async def local_category_handler(call: CallbackQuery):
+    try:
+        await call.answer()
+    except TelegramBadRequest:
+        pass
+    try:
+        _tag, idx_s, page_s = call.data.split(":")
+        idx, page = int(idx_s), int(page_s)
+    except Exception:
+        return
+    items, supplier_items = await _load_featured()
+    cats = _featured_categories(items, supplier_items)
+    names = list(cats)
+    if idx < 0 or idx >= len(names):
+        return
+    name = names[idx]
+    entries = cats[name]
+    per = 20
+    pages = max(1, (len(entries) + per - 1) // per)
+    page = max(0, min(page, pages - 1))
+    chunk = entries[page * per:(page + 1) * per]
+    local_chunk = [e for kind, e in chunk if kind == "local"]
+    sup_chunk = [e for kind, e in chunk if kind == "supplier"]
+    kb = _local_subscriptions_keyboard(local_chunk, sup_chunk)
+    rows = list(kb.inline_keyboard[:-2])
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(
+            text="⬅️ السابق",
+            callback_data=f"local_cat:{idx}:{page - 1}",
+            style="primary"))
+    if page + 1 < pages:
+        nav.append(InlineKeyboardButton(
+            text="التالي ➡️",
+            callback_data=f"local_cat:{idx}:{page + 1}",
+            style="primary"))
+    if nav:
+        rows.append(nav)
+    rows.append([InlineKeyboardButton(
+        text="🔙 الأقسام", callback_data="shop_local",
+        style="primary")])
+    await call.message.edit_text(
+        f"<b>{name}</b>\nصفحة {page + 1} من {pages} — "
+        "اختر الاشتراك:",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 
 @router.callback_query(F.data == "local_sub_out_of_stock")
