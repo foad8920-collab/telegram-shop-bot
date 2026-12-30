@@ -1955,6 +1955,10 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
                         "bought_at": datetime.now(
                             timezone.utc).isoformat(),
                         "state": "waiting",
+                        # v307: admin message rewritten on cancel /
+                        # code arrival, buttons removed.
+                        "admin_chat_id": call.message.chat.id,
+                        "admin_message_id": call.message.message_id,
                     }
                     fresh.response_data = saved
                     fresh.status = "processing"
@@ -1963,12 +1967,26 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
             logger.exception("sms state save failed order=%s", order_id)
         if int(order.user_id or 0) > 0 and _phone:
             try:
-                await call.bot.send_message(
+                _cmsg = await call.bot.send_message(
                     order.user_id,
                     _sms_customer_text(
                         order_id, _phone, payload.get("service")),
                     parse_mode="HTML",
                     reply_markup=_sms_customer_markup(order_id))
+                # v307: customer message rewritten on code /
+                # cancel so buttons always match the real state.
+                async with Database().session() as session:
+                    fresh = await session.get(SupplierOrder, order_id)
+                    if fresh is not None:
+                        saved = dict(fresh.response_data) if isinstance(
+                            fresh.response_data, dict) else {}
+                        _sms_saved = dict(saved.get("sms") or {})
+                        _sms_saved["customer_chat_id"] = _cmsg.chat.id
+                        _sms_saved["customer_message_id"] = (
+                            _cmsg.message_id)
+                        saved["sms"] = _sms_saved
+                        fresh.response_data = saved
+                        await session.commit()
             except Exception:
                 logger.exception("sms number notify failed %s", order_id)
     status_line = ""
@@ -1995,6 +2013,16 @@ async def supplier_autobuy_status(call: CallbackQuery) -> None:
     if order is None or product is None or supplier is None:
         await call.answer("الطلب غير موجود.", show_alert=True)
         return
+    # v307: a finished SMS order is never queried again.
+    _rd = order.response_data if isinstance(
+        order.response_data, dict) else {}
+    _sms_state = (_rd.get("sms") or {}).get("state")
+    if _sms_state in ("refunded", "cancelled"):
+        await call.answer(
+            "هذا الطلب انتهى: أُلغي وأُعيد مبلغ العميل.",
+            show_alert=True)
+        return
+    # delivered: get-code stays usable to request the code again.
     section = _autobuy_section(product.external_id)
     # v243: SMM panel status via POST action=status + live progress.
     from bot.misc.services.smm_panel import (
@@ -2165,6 +2193,12 @@ async def supplier_autobuy_cancel_number(call: CallbackQuery) -> None:
                "تحقق من طلباتك عنده."),
             parse_mode="HTML")
         return
+    # v307: finished SMS orders never reach the supplier again.
+    if (_rd.get("sms") or {}).get("state") in (
+            "refunded", "delivered", "cancelled"):
+        await call.answer("هذا الطلب انتهى ولا يُلغى من جديد.",
+                          show_alert=True)
+        return
     # v302: legacy orders use the same verified cancel; the
     # supplier's success reply alone proved false on order #49.
     from bot.misc.services.sms_progress import cancel_sms_at_supplier
@@ -2235,6 +2269,18 @@ async def customer_sms_code(call: CallbackQuery) -> None:
         from bot.misc.services.hero_progress import check_hero_order
         decision = await check_hero_order(call.bot, order.id)
     else:
+        _rd = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        if (_rd.get("sms") or {}).get("state") == "delivered":
+            # v307: code already delivered; re-request it.
+            from bot.misc.services.sms_progress import fetch_code_again
+            _code = await fetch_code_again(call.bot, order.id)
+            await call.message.answer(
+                "أرسلنا الكود الحالي من المورد في رسالة جديدة ✅"
+                if _code else
+                "المورد لم يرجع كوداً جديداً الآن. جرّب بعد قليل، "
+                "أو راجع الدعم الفني.")
+            return
         from bot.misc.services.sms_progress import check_sms_order
         decision = await check_sms_order(call.bot, order.id)
     texts = {

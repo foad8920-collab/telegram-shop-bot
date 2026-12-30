@@ -117,6 +117,118 @@ def parse_sms_status(data):
     return "unknown", ""
 
 
+
+async def _edit_admin_message(bot, sms, text, order_id=None) -> None:
+    """v307: rewrite the admin purchase message in place and drop
+    its buttons, so a cancelled/delivered number never looks
+    still actionable (admin pressing get-code after a customer
+    cancel). Message ids are saved at purchase time."""
+    if bot is None or not isinstance(sms, dict):
+        return
+    chat_id = sms.get("admin_chat_id")
+    message_id = sms.get("admin_message_id")
+    if not chat_id or not message_id:
+        return
+    markup = None
+    if order_id is not None:
+        # v307: after delivery the get-code button stays, so a
+        # wrong/expired code can be requested again.
+        from aiogram.types import (
+            InlineKeyboardButton, InlineKeyboardMarkup)
+        markup = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(
+                text="📩 جلب الكود مرة أخرى",
+                callback_data=f"sb_autobuy_status:{order_id}",
+                style="primary")]])
+    try:
+        await bot.edit_message_text(
+            text, chat_id=int(chat_id), message_id=int(message_id),
+            parse_mode="HTML", reply_markup=markup)
+    except Exception:
+        logger.exception("sms admin message edit failed")
+
+
+async def _edit_customer_message(bot, sms, text, order_id=None,
+                                 keep_code_button=False) -> None:
+    """v307: after the code arrives the customer cancel button
+    disappears (money already deducted, no cancel anymore) and
+    only get-code stays for requesting another code. On refund
+    both buttons disappear."""
+    if bot is None or not isinstance(sms, dict):
+        return
+    chat_id = sms.get("customer_chat_id")
+    message_id = sms.get("customer_message_id")
+    if not chat_id or not message_id:
+        return
+    markup = None
+    if keep_code_button and order_id is not None:
+        from aiogram.types import (
+            InlineKeyboardButton, InlineKeyboardMarkup)
+        markup = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(
+                text="📩 جلب الكود مرة أخرى",
+                callback_data=f"sb_sms_code:{order_id}",
+                style="primary")]])
+    try:
+        await bot.edit_message_text(
+            text, chat_id=int(chat_id), message_id=int(message_id),
+            parse_mode="HTML", reply_markup=markup)
+    except Exception:
+        logger.exception("sms customer message edit failed")
+
+
+async def fetch_code_again(bot, order_id) -> str:
+    """Re-request the code after delivery (wrong/expired code).
+    Returns the current code, or '' when the supplier has none."""
+    async with Database().session() as session:
+        order = await session.get(SupplierOrder, order_id)
+        if order is None:
+            return ""
+        rd = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        sms = dict(rd.get("sms") or {})
+        if sms.get("state") != "delivered" or not sms.get(
+                "external_id"):
+            return ""
+        supplier = await session.get(Supplier, order.supplier_id)
+        user_id = order.user_id
+        phone = str(sms.get("phone") or "")
+    if supplier is None or not supplier.api_key:
+        return ""
+    try:
+        data = await _supplier_call(
+            supplier, "get",
+            params={"action": "getStatus",
+                    "id": str(sms["external_id"])})
+    except Exception:
+        logger.exception("sms code re-request failed %s", order_id)
+        return ""
+    state, code = parse_sms_status(data)
+    logger.info("sms code re-request order=%s state=%s",
+                order_id, state)
+    if state == "code" and code:
+        async with Database().session() as session:
+            fresh = await session.get(SupplierOrder, order_id)
+            if fresh is not None:
+                rd = dict(fresh.response_data) if isinstance(
+                    fresh.response_data, dict) else {}
+                sms2 = dict(rd.get("sms") or {})
+                sms2["code"] = code
+                rd["sms"] = sms2
+                fresh.response_data = rd
+                await session.commit()
+        if bot is not None and int(user_id or 0) > 0:
+            try:
+                await bot.send_message(int(user_id), "\n".join([
+                    f"✅ <b>كود التفعيل لطلبك #{order_id}</b>",
+                    f"الرقم: <code>{html.escape(phone)}</code>",
+                    f"الكود: <code>{html.escape(code)}</code>",
+                ]), parse_mode="HTML")
+            except Exception:
+                pass
+        return code
+    return ""
+
 async def _refund_order(order_id, reason_ar) -> Decimal:
     """Full refund to balance once; returns amount (0 if already)."""
     refunded = Decimal("0")
@@ -287,12 +399,23 @@ async def check_sms_order(bot, order_id) -> str:
             f"الكود: <code>{html.escape(code)}</code>",
             "استخدمه الآن، وشكراً لثقتك بمنصة اليمن الإلكترونية 🌟",
         ])
+        await _edit_customer_message(
+            bot, sms, text + "\n\nاكتمل الشراء بوصول الكود، "
+            "فلا إلغاء بعد الآن. إن كان الكود خاطئاً أو انتهى، "
+            "اطلبه مرة أخرى من الزر.",
+            order_id=order_id, keep_code_button=True)
         if bot is not None and int(user_id or 0) > 0:
             try:
                 await bot.send_message(int(user_id), text,
                                        parse_mode="HTML")
             except Exception:
                 logger.exception("sms code notify failed %s", order_id)
+        await _edit_admin_message(bot, sms, "\n".join([
+            f"✅ <b>وصل الكود وسُلّم للعميل - الطلب #{order_id}</b>",
+            f"الرقم: <code>{html.escape(phone)}</code>",
+            f"الكود: <code>{html.escape(code)}</code>",
+            "إن كان الكود خاطئاً أو انتهى، اطلبه مرة أخرى من الزر.",
+        ]), order_id=order_id)
         if bot is not None:
             for admin_id in _admin_ids():
                 try:
@@ -325,6 +448,17 @@ async def check_sms_order(bot, order_id) -> str:
             ]), parse_mode="HTML")
         except Exception:
             pass
+    await _edit_customer_message(bot, sms, "\n".join([
+        f"↩️ <b>انتهى رقم الطلب #{order_id} دون كود</b>",
+        f"الرقم: <code>{html.escape(phone)}</code>",
+        "أُعيد مبلغك كاملاً إلى رصيدك، والطلب مغلق.",
+    ]))
+    await _edit_admin_message(bot, sms, "\n".join([
+        f"↩️ <b>انتهى رقم الطلب #{order_id} دون كود</b>",
+        f"الرقم: <code>{html.escape(phone)}</code>",
+        f"{reason}، وأُعيد ${refunded} لرصيد العميل.",
+        "الطلب مغلق، لا إجراء آخر.",
+    ]))
     if bot is not None:
         for admin_id in _admin_ids():
             try:
@@ -387,6 +521,19 @@ async def cancel_sms_order(bot, order_id, by_customer=True) -> str:
             ]), parse_mode="HTML")
         except Exception:
             pass
+    await _edit_customer_message(bot, sms, "\n".join([
+        f"❌ <b>أُلغي رقم الطلب #{order_id}</b>",
+        f"الرقم: <code>{html.escape(str(sms.get('phone') or ''))}</code>",
+        "أُعيد مبلغك كاملاً إلى رصيدك، والطلب مغلق.",
+    ]))
+    await _edit_admin_message(bot, sms, "\n".join([
+        f"❌ <b>أُلغي رقم الطلب #{order_id}</b>",
+        f"الرقم: <code>{html.escape(str(sms.get('phone') or ''))}</code>",
+        ("ألغاه العميل قبل وصول الكود" if by_customer
+         else "ألغاه المشرف قبل وصول الكود")
+        + f"، وأُعيد ${refunded} لرصيد العميل.",
+        "الطلب مغلق، لا إجراء آخر ولا جلب كود.",
+    ]))
     if bot is not None:
         for admin_id in _admin_ids():
             try:
