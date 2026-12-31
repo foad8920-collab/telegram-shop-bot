@@ -85,7 +85,13 @@ def shop_source_keyboard(suppliers=None) -> InlineKeyboardMarkup:
             display = getattr(supplier, 'display_name', None) or supplier.name
             if is_en:
                 display = _supplier_display_en(display)
-            if getattr(supplier, 'api_url', '') == "local://subscriptions":
+            if getattr(supplier, 'api_url', '') == "local://numbers":
+                kb.row(InlineKeyboardButton(
+                    text=display,
+                    callback_data="local_main:sms:0",
+                    style=sup_style
+                ))
+            elif getattr(supplier, 'api_url', '') == "local://subscriptions":
                 kb.row(InlineKeyboardButton(
                     text=display,
                     callback_data="shop_local",

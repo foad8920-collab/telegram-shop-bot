@@ -676,7 +676,11 @@ def _featured_main(items, supplier_items):
     for sub in items:
         mains["عام"].append(("local", sub))
     for prod in supplier_items:
-        if prod.supplier_id == 9:
+        if prod.supplier_id == 9 or (
+                prod.supplier_id == 8 and (
+                    "جاهز" in (prod.category or "")
+                    or str(prod.external_id or "").startswith(
+                        "sms-"))):
             mains["أرقام التفعيل"].setdefault(
                 prod.category or "عام", []).append(
                 ("supplier", prod))
