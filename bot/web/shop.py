@@ -12159,25 +12159,28 @@ async def _ready_table(session):
         "CREATE TABLE IF NOT EXISTS ready_accounts ("
         "id SERIAL PRIMARY KEY, app TEXT NOT NULL, phone TEXT NOT NULL, "
         "email TEXT NOT NULL UNIQUE, pin TEXT NOT NULL, "
-        "status TEXT NOT NULL DEFAULT 'preparing', price TEXT, note TEXT, "
+        "status TEXT NOT NULL DEFAULT 'preparing', price TEXT, cost TEXT, note TEXT, "
         "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
         "UNIQUE(app, phone))"))
+    await session.execute(text(
+        "ALTER TABLE ready_accounts ADD COLUMN IF NOT EXISTS cost TEXT"))
 async def shop_settings_ready_accounts(request: Request):
     if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     async with Database().session() as session:
         await _ready_table(session)
         rows=(await session.execute(text(
-            "SELECT id,app,phone,email,pin,status,price,note FROM ready_accounts "
+            "SELECT id,app,phone,email,pin,status,price,note,cost FROM ready_accounts "
             "ORDER BY id DESC"))).all()
         await session.commit()
     accounts=[{"id":r[0],"app_label":_READY_APPS.get(r[1],(r[1],))[0],
                "phone":r[2],"email":r[3],"pin":r[4],
                "status_label":_READY_STATUS.get(r[5],r[5]),
-               "price":r[6],"note":r[7]} for r in rows]
+               "price":r[6],"note":r[7],"cost":r[8]} for r in rows]
     return templates.TemplateResponse(request,
         "shop/settings_ready_accounts.html",
         {"auth":_shop_auth(request),"accounts":accounts,"pin":_ready_pin(),
+         "yer_rate":str((await get_currency_rates()).get("usd_to_yer") or 535),
          "saved":request.query_params.get("saved")=="1",
          "error":request.query_params.get("error","")})
 async def shop_settings_ready_pin(request: Request):
@@ -12192,6 +12195,8 @@ async def shop_settings_ready_create(request: Request):
     phone=re.sub(r"[^0-9+]","",(form.get("phone") or "").strip())
     pin=(form.get("pin") or "").strip() or _ready_pin()
     price=(form.get("price") or "").strip() or None
+    cost=(form.get("cost") or "").strip() or None
+    given_email=(form.get("email") or "").strip().lower() or None
     note=(form.get("note") or "").strip() or None
     if app not in _READY_APPS or len(phone)<8:
         return RedirectResponse(
@@ -12207,18 +12212,33 @@ async def shop_settings_ready_create(request: Request):
             return RedirectResponse(
                 "/shop/settings/ready-accounts?error="+quote("هذا الرقم موجود مسبقاً لهذا التطبيق"),
                 status_code=303)
-        emails=[r[0] for r in (await session.execute(text(
-            "SELECT email FROM ready_accounts WHERE email LIKE :pat"),
-            {"pat":prefix+"%@yemenacc.bbroot.com"})).all()]
-        nums=[int(m.group(1)) for e in emails
-              if (m:=re.match(prefix+r"(\d+)@",e))]
-        # wa001 is Fuad's first manually prepared account.
-        nxt=max(nums+[1 if prefix=="wa" else 0])+1
-        email=f"{prefix}{nxt:03d}@yemenacc.bbroot.com"
+        if given_email:
+            if "@" not in given_email:
+                return RedirectResponse(
+                    "/shop/settings/ready-accounts?error="+quote("البريد الاختياري غير صحيح"),
+                    status_code=303)
+            taken=(await session.execute(text(
+                "SELECT id FROM ready_accounts WHERE email=:e"),
+                {"e":given_email})).first()
+            if taken:
+                return RedirectResponse(
+                    "/shop/settings/ready-accounts?error="+quote("هذا البريد مستخدم لحساب آخر"),
+                    status_code=303)
+            email=given_email
+        else:
+            emails=[r[0] for r in (await session.execute(text(
+                "SELECT email FROM ready_accounts WHERE email LIKE :pat"),
+                {"pat":prefix+"%@yemenacc.bbroot.com"})).all()]
+            nums=[int(m.group(1)) for e in emails
+                  if (m:=re.match(prefix+r"(\d+)@",e))]
+            # wa001 is Fuad's first manually prepared account.
+            nxt=max(nums+[1 if prefix=="wa" else 0])+1
+            email=f"{prefix}{nxt:03d}@yemenacc.bbroot.com"
         await session.execute(text(
-            "INSERT INTO ready_accounts(app,phone,email,pin,price,note) "
-            "VALUES(:a,:p,:e,:pin,:price,:note)"),
-            {"a":app,"p":phone,"e":email,"pin":pin,"price":price,"note":note})
+            "INSERT INTO ready_accounts(app,phone,email,pin,price,cost,note) "
+            "VALUES(:a,:p,:e,:pin,:price,:cost,:note)"),
+            {"a":app,"p":phone,"e":email,"pin":pin,"price":price,
+             "cost":cost,"note":note})
         await session.commit()
     return RedirectResponse("/shop/settings/ready-accounts?saved=1",status_code=303)
 async def shop_settings_ready_status(request: Request):

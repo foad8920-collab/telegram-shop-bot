@@ -43,8 +43,14 @@
 <input type="text" name="pin" id="pinField" value="{{ pin }}" required dir="ltr">
 <button type="button" class="ra-refresh" onclick="newPin()" title="تغيير PIN">🔄</button>
 </div>
-<label>السعر بالدولار (اختياري)</label>
-<input type="text" name="price" placeholder="2.50" dir="ltr">
+<label>بريد اختياري (اتركه فارغاً ليُولّد تلقائياً)</label>
+<input type="email" name="email" placeholder="wa001@yemenacc.bbroot.com" dir="ltr">
+<label>التكلفة بالدولار (اختياري)</label>
+<input type="text" name="cost" id="costField" placeholder="0.25" dir="ltr" oninput="yerHint('costField','costYer')">
+<div class="ra-meta" id="costYer"></div>
+<label>سعر البيع بالدولار (اختياري)</label>
+<input type="text" name="price" id="priceField" placeholder="2.50" dir="ltr" oninput="yerHint('priceField','priceYer')">
+<div class="ra-meta" id="priceYer"></div>
 <label>ملاحظة (اختياري)</label>
 <input type="text" name="note">
 <button class="ra-btn" type="submit">إنشاء الحساب وتوليد البريد</button>
@@ -56,7 +62,7 @@
 <div class="ra-item">
 <b>{{ a.app_label }}</b> — <span dir="ltr">{{ a.phone }}</span>
 <div class="ra-meta">البريد: <span dir="ltr">{{ a.email }}</span></div>
-<div class="ra-meta">PIN: <span dir="ltr">{{ a.pin }}</span> · الحالة: {{ a.status_label }}{% if a.price %} · ${{ a.price }}{% endif %}</div>
+<div class="ra-meta">PIN: <span dir="ltr">{{ a.pin }}</span> · الحالة: {{ a.status_label }}{% if a.cost %} · التكلفة ${{ a.cost }}{% endif %}{% if a.price %} · البيع ${{ a.price }}{% endif %}</div>
 {% if a.note %}<div class="ra-meta">{{ a.note }}</div>{% endif %}
 <div class="ra-actions">
 <form method="post" action="/shop/settings/ready-accounts/{{ a.id }}/status">
@@ -76,6 +82,11 @@
 </div>
 </div>
 <script>
+var YER_RATE={{ yer_rate }};
+function yerHint(field,out){
+ var v=parseFloat(document.getElementById(field).value);
+ document.getElementById(out).textContent=isNaN(v)?'':'≈ '+Math.round(v*YER_RATE).toLocaleString('en')+' ريال يمني';
+}
 function newPin(){
  fetch('/shop/settings/ready-accounts/pin').then(function(r){return r.json()}).then(function(d){
   if(d.pin)document.getElementById('pinField').value=d.pin;
