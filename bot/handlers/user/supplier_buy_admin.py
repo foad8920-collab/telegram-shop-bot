@@ -1616,7 +1616,7 @@ def _autobuy_result_markup(order_id, section):
     rows.append([InlineKeyboardButton(
         text=label, callback_data=f"sb_autobuy_status:{order_id}",
         style="primary")])
-    if section == "sms":
+    if section in ("sms", "wa-ready", "tg"):
         rows.append([InlineKeyboardButton(
             text="❌ إلغاء الرقم عند المورد",
             callback_data=f"sb_autobuy_cancel_number:{order_id}",
