@@ -1605,7 +1605,7 @@ def _sms_phone_from(data, delivery) -> str:
 
 def _autobuy_result_markup(order_id, section):
     # SMM has no content to send: customer tracks progress himself.
-    rows = [] if section in ("smm", "sms") else [[InlineKeyboardButton(
+    rows = [] if section in ("smm", "sms", "wa-ready", "tg") else [[InlineKeyboardButton(
         text=chr(0x1F4E4) + " إرسال الاشتراك للعميل",
         callback_data=f"sb_send_content:{order_id}", style="success")]]
     label = ("📩 جلب الرقم والكود" if section == "wa-ready" else
