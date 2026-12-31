@@ -650,7 +650,14 @@ def _local_subscriptions_keyboard(items: list, supplier_items: list | None = Non
 
 
 
+_FEATURED_CACHE = {"at": 0.0, "data": None}
+
+
 async def _load_featured():
+    import time as _time
+    if (_FEATURED_CACHE["data"] is not None
+            and _time.time() - _FEATURED_CACHE["at"] < 60):
+        return _FEATURED_CACHE["data"]
     async with Database().session() as session:
         result = await session.execute(
             select(LocalSubscription)
@@ -666,6 +673,8 @@ async def _load_featured():
             .order_by(SupplierProduct.selling_price,
                       SupplierProduct.id))
         supplier_items = sup_result.scalars().all()
+    _FEATURED_CACHE["at"] = _time.time()
+    _FEATURED_CACHE["data"] = (items, supplier_items)
     return items, supplier_items
 
 
