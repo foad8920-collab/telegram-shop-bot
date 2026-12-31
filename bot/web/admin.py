@@ -2674,7 +2674,7 @@ class PaymentMethodView(ModelView, model=PaymentMethod):
 
 
 # ============================================================
-#  v243: نقل منتجات الموردين للمميزة + قائمة الحظر الدائمة
+#  v243: نقل المنتجات والفئات بين الموردين + قائمة الحظر الدائمة
 #  Generic for any supplier: bulk category transfer, single
 #  product transfer/return, permanent blocklist enforcement.
 # ============================================================
@@ -2778,7 +2778,8 @@ async def supplier_transfer_page(request: Request):
             target_supplier = int(form.get("target_supplier") or 0)
             whole_category = bool(form.get("whole_category"))
             action = str(form.get("action") or "transfer")
-            ids_raw = str(form.get("product_ids") or "")
+            ids_raw = (str(form.get("single_product") or "")
+                       or str(form.get("product_ids") or ""))
             product_ids = [int(x) for x in
                            __import__("re").findall(r"\d+", ids_raw)]
             form_supplier, form_category, form_featured = (
@@ -2906,10 +2907,10 @@ async def supplier_transfer_page(request: Request):
     parts = [
         '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<title>نقل منتجات الموردين للمميزة</title></head>'
+        '<title>نقل المنتجات والفئات بين الموردين</title></head>'
         '<body style="font-family:sans-serif;margin:16px;line-height:1.8;'
         'max-width:640px">'
-        '<h2>⭐ نقل منتجات الموردين للمميزة</h2>'
+        '<h2>⭐ نقل المنتجات والفئات بين الموردين</h2>'
         '<p>انقل فئة كاملة من أي مورد (مخفي أو ظاهر) إلى فئة من '
         'فئات المميزة، أو اكتب أرقام منتجات محددة. المحظور نهائياً '
         'لا يُنقل أبداً. الإرجاع يعيد المنتج لمورده ويخفيه إن كان '
@@ -2922,7 +2923,7 @@ async def supplier_transfer_page(request: Request):
         parts.append(f'<p style="color:#b42318"><b>{escape(error)}</b></p>')
     parts.append(
         '<form method="post">'
-        '<label>المورد<br><select name="supplier_id" id="supSel" '
+        '<label>المورد الذي سيتم النقل منه<br><select name="supplier_id" id="supSel" '
         'required style="width:100%;min-height:44px;font-size:16px">'
         + sup_opts + '</select></label><br>'
         '<label>فئة المصدر عند المورد<br>'
@@ -2933,11 +2934,16 @@ async def supplier_transfer_page(request: Request):
         'وتتقدّم على الفئة)<br>'
         '<textarea name="product_ids" rows="2" '
         'style="width:100%;font-size:16px"></textarea></label><br>'
-        '<label>فئة المميزة المقصودة<br>'
+        '<label>اشتراك معين داخل الفئة<br>'
+        '<select name="single_product" id="prodSel" '
+        'style="width:100%;min-height:44px;font-size:16px">'
+        '<option value="">— كل اشتراكات الفئة —</option>'
+        '</select></label><br>'
+        '<label>الفئة المقصودة عند المورد الثاني<br>'
         '<select name="featured_category" '
         'style="width:100%;min-height:44px;font-size:16px">'
         + feat_opts + '</select></label><br>'
-        '<label>أو نقل إلى مورد آخر<br>'
+        '<label>المورد الذي سيتم النقل إليه<br>'
         '<select name="target_supplier" '
         'style="width:100%;min-height:44px;font-size:16px">'
         '<option value="">— بلا نقل لمورد —</option>'
@@ -2947,14 +2953,14 @@ async def supplier_transfer_page(request: Request):
         '(بدونها: اشتراكاتها فقط)</label><br>'
         '<button type="submit" name="action" value="transfer" '
         'style="min-height:48px;padding:10px 18px;font-size:16px;'
-        'border-radius:10px;margin:4px">⭐ نقل للمميزة</button>'
+        'border-radius:10px;margin:4px">⭐ نقل</button>'
         '<button type="submit" name="action" value="transfer_all" '
         'style="min-height:48px;padding:10px 18px;font-size:16px;'
-        'border-radius:10px;margin:4px">📂 نقل كل فئات المورد تحت '
+        'border-radius:10px;margin:4px">📂 نقل كل الفئات تحت '
         'فئة المميزة المختارة</button>'
         '<button type="submit" name="action" value="return" '
         'style="min-height:48px;padding:10px 18px;font-size:16px;'
-        'border-radius:10px;margin:4px">↩️ إرجاع من المميزة</button>'
+        'border-radius:10px;margin:4px">↩️ إرجاع لمكانه الطبيعي</button>'
         '</form>'
         '<script>(function(){var s=document.getElementById("supSel"),'
         'c=document.getElementById("catSel");function f(){'
