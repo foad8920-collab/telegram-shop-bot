@@ -2022,6 +2022,19 @@ async def shop_supplier_detail(request: Request):
                     "الخدمة. يرجى عدم تكرار الطلب على نفس الرابط أثناء التنفيذ."
                 )
                 description = (description + "\n\n" if description else "") + _notice
+            # v360: fixed VPN notice for number products, same text
+            # the sync stores for the bot description.
+            if (str(getattr(prod, "external_id", "") or "").startswith(
+                    ("sms-", "wa-ready-", "tg-"))
+                    and "شغّل VPN على دولة الرقم" not in description):
+                _vpn_note = (
+                    "⚠️ ملاحظة مهمة قبل التفعيل: شغّل VPN على دولة "
+                    "الرقم نفسها أولاً، ثم أدخل الرقم واطلب الكود. "
+                    "بدون ذلك قد يرفض التطبيق إرسال الكود أو يظهر "
+                    "«تسجيل الدخول غير متوفر».")
+                description = (
+                    (description + "\n\n" if description else "")
+                    + _vpn_note)
             is_visible = bool(prod.is_visible)
             item = _supplier_card(prod, rates, supplier_name)
             item["description"] = (

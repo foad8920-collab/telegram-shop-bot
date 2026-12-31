@@ -1081,6 +1081,21 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
 
             name = str(product.get("name") or "").strip() or f"Product {ext_id}"
             description = product.get("description") or product.get("short_description")
+            # v360: fixed VPN notice in every number product's
+            # description (bot + site read the same stored text).
+            # Proven live 2026-12-31: WhatsApp rejects the number
+            # unless the VPN country matches the number's country.
+            if ext_id.startswith(("sms-", "wa-ready-", "tg-")):
+                _vpn_note = (
+                    "⚠️ ملاحظة مهمة قبل التفعيل: شغّل VPN على دولة "
+                    "الرقم نفسها أولاً، ثم أدخل الرقم واطلب الكود. "
+                    "بدون ذلك قد يرفض التطبيق إرسال الكود أو يظهر "
+                    "«تسجيل الدخول غير متوفر».")
+                _desc_text = str(description or "").strip()
+                if "شغّل VPN على دولة الرقم" not in _desc_text:
+                    description = (
+                        (_desc_text + "\n\n" if _desc_text else "")
+                        + _vpn_note)
             category = _extract_category(product)
             cost_price = _extract_cost_price(product)
 
