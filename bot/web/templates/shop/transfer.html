@@ -15,14 +15,14 @@
 <form method="post" action="/shop/settings/transfer">
 <div class="tr-grid">
 <div class="tr-card"><h2>المورد الذي سيتم النقل منه</h2>
-<label>المورد<select name="from_supplier">{% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
-<label>الفئة<select name="from_category"><option value="">— كل الفئات —</option>{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></label>
-<label>الاشتراك<select name="from_product"><option value="">— كل اشتراكات الفئة —</option></select></label>
+<label>المورد<select name="from_supplier" id="fromSupplier">{% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
+<label>الفئة<select name="from_category" id="fromCategory"><option value="">— كل الفئات —</option>{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></label>
+<label>الاشتراك<select name="from_product" id="fromProduct"><option value="">— كل اشتراكات الفئة —</option></select></label>
 </div>
 <div class="tr-card"><h2>المورد الذي سيتم النقل إليه</h2>
-<label>المورد<select name="to_supplier">{% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
-<label>الفئة<select name="to_category"><option value="">— بلا فئة، تظهر بنفسها —</option>{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></label>
-<label>الاشتراك<select name="to_product"><option value="">— كل اشتراكات الفئة —</option></select></label>
+<label>المورد<select name="to_supplier" id="toSupplier">{% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
+<label>الفئة<select name="to_category" id="toCategory"><option value="">— بلا فئة، تظهر بنفسها —</option>{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></label>
+<label>الاشتراك<select name="to_product" id="toProduct"><option value="">— كل اشتراكات الفئة —</option></select></label>
 </div>
 </div>
 <div class="tr-btns">
@@ -32,4 +32,26 @@
 </div>
 </form>
 {% if message %}<p><b>{{ message }}</b></p>{% endif %}
+<script>
+async function loadCats(sup, catSel, prodSel){
+  const r = await fetch('/shop/settings/transfer/data?supplier=' + sup.value);
+  const d = await r.json();
+  catSel.innerHTML = '<option value="">— كل الفئات —</option>' +
+    d.categories.map(c => '<option value="' + c + '">' + c + '</option>').join('');
+  prodSel.innerHTML = '<option value="">— كل اشتراكات الفئة —</option>';
+}
+async function loadProds(sup, catSel, prodSel){
+  const r = await fetch('/shop/settings/transfer/data?supplier=' + sup.value +
+    '&category=' + encodeURIComponent(catSel.value));
+  const d = await r.json();
+  prodSel.innerHTML = '<option value="">— كل اشتراكات الفئة —</option>' +
+    d.products.map(p => '<option value="' + p.id + '">' + p.name + '</option>').join('');
+}
+const fs=document.getElementById('fromSupplier'), ts=document.getElementById('toSupplier');
+const fc=document.getElementById('fromCategory'), tc=document.getElementById('toCategory');
+const fp=document.getElementById('fromProduct'), tp=document.getElementById('toProduct');
+fs.onchange=()=>loadCats(fs,fc,fp); ts.onchange=()=>loadCats(ts,tc,tp);
+fc.onchange=()=>loadProds(fs,fc,fp); tc.onchange=()=>loadProds(ts,tc,tp);
+loadCats(fs,fc,fp); loadCats(ts,tc,tp);
+</script>
 {% endblock %}

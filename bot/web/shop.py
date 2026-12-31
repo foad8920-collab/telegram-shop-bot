@@ -10754,6 +10754,27 @@ async def shop_settings_transfer(request: Request):
         "categories": categories, "message": message})
 
 
+async def shop_settings_transfer_data(request: Request):
+    if not await _is_shop_admin_async(request):
+        return JSONResponse({"ok": False}, status_code=403)
+    supplier = int(request.query_params.get("supplier") or 0)
+    category = request.query_params.get("category") or ""
+    async with Database().session() as session:
+        categories = [r[0] for r in (await session.execute(text(
+            "SELECT DISTINCT category FROM supplier_products "
+            "WHERE supplier_id = :s AND category <> '' "
+            "ORDER BY category"), {"s": supplier})).all()]
+        products = [{"id": r[0], "name": r[1]} for r in (
+            await session.execute(text(
+                "SELECT id, name FROM supplier_products "
+                "WHERE supplier_id = :s AND category = :c "
+                "ORDER BY name LIMIT 500"),
+                {"s": supplier, "c": category})).all()] \
+            if category else []
+    return JSONResponse({"ok": True, "categories": categories,
+                         "products": products})
+
+
 async def shop_settings_visibility(request: Request):
     """«التحكم بالظهور»: section/category/product on-off switches."""
     if not await _is_shop_admin_async(request):
@@ -12188,6 +12209,7 @@ shop_routes = [
     Route("/shop/settings/sms-diag", shop_settings_sms_diag, methods=["GET"]),
     Route("/shop/settings/visibility", shop_settings_visibility, methods=["GET"]),
     Route("/shop/settings/transfer", shop_settings_transfer, methods=["GET", "POST"]),
+    Route("/shop/settings/transfer/data", shop_settings_transfer_data, methods=["GET"]),
     Route("/shop/settings/visibility/tree", shop_settings_visibility_tree, methods=["GET"]),
     Route("/shop/settings/visibility/products", shop_settings_visibility_products, methods=["GET"]),
     Route("/shop/settings/visibility/toggle", shop_settings_visibility_toggle, methods=["POST"]),
