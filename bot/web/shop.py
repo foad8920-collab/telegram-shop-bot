@@ -2026,12 +2026,19 @@ async def shop_supplier_detail(request: Request):
             # the sync stores for the bot description.
             if (str(getattr(prod, "external_id", "") or "").startswith(
                     ("sms-", "wa-ready-", "tg-"))
-                    and "شغّل VPN على دولة الرقم" not in description):
+                    and "سجّل من تطبيق تيليجرام" not in description):
                 _vpn_note = (
-                    "⚠️ ملاحظة مهمة قبل التفعيل: شغّل VPN على دولة "
-                    "الرقم نفسها أولاً، ثم أدخل الرقم واطلب الكود. "
-                    "بدون ذلك قد يرفض التطبيق إرسال الكود أو يظهر "
-                    "«تسجيل الدخول غير متوفر».")
+                    "📱 لتيليجرام: سجّل من تطبيق تيليجرام في الجوال "
+                    "نفسه، لا من المتصفح.\n"
+                    "🚫 ممنوع استعمال الأرقام في البنوك أو الاشتراكات "
+                    "المدفوعة أو أي غرض غير قانوني، والحساب على "
+                    "مسؤولية صاحبه.")
+                if "شغّل VPN على دولة الرقم" not in description:
+                    _vpn_note = (
+                        "⚠️ ملاحظة مهمة قبل التفعيل: شغّل VPN على دولة "
+                        "الرقم نفسها أولاً، ثم أدخل الرقم واطلب الكود. "
+                        "بدون ذلك قد يرفض التطبيق إرسال الكود أو يظهر "
+                        "«تسجيل الدخول غير متوفر».\n" + _vpn_note)
                 description = (
                     (description + "\n\n" if description else "")
                     + _vpn_note)
