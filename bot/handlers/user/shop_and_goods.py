@@ -681,8 +681,11 @@ def _featured_main(items, supplier_items):
                     "جاهز" in (prod.category or "")
                     or str(prod.external_id or "").startswith(
                         "sms-"))):
+            _grp = ("أرقام حسابات جاهزة | "
+                    if "جاهز" in (prod.category or "")
+                    else "أرقام تفعيل متنوعة | ")
             mains["أرقام التفعيل"].setdefault(
-                prod.category or "عام", []).append(
+                _grp + (prod.category or "عام"), []).append(
                 ("supplier", prod))
         elif prod.supplier_id == 10:
             mains["المشاهدات والمتابعين"].setdefault(
