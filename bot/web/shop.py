@@ -1519,7 +1519,8 @@ async def shop_catalog(request: Request):
             )
             suppliers = [
                 {"id": s.id, "name": s.display_name or s.name,
-                 "is_local": (s.api_url or "").startswith("local://")}
+                 "is_local": (s.api_url or "") == "local://subscriptions",
+                 "is_numbers": (s.api_url or "") == "local://numbers"}
                 for s in sup_res.scalars().all()
             ]
             supplier_names = {s["id"]: s["name"] for s in suppliers}
@@ -1531,6 +1532,12 @@ async def shop_catalog(request: Request):
                     if _s["id"] == supplier_id and _s.get("is_local"):
                         supplier_id = None
                         section = "local"
+                        break
+                    if _s["id"] == supplier_id and _s.get("is_numbers"):
+                        supplier_id = None
+                        section = "local"
+                        category_filter = (
+                            "أرقام تفعيل لجميع التطبيقات")
                         break
 
             # v61: a plain supplier filter opens its folder cards page

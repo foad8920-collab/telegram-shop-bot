@@ -671,20 +671,15 @@ async def _load_featured():
 
 def _featured_main(items, supplier_items):
     # v330: same shape as the site - main sections first.
-    mains = {"عام": [], "أرقام تفعيل لجميع التطبيقات": {},
+    mains = {"عام": [], "أرقام التفعيل": {},
              "المشاهدات والمتابعين": {}}
     for sub in items:
         mains["عام"].append(("local", sub))
     for prod in supplier_items:
         if prod.supplier_id == 9:
-            mains["أرقام تفعيل لجميع التطبيقات"].setdefault(
-                "أرقام تفعيل | " + (prod.category or "عام"),
-                []).append(("supplier", prod))
-        elif prod.supplier_id == 8 and "جاهز" in (
-                prod.category or ""):
-            mains["أرقام تفعيل لجميع التطبيقات"].setdefault(
-                "أرقام حسابات جاهزة | " + prod.category,
-                []).append(("supplier", prod))
+            mains["أرقام التفعيل"].setdefault(
+                prod.category or "عام", []).append(
+                ("supplier", prod))
         elif prod.supplier_id == 10:
             mains["المشاهدات والمتابعين"].setdefault(
                 prod.category or "عام", []).append(
@@ -697,7 +692,7 @@ def _featured_main(items, supplier_items):
 def _main_keyboard(mains):
     rows = []
     for key, name in (("general", "عام"),
-                      ("sms", "أرقام تفعيل لجميع التطبيقات"),
+                      ("sms", "أرقام التفعيل"),
                       ("views", "المشاهدات والمتابعين")):
         value = mains[name]
         count = (len(value) if isinstance(value, list)
@@ -835,7 +830,7 @@ async def local_main_handler(call: CallbackQuery):
             "اختر الاشتراك:",
             parse_mode="HTML", reply_markup=kb)
         return
-    name = ("أرقام تفعيل لجميع التطبيقات" if key == "sms"
+    name = ("أرقام التفعيل" if key == "sms"
             else "المشاهدات والمتابعين")
     await call.message.edit_text(
         f"<b>{name}</b>\nاختر القسم:",
@@ -856,7 +851,7 @@ async def local_sub_handler(call: CallbackQuery):
         return
     items, supplier_items = await _load_featured()
     mains = _featured_main(items, supplier_items)
-    name = ("أرقام تفعيل لجميع التطبيقات" if key == "sms"
+    name = ("أرقام التفعيل" if key == "sms"
             else "المشاهدات والمتابعين")
     cats = mains[name]
     names = list(cats)
