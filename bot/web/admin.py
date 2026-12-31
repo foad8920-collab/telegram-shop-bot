@@ -2775,6 +2775,8 @@ async def supplier_transfer_page(request: Request):
             supplier_id = int(str(form.get("supplier_id") or "0"))
             source_category = str(form.get("source_category") or "").strip()
             featured = str(form.get("featured_category") or "عام").strip() or "عام"
+            target_supplier = int(form.get("target_supplier") or 0)
+            whole_category = bool(form.get("whole_category"))
             action = str(form.get("action") or "transfer")
             ids_raw = str(form.get("product_ids") or "")
             product_ids = [int(x) for x in
@@ -2833,8 +2835,22 @@ async def supplier_transfer_page(request: Request):
                         Database().session)
                     rows = await _v243_transfer_rows(
                         session, supplier_id, source_category, product_ids)
+                    if target_supplier and action == "transfer":
+                        await session.execute(text(
+                            "UPDATE supplier_products "
+                            "SET supplier_id = :t WHERE id = ANY(:ids)"),
+                            {"t": target_supplier,
+                             "ids": [int(r[0]) for r in rows]})
                     counts = await _v243_apply_transfer(
                         session, supplier_id, rows, featured, action)
+                    if whole_category and source_category:
+                        await session.execute(text(
+                            "INSERT INTO local_categories "
+                            "(name, icon, parent) VALUES "
+                            "(:n, '📁', :p) ON CONFLICT (name) "
+                            "DO UPDATE SET parent = :p, "
+                            "is_active = TRUE"),
+                            {"n": source_category, "p": featured})
                     await session.commit()
                 verb = "نُقل للمميزة" if action == "transfer" else "أُرجع"
                 success = (f"{verb}: {counts['done']} منتجاً. "
@@ -2921,6 +2937,14 @@ async def supplier_transfer_page(request: Request):
         '<select name="featured_category" '
         'style="width:100%;min-height:44px;font-size:16px">'
         + feat_opts + '</select></label><br>'
+        '<label>أو نقل إلى مورد آخر<br>'
+        '<select name="target_supplier" '
+        'style="width:100%;min-height:44px;font-size:16px">'
+        '<option value="">— بلا نقل لمورد —</option>'
+        + sup_opts + '</select></label><br>'
+        '<label><input type="checkbox" name="whole_category" '
+        'value="1" checked> نقل الفئة كاملة '
+        '(بدونها: اشتراكاتها فقط)</label><br>'
         '<button type="submit" name="action" value="transfer" '
         'style="min-height:48px;padding:10px 18px;font-size:16px;'
         'border-radius:10px;margin:4px">⭐ نقل للمميزة</button>'

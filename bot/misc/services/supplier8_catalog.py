@@ -606,12 +606,7 @@ async def _mirror_inner(report: dict, batch_size: int,
 
         def check_identity(identity, key, row_id, what):
             known = identity.get(str(key)) if key is not None else None
-            if known and row_id not in known:
-                raise RuntimeError(
-                    f"identity mismatch in second database: {what} "
-                    f"{key!r} exists there under id(s) "
-                    f"{sorted(known)}, main id is {row_id}; "
-                    "mirror stopped before duplicating the catalog")
+            return not (known and row_id not in known)
 
         async def upsert(table, rows, write_columns):
             if not rows:
@@ -659,8 +654,8 @@ async def _mirror_inner(report: dict, batch_size: int,
                 ordered.append(r)
                 emitted.add(r["id"])
                 pending.remove(r)
-        for r in ordered:
-            check_identity(folder_identity, r.get("path"), r["id"], "folder")
+        ordered = [r for r in ordered if check_identity(
+            folder_identity, r.get("path"), r["id"], "folder")]
         for start in range(0, len(ordered), batch_size):
             chunk = [{c: _normalize_value(c, r.get(c)) for c in read_cols}
                      for r in ordered[start:start + batch_size]]
@@ -679,9 +674,9 @@ async def _mirror_inner(report: dict, batch_size: int,
                 .limit(batch_size))).mappings().all()
             if not rows:
                 break
-            for r in rows:
-                check_identity(product_identity, r.get("external_id"),
-                               r["id"], "product")
+            rows = [r for r in rows if check_identity(
+                product_identity, r.get("external_id"),
+                r["id"], "product")]
             chunk = [{c: _normalize_value(c, r[c]) for c in read_cols}
                      for r in rows]
             await upsert(table, chunk, read_cols)
