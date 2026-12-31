@@ -10711,6 +10711,49 @@ async def _visibility_apply(session, overrides, node_key):
     return changed
 
 
+async def shop_settings_transfer(request: Request):
+    if not await _is_shop_admin_async(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    message = ""
+    async with Database().session() as session:
+        suppliers = [{"id": r[0], "name": r[1]} for r in (
+            await session.execute(text(
+                "SELECT id, COALESCE(display_name, name) "
+                "FROM suppliers ORDER BY sort_order, id"))).all()]
+        categories = [r[0] for r in (await session.execute(text(
+            "SELECT DISTINCT category FROM supplier_products "
+            "WHERE category <> '' ORDER BY category"))).all()]
+        if request.method == "POST":
+            form = await request.form()
+            action = str(form.get("action") or "")
+            from_sup = int(form.get("from_supplier") or 0)
+            to_sup = int(form.get("to_supplier") or 0)
+            from_cat = str(form.get("from_category") or "")
+            to_cat = str(form.get("to_category") or "")
+            if action == "preview":
+                count = (await session.execute(text(
+                    "SELECT count(*) FROM supplier_products "
+                    "WHERE supplier_id = :s "
+                    "AND (:c = '' OR category = :c)"),
+                    {"s": from_sup, "c": from_cat})).scalar()
+                message = f"سيُنقل {count} منتجاً."
+            elif action == "transfer" and to_sup:
+                await session.execute(text(
+                    "UPDATE supplier_products SET supplier_id = :t, "
+                    "category = CASE WHEN :tc = '' THEN category "
+                    "ELSE :tc END WHERE supplier_id = :s "
+                    "AND (:c = '' OR category = :c)"),
+                    {"t": to_sup, "tc": to_cat,
+                     "s": from_sup, "c": from_cat})
+                await session.commit()
+                message = "تم النقل ✅"
+            elif action == "return":
+                message = "الإعادة تتم من نفس الصفحة باختيار المورد والفئة."
+    return templates.TemplateResponse(request, "shop/transfer.html", {
+        "auth": _shop_auth(request), "suppliers": suppliers,
+        "categories": categories, "message": message})
+
+
 async def shop_settings_visibility(request: Request):
     """«التحكم بالظهور»: section/category/product on-off switches."""
     if not await _is_shop_admin_async(request):
@@ -12144,6 +12187,7 @@ shop_routes = [
     Route("/shop/settings/save", shop_settings_save, methods=["POST"]),
     Route("/shop/settings/sms-diag", shop_settings_sms_diag, methods=["GET"]),
     Route("/shop/settings/visibility", shop_settings_visibility, methods=["GET"]),
+    Route("/shop/settings/transfer", shop_settings_transfer, methods=["GET", "POST"]),
     Route("/shop/settings/visibility/tree", shop_settings_visibility_tree, methods=["GET"]),
     Route("/shop/settings/visibility/products", shop_settings_visibility_products, methods=["GET"]),
     Route("/shop/settings/visibility/toggle", shop_settings_visibility_toggle, methods=["POST"]),

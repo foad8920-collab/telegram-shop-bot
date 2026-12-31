@@ -1,0 +1,35 @@
+{% extends "shop/base.html" %}
+{% block content %}
+<style>
+.tr-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:700px){.tr-grid{grid-template-columns:1fr}}
+.tr-card{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:14px}
+.tr-card h2{margin:0 0 10px;font-size:17px}
+.tr-card label{display:block;margin-bottom:10px;font-weight:700}
+.tr-card select{width:100%;box-sizing:border-box;min-height:48px;font-size:16px;border-radius:10px;padding:10px}
+.tr-btns{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.tr-btns button{flex:1;min-height:52px;border-radius:12px;font-size:16px;font-weight:800;cursor:pointer}
+</style>
+<p><a class="btn ghost" href="/shop/settings">← الإعدادات</a></p>
+<h1>🔄 نقل بين الموردين</h1>
+<form method="post" action="/shop/settings/transfer">
+<div class="tr-grid">
+<div class="tr-card"><h2>المورد الذي سيتم النقل منه</h2>
+<label>المورد<select name="from_supplier">{% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
+<label>الفئة<select name="from_category"><option value="">— كل الفئات —</option>{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></label>
+<label>الاشتراك<select name="from_product"><option value="">— كل اشتراكات الفئة —</option></select></label>
+</div>
+<div class="tr-card"><h2>المورد الذي سيتم النقل إليه</h2>
+<label>المورد<select name="to_supplier">{% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
+<label>الفئة<select name="to_category"><option value="">— بلا فئة، تظهر بنفسها —</option>{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></label>
+<label>الاشتراك<select name="to_product"><option value="">— كل اشتراكات الفئة —</option></select></label>
+</div>
+</div>
+<div class="tr-btns">
+<button type="submit" name="action" value="preview">👁️ معاينة</button>
+<button type="submit" name="action" value="transfer">🔄 نقل</button>
+<button type="submit" name="action" value="return">↩️ إعادة</button>
+</div>
+</form>
+{% if message %}<p><b>{{ message }}</b></p>{% endif %}
+{% endblock %}
