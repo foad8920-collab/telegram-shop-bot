@@ -1527,6 +1527,9 @@ def _autobuy_validate(order, product, supplier=None):
 # clean instructions and his own get-code / cancel buttons; the
 # order stays processing until the code is delivered.
 _WA_INSTRUCTIONS = NL.join([
+    "أدخل الرقم في واتساب واطلب الكود، ثم اضغط «جلب الكود» "
+    "أسفل الرسالة، وغيّر الحماية فوراً بعد التفعيل.",
+    "",
     "<b>تعليمات حماية الرقم من السحب أو الحظر:</b>",
     "1️⃣ لا تراسل منه إلا بعد مرور 24 ساعة.",
     "2️⃣ لا تدخل أي مجموعات إلا بعد 8 أيام.",
