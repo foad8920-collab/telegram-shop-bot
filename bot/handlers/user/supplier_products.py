@@ -736,7 +736,13 @@ async def supplier_product_detail_handler(call: CallbackQuery, state: FSMContext
     text = NL.join(lines)
 
     # Back destination: local list if transferred, else supplier category/main
-    if getattr(prod, "show_in_local", False):
+    if getattr(prod, "show_in_local", False) and (
+            "جاهز" in (prod.category or "")
+            or str(prod.external_id or "").startswith("sms-")):
+        back_cb = ("local_main:sms2:0"
+                   if "جاهز" in (prod.category or "")
+                   else "local_main:sms1:0")
+    elif getattr(prod, "show_in_local", False):
         back_cb = "shop_local"
     elif getattr(prod, "folder_id", None):
         back_cb = f"svf:{supplier_id}:{prod.folder_id}:0:0"

@@ -381,7 +381,11 @@ async def start(message: Message, state: FSMContext):
                     _lines.append(await _fpa(_prod.selling_price or 0))
                     _lines.append(f" {_status}")
                     _text = chr(10).join(_lines)
-                    if getattr(_prod, "show_in_local", False):
+                    if getattr(_prod, "show_in_local", False) and (
+                            "جاهز" in (_prod.category or "")
+                            or str(_prod.external_id or "").startswith("sms-")):
+                        _back_cb = "local_main:sms:0"
+                    elif getattr(_prod, "show_in_local", False):
                         _back_cb = "shop_local"
                     elif _prod.category and _prod.category.strip():
                         _back_cb = f"sv_cat:{_deep[0]}:{_prod.category}"
