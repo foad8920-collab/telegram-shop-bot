@@ -1467,7 +1467,11 @@ async def shop_catalog(request: Request):
         supplier_id = None
     if sort not in ("price_asc", "price_desc", "name"):
         sort = ""
-    if section != "local":
+    if section == "numbers":
+        section = "local"
+        if not category_filter:
+            category_filter = "أرقام تفعيل لجميع التطبيقات"
+    elif section != "local":
         section = ""
     try:
         page = int(request.query_params.get("page") or "1")

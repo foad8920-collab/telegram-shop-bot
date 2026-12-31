@@ -215,7 +215,7 @@ html[data-theme="light"] .lcat-cta{color:#8a6400}
 {% if suppliers %}
 <div class="chips">
   <a class="chip{% if not supplier_filter and not section and not category_filter and not q %} active{% endif %}" href="/shop">كل المنتجات</a>
-  <a class="chip{% if category_filter == 'أرقام تفعيل لجميع التطبيقات' %} active{% endif %}" href="/shop?section=local&category=%D8%A3%D8%B1%D9%82%D8%A7%D9%85%20%D8%AA%D9%81%D8%B9%D9%8A%D9%84%20%D9%84%D8%AC%D9%85%D9%8A%D8%B9%20%D8%A7%D9%84%D8%AA%D8%B7%D8%A8%D9%8A%D9%82%D8%A7%D8%AA">أرقام تفعيل لجميع التطبيقات</a>
+  <a class="chip{% if category_filter == 'أرقام تفعيل لجميع التطبيقات' %} active{% endif %}" href="/shop?section=numbers">أرقام تفعيل لجميع التطبيقات</a>
   {% for s in suppliers %}
   {% if s.is_local %}
   <a class="chip{% if section == 'local' %} active{% endif %}" href="/shop?section=local">{{ s.name }}</a>
@@ -244,7 +244,7 @@ html[data-theme="light"] .lcat-cta{color:#8a6400}
 {% if flat %}
 <section class="group">
   <h2>{% if section == 'local' and category_filter %}{{ category_filter }}{% elif section == 'local' %}الاشتراكات المميزة{% else %}النتائج{% endif %}{% if pagination and not (section == 'local' and local_categories) %} ({{ pagination.total }}){% endif %}</h2>
-  {% if section == 'local' and category_filter %}<p><a class="more" href="/shop?section=local">← رجوع إلى الاشتراكات المميزة</a></p>{% endif %}
+  {% if section == 'local' and category_filter %}<p><a class="more" href="/shop">← رجوع إلى الرئيسية</a></p>{% endif %}
 {% if local_categories %}
 <div class="lcat-grid">
   {% for c in local_categories %}
