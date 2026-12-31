@@ -12266,6 +12266,39 @@ async def shop_settings_ready_delete(request: Request):
     return RedirectResponse("/shop/settings/ready-accounts?saved=1",status_code=303)
 
 
+
+async def shop_settings_ready_edit(request: Request):
+    if not await _is_shop_admin_async(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    acc_id=request.path_params["acc_id"]
+    async with Database().session() as session:
+        await _ready_table(session)
+        if request.method=="POST":
+            form=await request.form()
+            await session.execute(text(
+                "UPDATE ready_accounts SET phone=:p,pin=:pin,price=:price,"
+                "cost=:cost,note=:note WHERE id=:i"),
+                {"p":re.sub(r"[^0-9+]","",(form.get("phone") or "").strip()),
+                 "pin":(form.get("pin") or "").strip(),
+                 "price":(form.get("price") or "").strip() or None,
+                 "cost":(form.get("cost") or "").strip() or None,
+                 "note":(form.get("note") or "").strip() or None,"i":acc_id})
+            await session.commit()
+            return RedirectResponse("/shop/settings/ready-accounts?saved=1",status_code=303)
+        r=(await session.execute(text(
+            "SELECT id,app,phone,email,pin,status,price,note,cost "
+            "FROM ready_accounts WHERE id=:i"),{"i":acc_id})).first()
+        await session.commit()
+    if not r:
+        return RedirectResponse("/shop/settings/ready-accounts",status_code=303)
+    account={"id":r[0],"app_label":_READY_APPS.get(r[1],(r[1],))[0],
+             "phone":r[2],"email":r[3],"pin":r[4],"price":r[6] or "",
+             "note":r[7] or "","cost":r[8] or ""}
+    return templates.TemplateResponse(request,
+        "shop/settings_ready_account_edit.html",
+        {"auth":_shop_auth(request),"a":account,
+         "yer_rate":str((await get_currency_rates()).get("usd_to_yer") or 535)})
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/robots.txt", shop_robots, methods=["GET", "HEAD"]),
@@ -12386,6 +12419,7 @@ shop_routes = [
     Route("/shop/settings/ready-accounts/create", shop_settings_ready_create, methods=["POST"]),
     Route("/shop/settings/ready-accounts/{acc_id:int}/status", shop_settings_ready_status, methods=["POST"]),
     Route("/shop/settings/ready-accounts/{acc_id:int}/delete", shop_settings_ready_delete, methods=["POST"]),
+    Route("/shop/settings/ready-accounts/{acc_id:int}/edit", shop_settings_ready_edit, methods=["GET", "POST"]),
     Route("/shop/settings/transfer/data", shop_settings_transfer_data, methods=["GET"]),
     Route("/shop/settings/visibility/tree", shop_settings_visibility_tree, methods=["GET"]),
     Route("/shop/settings/visibility/products", shop_settings_visibility_products, methods=["GET"]),

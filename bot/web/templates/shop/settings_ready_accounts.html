@@ -65,6 +65,9 @@
 <div class="ra-meta">PIN: <span dir="ltr">{{ a.pin }}</span> · الحالة: {{ a.status_label }}{% if a.cost %} · التكلفة ${{ a.cost }}{% endif %}{% if a.price %} · البيع ${{ a.price }}{% endif %}</div>
 {% if a.note %}<div class="ra-meta">{{ a.note }}</div>{% endif %}
 <div class="ra-actions">
+<form method="get" action="/shop/settings/ready-accounts/{{ a.id }}/edit">
+<button type="submit">✏️ تعديل</button>
+</form>
 <form method="post" action="/shop/settings/ready-accounts/{{ a.id }}/status">
 <input type="hidden" name="status" value="ready"><button type="submit">✅ جاهز للبيع</button>
 </form>

@@ -1,0 +1,43 @@
+{% extends "shop/base.html" %}
+{% block content %}
+<style>
+.ra-wrap{max-width:760px;margin:0 auto;padding:12px}
+.ra-card{background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:14px}
+.ra-form label{display:block;margin:10px 0 6px;color:var(--muted);font-size:14px}
+.ra-form input{width:100%;padding:12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:16px;min-height:48px;box-sizing:border-box}
+[data-theme="light"] .ra-form input{background:#fff}
+.ra-btn{min-height:48px;padding:10px 18px;border-radius:10px;border:1px solid #f5c542;background:#f5c542;color:#1a1405;font-weight:700;font-size:16px;cursor:pointer;width:100%;margin-top:14px}
+.ra-meta{color:var(--muted);font-size:14px;margin-top:4px}
+.ra-back{display:inline-block;margin-bottom:12px;color:var(--text)}
+</style>
+<div class="ra-wrap">
+<a class="ra-back" href="/shop/settings/ready-accounts">← رجوع للحسابات الجاهزة</a>
+<div class="ra-card">
+<h2>✏️ تعديل حساب {{ a.app_label }}</h2>
+<p class="ra-meta">البريد: <span dir="ltr">{{ a.email }}</span></p>
+<form class="ra-form" method="post">
+<label>رقم الهاتف</label>
+<input type="tel" name="phone" value="{{ a.phone }}" dir="ltr" required>
+<label>رمز PIN</label>
+<input type="text" name="pin" value="{{ a.pin }}" dir="ltr" required>
+<label>التكلفة بالدولار</label>
+<input type="text" name="cost" id="costField" value="{{ a.cost }}" dir="ltr" oninput="yerHint('costField','costYer')">
+<div class="ra-meta" id="costYer"></div>
+<label>سعر البيع بالدولار</label>
+<input type="text" name="price" id="priceField" value="{{ a.price }}" dir="ltr" oninput="yerHint('priceField','priceYer')">
+<div class="ra-meta" id="priceYer"></div>
+<label>ملاحظة</label>
+<input type="text" name="note" value="{{ a.note }}">
+<button class="ra-btn" type="submit">حفظ التعديل</button>
+</form>
+</div>
+</div>
+<script>
+var YER_RATE={{ yer_rate }};
+function yerHint(field,out){
+ var v=parseFloat(document.getElementById(field).value);
+ document.getElementById(out).textContent=isNaN(v)?'':'≈ '+Math.round(v*YER_RATE).toLocaleString('en')+' ريال يمني';
+}
+yerHint('costField','costYer');yerHint('priceField','priceYer');
+</script>
+{% endblock %}
