@@ -5821,6 +5821,8 @@ async def shop_buy_supplier(request: Request):
         supplier_note = "<b>اشترِ المنتج من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
     if str(product_external_id or "").startswith("sms-"):
         supplier_note = "<b>رقم تفعيل: اضغط شراء من المورد الآن، فيصل الرقم للعميل مع زرّي جلب الكود والإلغاء تلقائياً.</b>"
+    if str(product_external_id or "").startswith(("wa-ready-", "tg-")):
+        supplier_note = "<b>رقم جاهز: اضغط شراء من المورد الآن، فيصل الرقم للعميل مباشرة مع التعليمات وزر جلب الكود، وزر الإلغاء عندك أنت فقط.</b>"
     admin_text = "\n".join([
         f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
         "====================",
@@ -5844,10 +5846,12 @@ async def shop_buy_supplier(request: Request):
         if _is_botrise_autobuy(supplier_id, product_external_id):
             rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
+        if str(product_external_id or "").startswith(("sms-", "wa-ready-", "tg-")):
+            bot_handle = ""
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
-        if not str(product_external_id or "").startswith(("smm-", "sms-")):
-            if not str(product_external_id or "").startswith(("smm-", "sms-")):
+        if not str(product_external_id or "").startswith(("smm-", "sms-", "wa-ready-", "tg-")):
+            if not str(product_external_id or "").startswith(("smm-", "sms-", "wa-ready-", "tg-")):
                 rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -6296,6 +6300,8 @@ async def shop_buy_supplier_txid(request: Request):
         supplier_note = "<b>اشترِ المنتج من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
     if str(product_external_id or "").startswith("sms-"):
         supplier_note = "<b>رقم تفعيل: اضغط شراء من المورد الآن، فيصل الرقم للعميل مع زرّي جلب الكود والإلغاء تلقائياً.</b>"
+    if str(product_external_id or "").startswith(("wa-ready-", "tg-")):
+        supplier_note = "<b>رقم جاهز: اضغط شراء من المورد الآن، فيصل الرقم للعميل مباشرة مع التعليمات وزر جلب الكود، وزر الإلغاء عندك أنت فقط.</b>"
     admin_text = "\n".join([
         f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
         "====================",
@@ -6319,10 +6325,12 @@ async def shop_buy_supplier_txid(request: Request):
         if _is_botrise_autobuy(supplier_id, product_external_id):
             rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
+        if str(product_external_id or "").startswith(("sms-", "wa-ready-", "tg-")):
+            bot_handle = ""
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
-        if not str(product_external_id or "").startswith(("smm-", "sms-")):
-            if not str(product_external_id or "").startswith(("smm-", "sms-")):
+        if not str(product_external_id or "").startswith(("smm-", "sms-", "wa-ready-", "tg-")):
+            if not str(product_external_id or "").startswith(("smm-", "sms-", "wa-ready-", "tg-")):
                 rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -6703,6 +6711,8 @@ async def shop_buy_supplier_photo(request: Request):
         supplier_note = "<b>اشترِ المنتج من بوت المورد في تيليجرام كمستخدم عادي، ثم أرسل الاشتراك للعميل من هنا.</b>"
     if str(product_external_id or "").startswith("sms-"):
         supplier_note = "<b>رقم تفعيل: اضغط شراء من المورد الآن، فيصل الرقم للعميل مع زرّي جلب الكود والإلغاء تلقائياً.</b>"
+    if str(product_external_id or "").startswith(("wa-ready-", "tg-")):
+        supplier_note = "<b>رقم جاهز: اضغط شراء من المورد الآن، فيصل الرقم للعميل مباشرة مع التعليمات وزر جلب الكود، وزر الإلغاء عندك أنت فقط.</b>"
     admin_text = "\n".join([
         f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
         "====================",
@@ -6726,10 +6736,12 @@ async def shop_buy_supplier_photo(request: Request):
         if _is_botrise_autobuy(supplier_id, product_external_id):
             rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
         bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
+        if str(product_external_id or "").startswith(("sms-", "wa-ready-", "tg-")):
+            bot_handle = ""
         if bot_handle:
             rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"), style="primary")])
-        if not str(product_external_id or "").startswith(("smm-", "sms-")):
-            if not str(product_external_id or "").startswith(("smm-", "sms-")):
+        if not str(product_external_id or "").startswith(("smm-", "sms-", "wa-ready-", "tg-")):
+            if not str(product_external_id or "").startswith(("smm-", "sms-", "wa-ready-", "tg-")):
                 rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}", style="success")])
         rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}", style="danger")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -6741,9 +6753,11 @@ async def shop_buy_supplier_photo(request: Request):
             if _is_botrise_autobuy(supplier_id, product_external_id):
                 rows.append([InlineKeyboardButton(text="🛒 شراء من المورد الآن", callback_data=f"sb_autobuy:{order_id}", style="primary")])
             bot_handle = _SUPPLIER_TELEGRAM_BOTS.get(supplier_id, "")
+            if str(product_external_id or "").startswith(("sms-", "wa-ready-", "tg-")):
+                bot_handle = ""
             if bot_handle:
                 rows.append([InlineKeyboardButton(text=f"فتح بوت {supplier_internal_name} في تيليجرام", url=(f"https://t.me/{bot_handle}?start={_supplier_start_param(supplier_id, product_external_id)}" if _supplier_start_param(supplier_id, product_external_id) else f"https://t.me/{bot_handle}"))])
-            if not str(product_external_id or "").startswith(("smm-", "sms-")):
+            if not str(product_external_id or "").startswith(("smm-", "sms-", "wa-ready-", "tg-")):
                 rows.append([InlineKeyboardButton(text="📤 إرسال الاشتراك للعميل", callback_data=f"sb_send_content:{order_id}")])
             rows.append([InlineKeyboardButton(text="❌ رفض الطلب", callback_data=f"sb_reject:{order_id}")])
             keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -6961,16 +6975,21 @@ async def shop_order_smm_refresh(request: Request):
 
 
 def _sms_order_info(order, product):
-    """v301: customer SMS number state for the orders page."""
-    if product is None or not str(
-            product.external_id or "").startswith("sms-"):
+    """v301: customer SMS number state for the orders page.
+    Ready numbers (wa-ready/tg) show the same box, code only."""
+    _ext = str(getattr(product, "external_id", "") or "") \
+        if product is not None else ""
+    if product is None or not _ext.startswith(
+            ("sms-", "wa-ready-", "tg-")):
         return None
+    _ready = _ext.startswith(("wa-ready-", "tg-"))
     rd = order.response_data if isinstance(
         order.response_data, dict) else {}
     state = dict(rd.get("sms") or rd.get("hero") or {})
     if not state:
         return {"state": "pending", "phone": "", "code": "",
-                "wa": False}
+                "wa": _ext.startswith("wa-ready-"),
+                "ready": _ready}
     service = str(state.get("service") or "").strip().lower()
     if not service:
         parts = str(product.external_id or "").split("-")
@@ -6990,7 +7009,9 @@ def _sms_order_info(order, product):
         "state": str(state.get("state") or "waiting"),
         "phone": str(state.get("phone") or ""),
         "code": str(state.get("code") or ""),
-        "wa": service in ("wa", "whatsapp"),
+        "wa": service in ("wa", "whatsapp")
+        or _ext.startswith("wa-ready-"),
+        "ready": _ready,
         "replace_wait": wait,
     }
 
@@ -7014,11 +7035,20 @@ async def _sms_order_action(request, action):
                 status_code=404)
         product = await session.get(SupplierProduct, order.product_id)
         supplier = await session.get(Supplier, order.supplier_id)
-        if not (product is not None and str(
-                product.external_id or "").startswith("sms-")):
+        _ext = str(getattr(product, "external_id", "") or "") \
+            if product is not None else ""
+        if not (product is not None and _ext.startswith(
+                ("sms-", "wa-ready-", "tg-"))):
             return JSONResponse(
                 {"ok": False, "error": "لا يوجد رقم لهذا الطلب."},
                 status_code=400)
+        if action in ("cancel", "replace") and _ext.startswith(
+                ("wa-ready-", "tg-")):
+            # Ready numbers: cancel is the admin's button only.
+            return JSONResponse({
+                "ok": True, "result": "idle",
+                "message": "إلغاء الرقم الجاهز عند المشرف فقط، "
+                           "تواصل مع الدعم الفني."})
         rd = order.response_data if isinstance(
             order.response_data, dict) else {}
         hero = dict(rd.get("hero") or {})
@@ -7031,7 +7061,8 @@ async def _sms_order_action(request, action):
             decision = await check_hero_order(_shop_bot, order_id)
         else:
             from bot.misc.services.sms_progress import check_sms_order
-            decision = await check_sms_order(_shop_bot, order_id)
+            decision = await check_sms_order(
+                _shop_bot, order_id, by_customer=True)
         messages = {
             "deliver": "وصل الكود ✅ تجده في بطاقة الطلب.",
             "wait": "الكود لم يصل بعد. أدخل الرقم في التطبيق واطلب "

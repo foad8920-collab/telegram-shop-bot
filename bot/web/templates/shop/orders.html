@@ -126,12 +126,12 @@
     {% else %}
     <p>أدخل الرقم في التطبيق الآن واطلب الكود، وسيظهر هنا فور وصوله. بمجرد وصول الكود يكتمل الشراء ويُخصم المبلغ، وأي حظر للرقم بعد ذلك خارج ضماننا.</p>
     {% endif %}
-    <p>إن لم يصل الكود خلال 20 دقيقة يُعاد مبلغك كاملاً لرصيدك تلقائياً 💙 ويمكنك الإلغاء قبل وصول الكود.</p>
-    <p>⚠️ إن قال التطبيق إن الكود أُرسل إلى جهاز آخر، فالرقم مسجل به حساب من قبل ولن يصل الكود برسالة؛ اضغط «استبدال الرقم» فوراً بلا أي مبلغ إضافي، وتبدأ مهلة 20 دقيقة جديدة.</p>
+    <p>إن لم يصل الكود خلال 20 دقيقة يُعاد مبلغك كاملاً لرصيدك تلقائياً 💙{% if not o.sms.ready %} ويمكنك الإلغاء قبل وصول الكود.{% endif %}</p>
+    {% if not o.sms.ready %}<p>⚠️ إن قال التطبيق إن الكود أُرسل إلى جهاز آخر، فالرقم مسجل به حساب من قبل ولن يصل الكود برسالة؛ اضغط «استبدال الرقم» فوراً بلا أي مبلغ إضافي، وتبدأ مهلة 20 دقيقة جديدة.</p>{% endif %}
     <p class="sms-actions">
       <button type="button" class="btn sms-code">📩 جلب الكود</button>
-      <button type="button" class="btn ghost sms-replace" data-wait="{{ o.sms.replace_wait or 0 }}"{% if o.sms.replace_wait %} disabled{% endif %}>🔄 استبدال الرقم{% if o.sms.replace_wait %} (بعد {{ o.sms.replace_wait }} ثانية){% endif %}</button>
-      <button type="button" class="btn ghost sms-cancel" data-wait="{{ o.sms.replace_wait or 0 }}"{% if o.sms.replace_wait %} disabled{% endif %}>❌ إلغاء الرقم{% if o.sms.replace_wait %} (بعد {{ o.sms.replace_wait }} ثانية){% endif %}</button>
+      {% if not o.sms.ready %}<button type="button" class="btn ghost sms-replace" data-wait="{{ o.sms.replace_wait or 0 }}"{% if o.sms.replace_wait %} disabled{% endif %}>🔄 استبدال الرقم{% if o.sms.replace_wait %} (بعد {{ o.sms.replace_wait }} ثانية){% endif %}</button>
+      <button type="button" class="btn ghost sms-cancel" data-wait="{{ o.sms.replace_wait or 0 }}"{% if o.sms.replace_wait %} disabled{% endif %}>❌ إلغاء الرقم{% if o.sms.replace_wait %} (بعد {{ o.sms.replace_wait }} ثانية){% endif %}</button>{% endif %}
     </p>
     <p class="sms-msg" hidden></p>
     {% elif o.sms.state == "delivered" %}

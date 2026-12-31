@@ -1572,14 +1572,54 @@ def _sms_customer_markup(order_id, phone=""):
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _sms_customer_text(order_id, phone, service) -> str:
+_TG_INSTRUCTIONS = NL.join([
+    "أدخل الرقم في تيليجرام واطلب الكود، ثم اضغط «جلب الكود» "
+    "أسفل الرسالة، وغيّر الحماية فوراً بعد التفعيل.",
+    "",
+    "<b>تعليمات حماية الحساب:</b>",
+    "1️⃣ فعّل التحقق بخطوتين في تيليجرام فور التفعيل.",
+    "2️⃣ غيّر كلمة سر التحقق بخطوتين والبريد المرتبط إن وجد.",
+    "3️⃣ لا تراسل منه بكثافة في البداية حتى لا يُحظر.",
+])
+
+
+def _ready_customer_markup(order_id, phone=""):
+    """Ready number: copy + get-code only. No cancel/replace for
+    the customer; cancel is the admin's button only."""
+    rows = []
+    if phone:
+        rows.append([InlineKeyboardButton(
+            text="📋 نسخ الرقم",
+            copy_text=CopyTextButton(text=str(phone)))])
+    rows.append([InlineKeyboardButton(
+        text="📩 جلب الكود",
+        callback_data=f"sb_sms_code:{order_id}", style="primary")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _sms_customer_text(order_id, phone, service, ready=False) -> str:
     wa = str(service or "").strip().lower() in (
         "wa", "whatsapp", "واتساب")
+    tg = str(service or "").strip().lower() in (
+        "tg", "telegram", "تيليجرام")
+    instructions = (_WA_INSTRUCTIONS if wa else
+                    _TG_INSTRUCTIONS if tg else
+                    _GENERIC_INSTRUCTIONS)
+    if ready:
+        return NL.join([
+            f"📱 <b>رقمك الجاهز لطلبك #{order_id}</b>",
+            f"الرقم: <code>{html.escape(str(phone))}</code>",
+            "",
+            instructions,
+            "",
+            "إن لم يصل الكود خلال 20 دقيقة يُعاد مبلغك كاملاً "
+            "لرصيدك تلقائياً 💙",
+        ])
     return NL.join([
         f"📱 <b>رقم التفعيل لطلبك #{order_id} جاهز</b>",
         f"الرقم: <code>{html.escape(str(phone))}</code>",
         "",
-        _WA_INSTRUCTIONS if wa else _GENERIC_INSTRUCTIONS,
+        instructions,
         "",
         "إن لم يصل الكود خلال 20 دقيقة يُعاد مبلغك كاملاً "
         "لرصيدك تلقائياً 💙 ويمكنك الإلغاء قبل وصول الكود "
@@ -2006,23 +2046,91 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
             except Exception:
                 logger.exception("hero number notify failed %s", order_id)
     if plan.get("section") in ("wa-ready", "tg") and ok:
+        # Ready = activation flow exactly, except cancel is the
+        # admin's button only: state in response_data["sms"] so
+        # the same poller delivers the code / refunds on timeout,
+        # the customer gets number+instructions+get-code now.
+        _section = plan["section"]
+        _service = "wa" if _section == "wa-ready" else "tg"
         _phone = _sms_phone_from(data, delivery)
+        if not _phone:
+            # Number may only appear on the status call.
+            try:
+                _url, _lbl = _autobuy_status_request(
+                    _section, external_id, supplier.api_url)
+                if _url and supplier.api_key:
+                    _timeout = aiohttp.ClientTimeout(total=30)
+                    _headers = {
+                        "Authorization":
+                            f"Bearer {supplier.api_key}",
+                        "Accept": "application/json"}
+                    async with aiohttp.ClientSession(
+                            timeout=_timeout) as _http:
+                        async with _http.get(
+                                _url, headers=_headers) as _resp:
+                            _sdata = await _resp.json(
+                                content_type=None)
+                    _phone = _sms_phone_from(
+                        _sdata, _autobuy_delivery_text(_sdata))
+            except Exception:
+                logger.exception(
+                    "ready phone status fetch failed %s", order_id)
+        try:
+            async with Database().session() as session:
+                fresh = await session.get(SupplierOrder, order_id)
+                if fresh is not None:
+                    saved = dict(fresh.response_data) if isinstance(
+                        fresh.response_data, dict) else {}
+                    saved["sms"] = {
+                        "external_id": str(external_id),
+                        "phone": _phone,
+                        "service": _service,
+                        "section": _section,
+                        "bought_at": datetime.now(
+                            timezone.utc).isoformat(),
+                        "state": "waiting",
+                        "admin_chat_id": call.message.chat.id,
+                        "admin_message_id": call.message.message_id,
+                    }
+                    fresh.response_data = saved
+                    fresh.status = "processing"
+                    await session.commit()
+        except Exception:
+            logger.exception("ready state save failed %s", order_id)
         if int(order.user_id or 0) > 0 and _phone:
             try:
-                await call.bot.send_message(
+                _cmsg = await call.bot.send_message(
                     order.user_id,
-                    _sms_customer_text(order_id, _phone, "wa"),
+                    _sms_customer_text(
+                        order_id, _phone, _service, ready=True),
                     parse_mode="HTML",
-                    reply_markup=InlineKeyboardMarkup(
-                        inline_keyboard=[[
-                            InlineKeyboardButton(
-                                text="📩 جلب الكود",
-                                callback_data=(
-                                    f"sb_sms_code:{order_id}"),
-                                style="primary")]]))
+                    reply_markup=_ready_customer_markup(
+                        order_id, _phone))
+                async with Database().session() as session:
+                    fresh = await session.get(SupplierOrder, order_id)
+                    if fresh is not None:
+                        saved = dict(fresh.response_data) \
+                            if isinstance(fresh.response_data,
+                                          dict) else {}
+                        _sms_saved = dict(saved.get("sms") or {})
+                        _sms_saved["customer_chat_id"] = _cmsg.chat.id
+                        _sms_saved["customer_message_id"] = \
+                            _cmsg.message_id
+                        saved["sms"] = _sms_saved
+                        fresh.response_data = saved
+                        await session.commit()
             except Exception:
                 logger.exception("ready number notify failed %s",
                                  order_id)
+        elif not _phone:
+            try:
+                await call.message.answer(
+                    f"⚠️ الرقم الجاهز للطلب #{order_id} لم يظهر "
+                    "عند المورد بعد؛ المتابعة التلقائية سترسله "
+                    "للعميل فور ظهوره، والكود يصله تلقائياً.",
+                    parse_mode="HTML")
+            except Exception:
+                pass
     if plan["endpoint"] == "sms" and ok:
         # v300: Bot Rise number -> sms_progress poller delivers the
         # code / auto-refunds; customer gets number + buttons now.
@@ -2195,6 +2303,56 @@ async def supplier_autobuy_status(call: CallbackQuery) -> None:
             f"السبب: {html.escape(error_text)}"]),
             reply_markup=_autobuy_result_markup(order_id, section))
         return
+    if section in ("wa-ready", "tg"):
+        # Legacy ready order (bought before the ready state):
+        # backfill it and run one check only. The number is NOT
+        # sent to the customer from here (user rule 2026-12-31:
+        # old orders like #106/#107 were already refunded by
+        # the supplier); a refunded/cancelled supplier status
+        # cancels our order and refunds the customer instead.
+        _rd1 = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        _sms1 = dict(_rd1.get("sms") or {})
+        _phone1 = (_sms_phone_from(data, _delivery)
+                   or str(_sms1.get("phone") or ""))
+        if _sms1.get("state") not in ("delivered", "refunded",
+                                      "cancelled"):
+            async with Database().session() as session:
+                fresh = await session.get(SupplierOrder, order_id)
+                if fresh is not None:
+                    saved = dict(fresh.response_data) if isinstance(
+                        fresh.response_data, dict) else {}
+                    _cur = dict(saved.get("sms") or {})
+                    _cur.update({
+                        "external_id": str(order.external_order_id),
+                        "phone": _phone1,
+                        "service": ("wa" if section == "wa-ready"
+                                    else "tg"),
+                        "section": section,
+                        "state": _cur.get("state") or "waiting",
+                    })
+                    _cur.setdefault(
+                        "bought_at",
+                        datetime.now(timezone.utc).isoformat())
+                    _cur.setdefault("admin_chat_id",
+                                    call.message.chat.id)
+                    _cur.setdefault("admin_message_id",
+                                    call.message.message_id)
+                    saved["sms"] = _cur
+                    fresh.response_data = saved
+                    if fresh.status == "pending":
+                        fresh.status = "processing"
+                    await session.commit()
+                    _sms1 = _cur
+            # One immediate check: refunded at the supplier ->
+            # cancel here + refund the customer; code -> deliver.
+            try:
+                from bot.misc.services.sms_progress import \
+                    check_sms_order as _check_ready
+                await _check_ready(call.bot, order_id)
+            except Exception:
+                logger.exception(
+                    "legacy ready check failed %s", order_id)
     if section == "smm":
         from bot.misc.services.smm_progress import (
             edit_live_progress, refresh_smm_progress)
@@ -2232,9 +2390,51 @@ async def supplier_autobuy_cancel_number(call: CallbackQuery) -> None:
     if order is None or product is None or supplier is None:
         await call.answer("الطلب غير موجود.", show_alert=True)
         return
-    if _autobuy_section(product.external_id) != "sms" or \
+    _section = _autobuy_section(product.external_id)
+    if _section not in ("sms", "wa-ready", "tg") or \
             not order.external_order_id:
-        await call.answer("لا يوجد رقم SMS مشترى لهذا الطلب.", show_alert=True)
+        await call.answer("لا يوجد رقم مشترى لهذا الطلب.", show_alert=True)
+        return
+    if _section in ("wa-ready", "tg"):
+        # Ready cancel = admin only, same refund path as
+        # activation. Legacy orders bought before the ready
+        # state existed get it backfilled from the purchase.
+        _rd0 = order.response_data if isinstance(
+            order.response_data, dict) else {}
+        if not (_rd0.get("sms") or {}).get("external_id"):
+            _phone0 = _sms_phone_from(
+                _rd0.get("purchase") or {},
+                _autobuy_delivery_text(_rd0.get("purchase") or {}))
+            async with Database().session() as session:
+                fresh = await session.get(SupplierOrder, order_id)
+                if fresh is not None:
+                    saved = dict(fresh.response_data) if isinstance(
+                        fresh.response_data, dict) else {}
+                    saved["sms"] = {
+                        "external_id": str(order.external_order_id),
+                        "phone": _phone0,
+                        "service": ("wa" if _section == "wa-ready"
+                                    else "tg"),
+                        "section": _section,
+                        "bought_at": datetime.now(
+                            timezone.utc).isoformat(),
+                        "state": "waiting",
+                        "admin_chat_id": call.message.chat.id,
+                        "admin_message_id": call.message.message_id,
+                    }
+                    fresh.response_data = saved
+                    if fresh.status == "pending":
+                        fresh.status = "processing"
+                    await session.commit()
+        from bot.misc.services.sms_progress import cancel_sms_order
+        _result = await cancel_sms_order(
+            call.bot, order_id, by_customer=False)
+        await call.message.answer(
+            f"إلغاء الرقم الجاهز للطلب #{order_id}: "
+            + ("أُلغي وأُعيد مبلغ العميل كاملاً."
+               if _result == "refunded" else
+               "هذا الطلب انتهى أو لا رقم قيد الانتظار له."),
+            parse_mode="HTML")
         return
     # v244: HeroSMS cancel + full customer refund.
     from bot.misc.services.hero_sms import (
@@ -2394,7 +2594,8 @@ async def customer_sms_code(call: CallbackQuery) -> None:
                 "أو راجع الدعم الفني.")
             return
         from bot.misc.services.sms_progress import check_sms_order
-        decision = await check_sms_order(call.bot, order.id)
+        decision = await check_sms_order(
+            call.bot, order.id, by_customer=True)
     if decision == "wait" and not is_hero:
         # v308: customer sees the live order state, like admin.
         from bot.misc.services.sms_progress import sms_status_detail

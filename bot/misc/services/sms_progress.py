@@ -59,6 +59,47 @@ def _admin_ids():
         return []
 
 
+READY_SECTIONS = ("wa-ready", "tg")
+
+
+def _ready_section(sms: dict) -> str:
+    section = str((sms or {}).get("section") or "")
+    return section if section in READY_SECTIONS else ""
+
+
+def _v2_url(supplier_api_url) -> str:
+    url = str(supplier_api_url or "").strip()
+    if "/Ayma/" in url:
+        return url.split("/Ayma/")[0] + "/Ayma/api/v2/index.php"
+    return url.split("?")[0]
+
+
+def _status_params(sms: dict) -> dict:
+    section = _ready_section(sms)
+    if section == "wa-ready":
+        return {"action": "store_order_status",
+                "order_id": str(sms["external_id"])}
+    if section == "tg":
+        return {"action": "tg_account_code",
+                "order_id": str(sms["external_id"])}
+    return {"action": "getStatus", "id": str(sms["external_id"])}
+
+
+def _phone_from_status(data) -> str:
+    if isinstance(data, dict):
+        for key in ("number", "phone", "phoneNumber"):
+            value = str(data.get(key) or "").strip()
+            if value:
+                return value
+        for nest_key in ("data", "order", "activation", "result"):
+            nested = data.get(nest_key)
+            if isinstance(nested, dict):
+                value = _phone_from_status(nested)
+                if value:
+                    return value
+    return ""
+
+
 def _sms_url(supplier_api_url) -> str:
     url = str(supplier_api_url or "").strip()
     if "/Ayma/" in url:
@@ -112,7 +153,8 @@ def parse_sms_status(data):
     if any(w in status for w in _CANCEL_WORDS):
         return "cancelled", ""
     if status in ("pending", "waiting", "active", "processing",
-                  "in_progress", "new"):
+                  "in_progress", "new", "awaiting_code",
+                  "awaiting", "code_pending"):
         return "waiting", ""
     ok = data.get("success")
     if ok is None:
@@ -216,9 +258,8 @@ async def fetch_code_again(bot, order_id) -> str:
         return ""
     try:
         data = await _supplier_call(
-            supplier, "get",
-            params={"action": "getStatus",
-                    "id": str(sms["external_id"])})
+            supplier, "get", ready=bool(_ready_section(sms)),
+            params=_status_params(sms))
     except Exception:
         logger.exception("sms code re-request failed %s", order_id)
         return ""
@@ -267,16 +308,15 @@ async def sms_status_detail(order_id) -> dict:
         return {}
     try:
         data = await _supplier_call(
-            supplier, "get",
-            params={"action": "getStatus",
-                    "id": str(sms["external_id"])})
+            supplier, "get", ready=bool(_ready_section(sms)),
+            params=_status_params(sms))
     except Exception:
         logger.exception("sms status detail failed %s", order_id)
         return {}
     if not isinstance(data, dict):
         return {}
     return {
-        "phone": str(data.get("number") or phone),
+        "phone": _phone_from_status(data) or phone,
         "status": str(data.get("status") or ""),
         "elapsed": data.get("elapsed"),
         "expires_in": data.get("expires_in"),
@@ -322,7 +362,8 @@ async def _supplier_call(supplier, method, **kw):
     timeout = aiohttp.ClientTimeout(total=60)
     headers = {"Authorization": f"Bearer {supplier.api_key}",
                "Accept": "application/json"}
-    url = _sms_url(supplier.api_url)
+    url = (_v2_url(supplier.api_url) if kw.get("ready")
+           else _sms_url(supplier.api_url))
     async with aiohttp.ClientSession(timeout=timeout) as http:
         if method == "get":
             async with http.get(url, params=kw.get("params"),
@@ -385,7 +426,7 @@ async def cancel_sms_at_supplier(supplier, external_id) -> bool:
     return False
 
 
-async def check_sms_order(bot, order_id) -> str:
+async def check_sms_order(bot, order_id, by_customer=False) -> str:
     """One poll for one order. Returns decision taken:
     deliver|wait|refund_timeout|refund_cancel|idle|missing."""
     async with Database().session() as session:
@@ -403,11 +444,11 @@ async def check_sms_order(bot, order_id) -> str:
     if supplier is None or not supplier.api_key:
         return "idle"
     state, code = "unknown", ""
+    data = None
     try:
         data = await _supplier_call(
-            supplier, "get",
-            params={"action": "getStatus",
-                    "id": str(sms["external_id"])})
+            supplier, "get", ready=bool(_ready_section(sms)),
+            params=_status_params(sms))
         logger.info("sms status order=%s keys=%s status=%s",
                     order_id,
                     list(data.keys()) if isinstance(data, dict)
@@ -418,6 +459,58 @@ async def check_sms_order(bot, order_id) -> str:
     except Exception:
         logger.exception("sms status failed order=%s", order_id)
         state = "waiting"
+    # Ready number whose phone was missing at purchase time:
+    # as soon as the supplier shows it, the customer gets the
+    # same number+instructions+get-code message as activation.
+    if _ready_section(sms) and not phone:
+        _found_phone = _phone_from_status(data) \
+            if isinstance(data, dict) else ""
+        if _found_phone:
+            phone = _found_phone
+            async with Database().session() as session:
+                fresh = await session.get(SupplierOrder, order_id)
+                if fresh is not None:
+                    rd = dict(fresh.response_data) if isinstance(
+                        fresh.response_data, dict) else {}
+                    sms2 = dict(rd.get("sms") or {})
+                    sms2["phone"] = phone
+                    rd["sms"] = sms2
+                    fresh.response_data = rd
+                    await session.commit()
+                    sms = sms2
+            if bot is not None and int(user_id or 0) > 0 and \
+                    not sms.get("customer_message_id"):
+                try:
+                    from bot.handlers.user.supplier_buy_admin import (
+                        _ready_customer_markup, _sms_customer_text)
+                    _sent = await bot.send_message(
+                        int(user_id),
+                        _sms_customer_text(
+                            order_id, phone,
+                            sms.get("service"), ready=True),
+                        parse_mode="HTML",
+                        reply_markup=_ready_customer_markup(
+                            order_id, phone))
+                    async with Database().session() as session:
+                        fresh = await session.get(
+                            SupplierOrder, order_id)
+                        if fresh is not None:
+                            rd = dict(fresh.response_data) \
+                                if isinstance(
+                                    fresh.response_data,
+                                    dict) else {}
+                            sms2 = dict(rd.get("sms") or {})
+                            sms2["customer_chat_id"] = _sent.chat.id
+                            sms2["customer_message_id"] = \
+                                _sent.message_id
+                            rd["sms"] = sms2
+                            fresh.response_data = rd
+                            await session.commit()
+                            sms = sms2
+                except Exception:
+                    logger.exception(
+                        "ready number late notify failed %s",
+                        order_id)
     elapsed = _elapsed(sms)
     if state == "code" and code:
         decision = "deliver"
@@ -476,9 +569,14 @@ async def check_sms_order(bot, order_id) -> str:
                 try:
                     await bot.send_message(
                         admin_id,
-                        f"📩 كود رقم الطلب #{order_id}: "
-                        f"<code>{html.escape(code)}</code> "
-                        f"(الرقم {html.escape(phone)}) — سُلّم للعميل.",
+                        (f"📩 جلب العميل كود رقم الطلب #{order_id} "
+                         f"وفُعّل اشتراكه ✅ الكود: "
+                         f"<code>{html.escape(code)}</code> "
+                         f"(الرقم {html.escape(phone)})"
+                         if by_customer else
+                         f"📩 كود رقم الطلب #{order_id}: "
+                         f"<code>{html.escape(code)}</code> "
+                         f"(الرقم {html.escape(phone)}) — سُلّم للعميل."),
                         parse_mode="HTML")
                 except Exception:
                     pass
@@ -489,11 +587,29 @@ async def check_sms_order(bot, order_id) -> str:
     # stays waiting, poller retries the supplier cancel every
     # cycle, refund lands only after confirmation.
     _supplier_cancelled = False
-    try:
-        _supplier_cancelled = await cancel_sms_at_supplier(
-            supplier, sms["external_id"])
-    except Exception:
-        logger.exception("sms cancel on refund failed %s", order_id)
+    if _ready_section(sms):
+        # Ready orders have no documented supplier cancel call;
+        # refund the customer exactly like activation and let the
+        # admin recover the supplier cost with the supplier.
+        _supplier_cancelled = True
+        if bot is not None:
+            for admin_id in _admin_ids():
+                try:
+                    await bot.send_message(
+                        admin_id,
+                        f"⚠️ رقم جاهز للطلب #{order_id} انتهى دون "
+                        "كود وأُعيد مال العميل كاملاً. لا إلغاء "
+                        "موثق عند المورد للجاهز، فاسترد تكلفته "
+                        "منه يدوياً إن أمكن.",
+                        parse_mode="HTML")
+                except Exception:
+                    pass
+    else:
+        try:
+            _supplier_cancelled = await cancel_sms_at_supplier(
+                supplier, sms["external_id"])
+        except Exception:
+            logger.exception("sms cancel on refund failed %s", order_id)
     reason = ("انتهت مهلة 20 دقيقة دون وصول كود"
               if decision == "refund_timeout"
               else "أُلغي الرقم عند المورد")
@@ -590,12 +706,32 @@ async def cancel_sms_order(bot, order_id, by_customer=True) -> str:
         user_id = order.user_id
     if supplier is None or not supplier.api_key:
         return "idle"
+    if _ready_section(sms) and by_customer:
+        # Ready numbers: cancel is the admin's button only.
+        return "idle"
     confirmed = False
-    try:
-        confirmed = await cancel_sms_at_supplier(
-            supplier, sms["external_id"])
-    except Exception:
-        logger.exception("sms customer cancel failed %s", order_id)
+    if _ready_section(sms):
+        # No documented supplier cancel for ready orders; the
+        # admin cancel refunds the customer in full (cost
+        # recovery with the supplier stays manual, alerted).
+        confirmed = True
+        if bot is not None:
+            for admin_id in _admin_ids():
+                try:
+                    await bot.send_message(
+                        admin_id,
+                        f"⚠️ أُلغي الرقم الجاهز للطلب #{order_id} "
+                        "وأُعيد مال العميل. استرد تكلفة المورد "
+                        "منه يدوياً إن أمكن.",
+                        parse_mode="HTML")
+                except Exception:
+                    pass
+    else:
+        try:
+            confirmed = await cancel_sms_at_supplier(
+                supplier, sms["external_id"])
+        except Exception:
+            logger.exception("sms customer cancel failed %s", order_id)
     if not confirmed:
         if bot is not None:
             for admin_id in _admin_ids():
@@ -639,7 +775,7 @@ async def cancel_sms_order(bot, order_id, by_customer=True) -> str:
             try:
                 await bot.send_message(
                     admin_id,
-                    f"↩️ أُلغي رقم الطلب #{order_id} عند المورد "
+                    f"↩️ أُلغي رقم الطلب #{order_id} "
                     f"وأُعيد ${refunded} لرصيد العميل.",
                     parse_mode="HTML")
             except Exception:
