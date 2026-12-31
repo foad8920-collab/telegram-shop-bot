@@ -2005,6 +2005,24 @@ async def supplier_autobuy_confirm(call: CallbackQuery) -> None:
                         await session.commit()
             except Exception:
                 logger.exception("hero number notify failed %s", order_id)
+    if plan.get("section") in ("wa-ready", "tg") and ok:
+        _phone = _sms_phone_from(data, delivery)
+        if int(order.user_id or 0) > 0 and _phone:
+            try:
+                await call.bot.send_message(
+                    order.user_id,
+                    _sms_customer_text(order_id, _phone, "wa"),
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(
+                        inline_keyboard=[[
+                            InlineKeyboardButton(
+                                text="📩 جلب الكود",
+                                callback_data=(
+                                    f"sb_sms_code:{order_id}"),
+                                style="primary")]]))
+            except Exception:
+                logger.exception("ready number notify failed %s",
+                                 order_id)
     if plan["endpoint"] == "sms" and ok:
         # v300: Bot Rise number -> sms_progress poller delivers the
         # code / auto-refunds; customer gets number + buttons now.
