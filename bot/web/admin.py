@@ -2069,6 +2069,7 @@ class LocalCategoryView(ModelView, model=LocalCategory):
         LocalCategory.id,
         LocalCategory.name,
         LocalCategory.icon,
+        LocalCategory.parent,
         LocalCategory.sort_order,
         LocalCategory.is_active,
     ]
@@ -2078,6 +2079,7 @@ class LocalCategoryView(ModelView, model=LocalCategory):
     column_labels = {
         "name": "اسم الفئة",
         "icon": "الأيقونة (إيموجي)",
+        "parent": "الفئة الرئيسية (فارغ = رئيسية)",
         "color": "اللون",
         "sort_order": "الترتيب",
         "is_active": "مفعّلة",
@@ -2085,13 +2087,27 @@ class LocalCategoryView(ModelView, model=LocalCategory):
     form_columns = [
         LocalCategory.name,
         LocalCategory.icon,
+        LocalCategory.parent,
         LocalCategory.sort_order,
         LocalCategory.is_active,
     ]
 
     async def scaffold_form(self, *args, **kwargs):
         await _ensure_local_categories_table(self.session_maker)
-        return await super().scaffold_form(*args, **kwargs)
+        Form = await super().scaffold_form(*args, **kwargs)
+        async with self.session_maker() as _s:
+            _names = [r[0] for r in (await _s.execute(text(
+                "SELECT name FROM local_categories "
+                "ORDER BY sort_order, name"))).all()]
+        _choices = [("", "فئة رئيسية")] + [
+            (n, n) for n in _names]
+
+        class _CatForm(Form):
+            parent = SelectField(
+                "الفئة الرئيسية", choices=_choices,
+                validators=[WtfOptional()])
+
+        return _CatForm
 
     async def on_model_change(self, data: dict, model: Any,
                               is_created: bool, request: Request) -> None:
