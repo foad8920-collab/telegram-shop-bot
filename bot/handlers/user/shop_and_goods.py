@@ -746,7 +746,7 @@ def _subcats_keyboard(key, cats, page=0):
         rows.append(nav)
     rows.append([InlineKeyboardButton(
         text="🔙 رجوع",
-        callback_data="shop" if key == "sms" else "shop_local",
+        callback_data="local_main:sms:0" if key.startswith("sms") else "shop_local",
         style="primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -837,12 +837,40 @@ async def local_main_handler(call: CallbackQuery):
             "اختر الاشتراك:",
             parse_mode="HTML", reply_markup=kb)
         return
-    name = ("أرقام التفعيل" if key == "sms"
+    name = ("أرقام التفعيل" if key.startswith("sms")
             else "المشاهدات والمتابعين")
+    cats = mains[name]
+    if key == "sms":
+        rows = []
+        for _k, _label in (("sms1", "أرقام تفعيل متنوعة"),
+                           ("sms2", "أرقام حسابات جاهزة")):
+            _n = sum(len(v) for kk, v in cats.items()
+                     if kk.startswith(_label))
+            if _n:
+                rows.append([InlineKeyboardButton(
+                    text=f"📁 {_label} ({_n})",
+                    callback_data=f"local_main:{_k}:0",
+                    style="primary")])
+        rows.append([InlineKeyboardButton(
+            text="🔙 رجوع", callback_data="shop",
+            style="primary")])
+        await call.message.edit_text(
+            "<b>أرقام تفعيل لجميع التطبيقات</b>\nاختر الفئة:",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=rows))
+        return
+    if key in ("sms1", "sms2"):
+        _label = ("أرقام تفعيل متنوعة" if key == "sms1"
+                  else "أرقام حسابات جاهزة")
+        cats = {kk[len(_label) + 3:]: vv
+                for kk, vv in cats.items()
+                if kk.startswith(_label)}
+        name = _label
     await call.message.edit_text(
         f"<b>{name}</b>\nاختر الفئة:",
         parse_mode="HTML",
-        reply_markup=_subcats_keyboard(key, mains[name], page))
+        reply_markup=_subcats_keyboard(key, cats, page))
 
 
 @router.callback_query(F.data.startswith("local_sub:"))
@@ -858,9 +886,15 @@ async def local_sub_handler(call: CallbackQuery):
         return
     items, supplier_items = await _load_featured()
     mains = _featured_main(items, supplier_items)
-    name = ("أرقام التفعيل" if key == "sms"
+    name = ("أرقام التفعيل" if key.startswith("sms")
             else "المشاهدات والمتابعين")
     cats = mains[name]
+    if key in ("sms1", "sms2"):
+        _label = ("أرقام تفعيل متنوعة" if key == "sms1"
+                  else "أرقام حسابات جاهزة")
+        cats = {kk[len(_label) + 3:]: vv
+                for kk, vv in cats.items()
+                if kk.startswith(_label)}
     names = list(cats)
     if idx < 0 or idx >= len(names):
         return
