@@ -1,0 +1,85 @@
+{% extends "shop/base.html" %}
+{% block content %}
+<style>
+.ra-wrap{max-width:760px;margin:0 auto;padding:12px}
+.ra-card{background:var(--card);border:1px solid var(--card-border);border-radius:12px;padding:14px;margin-bottom:14px}
+.ra-card h2{margin:0 0 10px;font-size:18px}
+.ra-form label{display:block;margin:10px 0 6px;color:var(--muted);font-size:14px}
+.ra-form select,.ra-form input{width:100%;padding:12px;border-radius:8px;border:1px solid var(--card-border);background:#0e1828;color:var(--text);font-size:16px;min-height:48px;box-sizing:border-box}
+[data-theme="light"] .ra-form select,[data-theme="light"] .ra-form input{background:#fff}
+.ra-row{display:flex;gap:8px;align-items:stretch}
+.ra-row input{flex:1;min-width:0}
+.ra-btn{min-height:48px;padding:10px 18px;border-radius:10px;border:1px solid #f5c542;background:#f5c542;color:#1a1405;font-weight:700;font-size:16px;cursor:pointer;width:100%;margin-top:14px}
+.ra-refresh{flex:none;width:52px;border-radius:8px;border:1px solid var(--card-border);background:var(--card);color:var(--text);font-size:20px;cursor:pointer}
+.ra-item{border:1px solid var(--card-border);border-radius:10px;padding:12px;margin-bottom:10px}
+.ra-item b{font-size:16px}
+.ra-meta{color:var(--muted);font-size:14px;margin-top:4px;word-break:break-all}
+.ra-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.ra-actions form{flex:1;min-width:100px}
+.ra-actions button{width:100%;min-height:44px;border-radius:8px;border:1px solid var(--card-border);background:var(--card);color:var(--text);cursor:pointer;font-size:15px}
+.ra-ok{background:#12351f;border:1px solid #1d7a3d;color:#b7f0c9;padding:10px 14px;border-radius:8px;margin-bottom:12px}
+.ra-err{background:#3a1414;border:1px solid #a33;color:#ffc9c9;padding:10px 14px;border-radius:8px;margin-bottom:12px}
+.ra-back{display:inline-block;margin-bottom:12px;color:var(--text)}
+</style>
+<div class="ra-wrap">
+<a class="ra-back" href="/shop/settings">← رجوع للإعدادات</a>
+{% if saved %}<div class="ra-ok">تم الحفظ بنجاح ✅</div>{% endif %}
+{% if error %}<div class="ra-err">{{ error }}</div>{% endif %}
+<div class="ra-card">
+<h2>📱 إنشاء حساب جاهز</h2>
+<form class="ra-form" method="post" action="/shop/settings/ready-accounts/create">
+<label>التطبيق</label>
+<select name="app" required>
+<option value="whatsapp">واتساب</option>
+<option value="telegram">تيليجرام</option>
+<option value="signal">سيجنال</option>
+<option value="viber">فايبر</option>
+<option value="other">تطبيق آخر</option>
+</select>
+<label>رقم الهاتف مع مفتاح الدولة</label>
+<input type="tel" name="phone" required placeholder="+62851..." dir="ltr">
+<label>رمز PIN (يُولّد تلقائياً، وزر التحديث يغيّره)</label>
+<div class="ra-row">
+<input type="text" name="pin" id="pinField" value="{{ pin }}" required dir="ltr">
+<button type="button" class="ra-refresh" onclick="newPin()" title="تغيير PIN">🔄</button>
+</div>
+<label>السعر بالدولار (اختياري)</label>
+<input type="text" name="price" placeholder="2.50" dir="ltr">
+<label>ملاحظة (اختياري)</label>
+<input type="text" name="note">
+<button class="ra-btn" type="submit">إنشاء الحساب وتوليد البريد</button>
+</form>
+</div>
+<div class="ra-card">
+<h2>الحسابات الجاهزة ({{ accounts|length }})</h2>
+{% for a in accounts %}
+<div class="ra-item">
+<b>{{ a.app_label }}</b> — <span dir="ltr">{{ a.phone }}</span>
+<div class="ra-meta">البريد: <span dir="ltr">{{ a.email }}</span></div>
+<div class="ra-meta">PIN: <span dir="ltr">{{ a.pin }}</span> · الحالة: {{ a.status_label }}{% if a.price %} · ${{ a.price }}{% endif %}</div>
+{% if a.note %}<div class="ra-meta">{{ a.note }}</div>{% endif %}
+<div class="ra-actions">
+<form method="post" action="/shop/settings/ready-accounts/{{ a.id }}/status">
+<input type="hidden" name="status" value="ready"><button type="submit">✅ جاهز للبيع</button>
+</form>
+<form method="post" action="/shop/settings/ready-accounts/{{ a.id }}/status">
+<input type="hidden" name="status" value="sold"><button type="submit">💰 مباع</button>
+</form>
+<form method="post" action="/shop/settings/ready-accounts/{{ a.id }}/delete" onsubmit="return confirm('حذف هذا الحساب؟')">
+<button type="submit">🗑️ حذف</button>
+</form>
+</div>
+</div>
+{% else %}
+<p>لا حسابات بعد. أنشئ أول حساب من النموذج أعلاه.</p>
+{% endfor %}
+</div>
+</div>
+<script>
+function newPin(){
+ fetch('/shop/settings/ready-accounts/pin').then(function(r){return r.json()}).then(function(d){
+  if(d.pin)document.getElementById('pinField').value=d.pin;
+ });
+}
+</script>
+{% endblock %}

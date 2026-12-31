@@ -39,6 +39,8 @@ import json
 import logging
 import os
 import re
+import secrets
+import string
 import time
 import urllib.request
 from types import SimpleNamespace
@@ -12145,6 +12147,105 @@ async def shop_offers_admin_action(request: Request):
     return JSONResponse({"ok": True})
 
 
+# --- Ready accounts (v362): settings page, generated email+PIN per number.
+_READY_APPS={"whatsapp":("واتساب","wa"),"telegram":("تيليجرام","tg"),
+ "signal":("سيجنال","sg"),"viber":("فايبر","vb"),"other":("تطبيق آخر","ac")}
+_READY_STATUS={"preparing":"قيد التجهيز","ready":"جاهز للبيع","sold":"مباع"}
+def _ready_pin():
+    return ("".join(secrets.choice(string.ascii_lowercase) for _ in range(8))
+            +"".join(secrets.choice(string.digits) for _ in range(4)))
+async def _ready_table(session):
+    await session.execute(text(
+        "CREATE TABLE IF NOT EXISTS ready_accounts ("
+        "id SERIAL PRIMARY KEY, app TEXT NOT NULL, phone TEXT NOT NULL, "
+        "email TEXT NOT NULL UNIQUE, pin TEXT NOT NULL, "
+        "status TEXT NOT NULL DEFAULT 'preparing', price TEXT, note TEXT, "
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+        "UNIQUE(app, phone))"))
+async def shop_settings_ready_accounts(request: Request):
+    if not await _is_shop_admin_async(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    async with Database().session() as session:
+        await _ready_table(session)
+        rows=(await session.execute(text(
+            "SELECT id,app,phone,email,pin,status,price,note FROM ready_accounts "
+            "ORDER BY id DESC"))).all()
+        await session.commit()
+    accounts=[{"id":r[0],"app_label":_READY_APPS.get(r[1],(r[1],))[0],
+               "phone":r[2],"email":r[3],"pin":r[4],
+               "status_label":_READY_STATUS.get(r[5],r[5]),
+               "price":r[6],"note":r[7]} for r in rows]
+    return templates.TemplateResponse(request,
+        "shop/settings_ready_accounts.html",
+        {"auth":_shop_auth(request),"accounts":accounts,"pin":_ready_pin(),
+         "saved":request.query_params.get("saved")=="1",
+         "error":request.query_params.get("error","")})
+async def shop_settings_ready_pin(request: Request):
+    if not await _is_shop_admin_async(request):
+        return JSONResponse({"ok":False},status_code=403)
+    return JSONResponse({"ok":True,"pin":_ready_pin()})
+async def shop_settings_ready_create(request: Request):
+    if not await _is_shop_admin_async(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    form=await request.form()
+    app=(form.get("app") or "whatsapp").strip()
+    phone=re.sub(r"[^0-9+]","",(form.get("phone") or "").strip())
+    pin=(form.get("pin") or "").strip() or _ready_pin()
+    price=(form.get("price") or "").strip() or None
+    note=(form.get("note") or "").strip() or None
+    if app not in _READY_APPS or len(phone)<8:
+        return RedirectResponse(
+            "/shop/settings/ready-accounts?error="+quote("اختر التطبيق وأدخل رقماً صحيحاً"),
+            status_code=303)
+    prefix=_READY_APPS[app][1]
+    async with Database().session() as session:
+        await _ready_table(session)
+        dup=(await session.execute(text(
+            "SELECT id FROM ready_accounts WHERE app=:a AND phone=:p"),
+            {"a":app,"p":phone})).first()
+        if dup:
+            return RedirectResponse(
+                "/shop/settings/ready-accounts?error="+quote("هذا الرقم موجود مسبقاً لهذا التطبيق"),
+                status_code=303)
+        emails=[r[0] for r in (await session.execute(text(
+            "SELECT email FROM ready_accounts WHERE email LIKE :pat"),
+            {"pat":prefix+"%@yemenacc.bbroot.com"})).all()]
+        nums=[int(m.group(1)) for e in emails
+              if (m:=re.match(prefix+r"(\d+)@",e))]
+        # wa001 is Fuad's first manually prepared account.
+        nxt=max(nums+[1 if prefix=="wa" else 0])+1
+        email=f"{prefix}{nxt:03d}@yemenacc.bbroot.com"
+        await session.execute(text(
+            "INSERT INTO ready_accounts(app,phone,email,pin,price,note) "
+            "VALUES(:a,:p,:e,:pin,:price,:note)"),
+            {"a":app,"p":phone,"e":email,"pin":pin,"price":price,"note":note})
+        await session.commit()
+    return RedirectResponse("/shop/settings/ready-accounts?saved=1",status_code=303)
+async def shop_settings_ready_status(request: Request):
+    if not await _is_shop_admin_async(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    form=await request.form()
+    status=(form.get("status") or "").strip()
+    if status in _READY_STATUS:
+        async with Database().session() as session:
+            await _ready_table(session)
+            await session.execute(text(
+                "UPDATE ready_accounts SET status=:s WHERE id=:i"),
+                {"s":status,"i":request.path_params["acc_id"]})
+            await session.commit()
+    return RedirectResponse("/shop/settings/ready-accounts?saved=1",status_code=303)
+async def shop_settings_ready_delete(request: Request):
+    if not await _is_shop_admin_async(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    async with Database().session() as session:
+        await _ready_table(session)
+        await session.execute(text(
+            "DELETE FROM ready_accounts WHERE id=:i"),
+            {"i":request.path_params["acc_id"]})
+        await session.commit()
+    return RedirectResponse("/shop/settings/ready-accounts?saved=1",status_code=303)
+
+
 shop_routes = [
     Route("/shop", shop_catalog, methods=["GET", "HEAD"]),
     Route("/robots.txt", shop_robots, methods=["GET", "HEAD"]),
@@ -12260,6 +12361,11 @@ shop_routes = [
     Route("/shop/settings/sms-diag", shop_settings_sms_diag, methods=["GET"]),
     Route("/shop/settings/visibility", shop_settings_visibility, methods=["GET"]),
     Route("/shop/settings/transfer", shop_settings_transfer, methods=["GET", "POST"]),
+    Route("/shop/settings/ready-accounts", shop_settings_ready_accounts, methods=["GET"]),
+    Route("/shop/settings/ready-accounts/pin", shop_settings_ready_pin, methods=["GET"]),
+    Route("/shop/settings/ready-accounts/create", shop_settings_ready_create, methods=["POST"]),
+    Route("/shop/settings/ready-accounts/{acc_id:int}/status", shop_settings_ready_status, methods=["POST"]),
+    Route("/shop/settings/ready-accounts/{acc_id:int}/delete", shop_settings_ready_delete, methods=["POST"]),
     Route("/shop/settings/transfer/data", shop_settings_transfer_data, methods=["GET"]),
     Route("/shop/settings/visibility/tree", shop_settings_visibility_tree, methods=["GET"]),
     Route("/shop/settings/visibility/products", shop_settings_visibility_products, methods=["GET"]),
