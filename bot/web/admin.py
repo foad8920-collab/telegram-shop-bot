@@ -3004,7 +3004,7 @@ async def supplier_product_toggle_page(request: Request):
 
 
 class SupplierTransferView(BaseView):
-    name = "نقل للمميزة"
+    name = "نقل بين الموردين"
     icon = "fa-solid fa-star"
 
     @expose("/supplier-transfer", methods=["GET", "POST"])
