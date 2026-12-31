@@ -699,7 +699,6 @@ def _featured_main(items, supplier_items):
 def _main_keyboard(mains):
     rows = []
     for key, name in (("general", "عام"),
-                      ("sms", "أرقام التفعيل"),
                       ("views", "المشاهدات والمتابعين")):
         value = mains[name]
         count = (len(value) if isinstance(value, list)
@@ -746,7 +745,8 @@ def _subcats_keyboard(key, cats, page=0):
     if nav:
         rows.append(nav)
     rows.append([InlineKeyboardButton(
-        text="🔙 الأقسام الرئيسية", callback_data="shop_local",
+        text="🔙 رجوع",
+        callback_data="shop" if key == "sms" else "shop_local",
         style="primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -840,7 +840,7 @@ async def local_main_handler(call: CallbackQuery):
     name = ("أرقام التفعيل" if key == "sms"
             else "المشاهدات والمتابعين")
     await call.message.edit_text(
-        f"<b>{name}</b>\nاختر القسم:",
+        f"<b>{name}</b>\nاختر الفئة:",
         parse_mode="HTML",
         reply_markup=_subcats_keyboard(key, mains[name], page))
 
