@@ -53,7 +53,7 @@ from sqlalchemy import desc, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import noload, selectinload
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, PlainTextResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 from starlette.templating import Jinja2Templates
 
@@ -1418,7 +1418,12 @@ async def shop_sitemap(request: Request):
                     headers={"Cache-Control": "public, max-age=3600"})
 
 
+_BOT_UA = ("bot", "crawler", "spider", "scraper", "curl", "wget", "python-requests", "headless")
+_BOT_HITS = {}
 async def shop_catalog(request: Request):
+    _ua = (request.headers.get("user-agent") or "").lower()
+    if any(_b in _ua for _b in _BOT_UA):
+        return PlainTextResponse("Forbidden", status_code=403)
     q_raw = (request.query_params.get("q") or "").strip()
     supplier_filter = request.query_params.get("supplier") or ""
     category_filter = (request.query_params.get("category") or "").strip()
