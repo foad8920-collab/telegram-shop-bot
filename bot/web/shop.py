@@ -10851,12 +10851,14 @@ async def shop_settings_transfer(request: Request):
                     "OR show_in_local = TRUE) "
                     "AND (:c = '' OR category = :c "
                     "OR category LIKE :like OR category LIKE :suffix "
-                    "OR (category LIKE :country AND category LIKE :app))"),
+                    "OR (category LIKE :country AND category LIKE :app) "
+                    "OR (name LIKE :country AND external_id LIKE :ext))"),
                     {"s": from_sup, "c": from_cat,
                      "like": from_cat + "/%" if from_cat else "%",
                      "suffix": "%/" + from_cat if from_cat else "%",
                      "country": "%" + _country + "%" if _country else "%",
-                     "app": "%" + _app + "%" if _app else "%"})).scalar()
+                     "app": "%" + _app + "%" if _app else "%",
+                     "ext": "sms-%" if _app else "%"})).scalar()
                 _diag = (await session.execute(text(
                     "SELECT category, count(*) FROM supplier_products "
                     "WHERE category LIKE :country GROUP BY category "
@@ -10893,7 +10895,8 @@ async def shop_settings_transfer(request: Request):
                     "OR supplier_id = :s OR show_in_local = TRUE) "
                     "AND (:c = '' OR category = :c "
                     "OR category LIKE :like OR category LIKE :suffix "
-                    "OR (category LIKE :country AND category LIKE :app))"),
+                    "OR (category LIKE :country AND category LIKE :app) "
+                    "OR (name LIKE :country AND external_id LIKE :ext))"),
                     {"t": to_sup, "np": new_path,
                      "pos": len(from_cat) + 1,
                      "local": to_api.startswith("local://"),
@@ -10901,7 +10904,8 @@ async def shop_settings_transfer(request: Request):
                      "like": from_cat + "/%" if from_cat else "%",
                      "suffix": "%/" + from_cat if from_cat else "%",
                      "country": "%" + _country + "%" if _country else "%",
-                     "app": "%" + _app + "%" if _app else "%"})
+                     "app": "%" + _app + "%" if _app else "%",
+                     "ext": "sms-%" if _app else "%"})
                 try:
                     await session.execute(text(
                         "UPDATE supplier_categories SET supplier_id=:t, "
