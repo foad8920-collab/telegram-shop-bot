@@ -3575,18 +3575,15 @@ async def _local_category_cards(session, parent=None):
                 .where(LocalSubscription.is_active == True)  # noqa: E712
                 .group_by(LocalSubscription.category))).all():
             counts[name or ""] = counts.get(name or "", 0) + int(n)
-        for name, n in (await session.execute(
-                select(SupplierProduct.category, _f.count())
-                .where(
-                    SupplierProduct.show_in_local == True,  # noqa: E712
-                    SupplierProduct.is_visible == True, SupplierProduct.is_available == True, (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
-                    SupplierProduct.is_blocked == False,  # noqa: E712
-                    SupplierProduct.selling_price > 0,
-                    SupplierProduct.is_available == True,  # noqa: E712
-                    (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
-                )
-                .group_by(SupplierProduct.category))).all():
-            counts[name or ""] = counts.get(name or "", 0) + int(n)
+        _rows = _card_rows(await session.execute(
+            _supplier_card_query().where(
+                SupplierProduct.show_in_local == True,  # noqa: E712
+                SupplierProduct.is_visible == True, SupplierProduct.is_available == True, (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
+                SupplierProduct.is_blocked == False,  # noqa: E712
+                SupplierProduct.selling_price > 0)))
+        for _prod in await _s8_overlay_products(_rows, session):
+            if _supplier_stock(_prod)["state"] != "out":
+                counts[_prod.category or ""] = counts.get(_prod.category or "", 0) + 1
         children = {}
         for c in cats:
             if (getattr(c, "parent", "") or "").strip():
