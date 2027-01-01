@@ -26,7 +26,7 @@ from sqlalchemy import select
 
 from bot.database.main import Database
 from bot.database.models.main import (
-    Operations, Supplier, SupplierOrder, User,
+    Operations, Supplier, SupplierOrder, SupplierProduct, User,
 )
 
 logger = logging.getLogger(__name__)
@@ -450,7 +450,18 @@ async def check_sms_order(bot, order_id, by_customer=False) -> str:
             order.response_data = rd2; order.status = "completed"
             from sqlalchemy import text as _text
             await session.execute(_text("UPDATE ready_accounts SET status='sold' WHERE id=:i"), {"i": sms.get("ready_account_id")})
+            _prod = await session.get(SupplierProduct, order.product_id)
+            if _prod is not None:
+                _prod.stock = 0
+                _prod.is_visible = False
             await session.commit()
+            if bot is not None:
+                try:
+                    from bot.handlers.user.supplier_buy_admin import _get_admin_ids
+                    for _aid in _get_admin_ids():
+                        await bot.send_message(_aid, f"✅ تم تسليم كود الحساب الجاهز بنجاح\nالطلب: #{order_id}\nالعميل: {order.user_id}", parse_mode="HTML")
+                except Exception:
+                    pass
             if bot is not None and int(order.user_id or 0) > 0:
                 try:
                     await bot.send_message(int(order.user_id), f"✅ وصل كود حسابك الجاهز: <code>{res['code']}</code>\nبعد الدخول غيّر البريد وفعّل التحقق بخطوتين.", parse_mode="HTML")

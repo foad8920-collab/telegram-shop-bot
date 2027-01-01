@@ -7180,7 +7180,17 @@ async def _sms_order_action(request, action):
                         st2["code"] = res["code"]; st2["state"] = "delivered"; rd2["sms"] = st2
                         o.response_data = rd2; o.status = "completed"
                         await ss.execute(text("UPDATE ready_accounts SET status='sold' WHERE id=:i"), {"i": state.get("ready_account_id")})
+                        _prod = await ss.get(SupplierProduct, o.product_id)
+                        if _prod is not None:
+                            _prod.stock = 0
+                            _prod.is_visible = False
                         await ss.commit()
+                        try:
+                            from bot.handlers.user.supplier_buy_admin import _get_admin_ids
+                            for _aid in _get_admin_ids():
+                                await _shop_bot.send_message(_aid, f"✅ تم تسليم كود الحساب الجاهز بنجاح\nالطلب: #{order_id}\nالعميل: {o.user_id}", parse_mode="HTML")
+                        except Exception:
+                            pass
                     return JSONResponse({"ok": True, "decision": "deliver", "message": "وصل الكود ✅ تجده في بطاقة الطلب.", "reload": True})
                 return JSONResponse({"ok": True, "decision": "wait", "message": "الكود لم يصل بعد. أدخل الرقم في واتساب، وسيظهر طلب الكود عبر البريد تلقائياً، ثم اضغط جلب الكود هنا."})
             return JSONResponse({"ok": True, "result": "idle", "message": "الاستبدال غير متاح للحساب الجاهز."})
