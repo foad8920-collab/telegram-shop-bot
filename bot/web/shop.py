@@ -2000,7 +2000,10 @@ async def shop_supplier_detail(request: Request):
             if prod is None:
                 return _not_found(request, "المنتج غير موجود.")
             sup = await session.get(Supplier, supplier_id)
-            if sup is None or not sup.is_active:
+            _disp_id = getattr(prod, "display_supplier_id", None)
+            _disp = await session.get(Supplier, _disp_id) if _disp_id else None
+            if (sup is None or not sup.is_active) and not (
+                    _disp is not None and _disp.is_active):
                 return _not_found(request, "هذا الاشتراك غير متوفر حالياً.")
             if _v243_product_guard(prod, sup):
                 return _not_found(request, "المنتج غير موجود.")
