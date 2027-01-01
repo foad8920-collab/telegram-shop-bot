@@ -12512,7 +12512,8 @@ async def shop_settings_ready_mail_test(request: Request):
         return JSONResponse({"ok":False},status_code=403)
     addr=request.query_params.get("email") or "wa001@yemenacc.bbroot.com"
     code,err=_yemenacc_fetch_code(addr)
-    return JSONResponse({"ok":err is None,"email":addr,"code_found":bool(code),"error":err})
+    import os as _os
+    return JSONResponse({"ok":err is None,"email":addr,"code_found":bool(code),"error":err,"host":_os.environ.get("YEMENACC_MAIL_HOST","")})
 async def shop_settings_ready_create(request: Request):
     if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)

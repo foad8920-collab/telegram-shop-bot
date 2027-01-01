@@ -26,6 +26,11 @@
 {% if saved %}<div class="ra-ok">تم الحفظ بنجاح ✅</div>{% endif %}
 {% if error %}<div class="ra-err">{{ error }}</div>{% endif %}
 <div class="ra-card">
+<h2>📧 اختبار بريد الأكواد</h2>
+<button class="ra-btn" type="button" onclick="mailTest()">اختبار قراءة البريد</button>
+<div class="ra-meta" id="mailTestResult"></div>
+</div>
+<div class="ra-card">
 <h2>📱 إنشاء حساب جاهز</h2>
 <form class="ra-form" method="post" action="/shop/settings/ready-accounts/create">
 <label>التطبيق</label>
@@ -98,6 +103,7 @@ function yerHint(field,out){
  var v=parseFloat(document.getElementById(field).value);
  document.getElementById(out).textContent=isNaN(v)?'':'≈ '+Math.round(v*YER_RATE).toLocaleString('en')+' ريال يمني';
 }
+function mailTest(){var e=document.getElementById('mailTestResult');e.textContent='جارٍ الاختبار...';fetch('/shop/settings/ready-accounts/mail-test').then(function(r){return r.json()}).then(function(d){e.textContent=d.ok?('نجح ✅ الخادم: '+d.host+'، وُجد كود: '+(d.code_found?'نعم':'لا')):('فشل ❌ الخادم: '+(d.host||'-')+'، الخطأ: '+(d.error||''))}).catch(function(){e.textContent='فشل الاتصال'})}
 function newPin(){
  fetch('/shop/settings/ready-accounts/pin').then(function(r){return r.json()}).then(function(d){
   if(d.pin)document.getElementById('pinField').value=d.pin;
