@@ -124,7 +124,7 @@ function makeLevels(sup, box, hidden, prodSel){
 const fs=document.getElementById('fromSupplier'), ts=document.getElementById('toSupplier');
 makeLevels(fs,document.getElementById('fromLevels'),document.getElementById('fromCategory'),document.getElementById('fromProduct'));
 makeLevels(ts,document.getElementById('toLevels'),document.getElementById('toCategory'),document.getElementById('toProduct'));
-let catPaths=[];
+let catPaths=[]; let catCounts={};
 function childrenOf(parent){
   const out=new Set();
   catPaths.forEach(p=>{
@@ -144,11 +144,11 @@ function renderLevels(){
     label.textContent=depth===0?'الفئة':'فئة فرعية';
     const sel=document.createElement('select');
     sel.innerHTML='<option value="">'+(depth===0?'— فئة رئيسية —':'— فئة فرعية هنا —')+'</option>'+
-      kids.map(k=>'<option value="'+k.replace(/"/g,'&quot;')+'">'+k+'</option>').join('');
+      kids.map(k=>{const full=parent?parent+' / '+k:k; const n=Object.entries(catCounts).filter(([c])=>c===full||c.startsWith(full+' /')).reduce((a,[,v])=>a+v,0); return '<option value="'+k.replace(/"/g,'&quot;')+'">'+k+' ('+n+' منتج)</option>';}).join('');
     sel.onchange=()=>{
       while(box.children.length>depth+1) box.removeChild(box.lastChild);
       chosen.length=depth;
-      if(sel.value){chosen.push(sel.value); parent=chosen.join('/'); addLevel(depth+1);}
+      if(sel.value){chosen.push(sel.value); parent=chosen.join(' / '); addLevel(depth+1);}
       else parent=chosen.join('/');
       updatePath();
     };
@@ -164,13 +164,13 @@ function renderLevels(){
 async function loadCatPaths(){
   const sup=document.getElementById('catSupplier');
   const r=await fetch('/shop/settings/transfer/data?supplier='+sup.value);
-  const d=await r.json(); catPaths=d.paths||d.categories||[];
+  const d=await r.json(); catPaths=d.paths||d.categories||[]; catCounts=d.counts||{};
   renderLevels();
 }
 document.getElementById('catSupplier').onchange=loadCatPaths;
 loadCatPaths();
 
-let editPaths=[];
+let editPaths=[]; let editCounts={};
 function editChildren(parent){
   const out=new Set();
   editPaths.forEach(p=>{
@@ -197,12 +197,12 @@ function renderEditLevels(){
     label.textContent=depth===0?'الفئة':'فئة فرعية';
     const sel=document.createElement('select');
     sel.innerHTML='<option value="">— اختر —</option>'+
-      kids.map(k=>'<option value="'+k.replace(/"/g,'&quot;')+'">'+k+'</option>').join('');
+      kids.map(k=>{const full=parent?parent+' / '+k:k; const n=Object.entries(editCounts).filter(([c])=>c===full||c.startsWith(full+' /')).reduce((a,[,v])=>a+v,0); return '<option value="'+k.replace(/"/g,'&quot;')+'">'+k+' ('+n+' منتج)</option>';}).join('');
     sel.onchange=()=>{
       while(box.children.length>depth+1) box.removeChild(box.lastChild);
       chosen.length=depth;
-      if(sel.value){chosen.push(sel.value); parent=chosen.join('/'); addLevel(depth+1);}
-      else parent=chosen.join('/');
+      if(sel.value){chosen.push(sel.value); parent=chosen.join(' / '); addLevel(depth+1);}
+      else parent=chosen.join(' / ');
       update();
     };
     label.appendChild(sel); box.appendChild(label);
@@ -211,8 +211,8 @@ function renderEditLevels(){
 }
 async function loadEditPaths(){
   const sup=document.getElementById('editSupplier');
-  const r=await fetch('/shop/settings/transfer/data?supplier='+sup.value);
-  const d=await r.json(); editPaths=d.paths||d.categories||[];
+  const r=await fetch('/shop/settings/transfer/data?all=1&supplier='+sup.value);
+  const d=await r.json(); editPaths=d.paths||d.categories||[]; editCounts=d.counts||{};
   renderEditLevels();
 }
 function confirmEdit(form){

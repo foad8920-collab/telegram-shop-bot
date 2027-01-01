@@ -3572,6 +3572,8 @@ async def _local_category_cards(session, parent=None):
                     SupplierProduct.is_visible == True,  # noqa: E712
                     SupplierProduct.is_blocked == False,  # noqa: E712
                     SupplierProduct.selling_price > 0,
+                    SupplierProduct.is_available == True,  # noqa: E712
+                    (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
                 )
                 .group_by(SupplierProduct.category))).all():
             counts[name or ""] = counts.get(name or "", 0) + int(n)
@@ -11006,6 +11008,11 @@ async def shop_settings_transfer(request: Request):
             await session.execute(text(
                 "SELECT id, COALESCE(display_name, name) "
                 "FROM suppliers ORDER BY sort_order, id"))).all()]
+        _counts = {r[0]: int(r[1]) for r in (await session.execute(text(
+            "SELECT category, count(*) FROM supplier_products "
+            "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
+            "AND category <> '' " + ("" if _all else "AND is_visible AND is_available AND (stock > 0 OR is_unlimited) ") + "GROUP BY category"),
+            {"s": supplier})).all()}
         categories = [r[0] for r in (await session.execute(text(
             "SELECT DISTINCT category FROM supplier_products "
             "WHERE category <> '' ORDER BY category"))).all()]
@@ -11220,6 +11227,7 @@ async def shop_settings_transfer_data(request: Request):
         return JSONResponse({"ok": False}, status_code=403)
     supplier = int(request.query_params.get("supplier") or 0)
     category = request.query_params.get("category") or ""
+    _all = request.query_params.get("all") == "1"
     async with Database().session() as session:
         await session.execute(text(
             "ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS "
@@ -11227,23 +11235,28 @@ async def shop_settings_transfer_data(request: Request):
         categories = [r[0] for r in (await session.execute(text(
             "SELECT DISTINCT category FROM supplier_products "
             "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
-            "AND category <> '' ORDER BY category"),
+            "AND category <> '' " + ("" if _all else "AND is_visible AND is_available AND (stock > 0 OR is_unlimited) ") + "ORDER BY category"),
             {"s": supplier})).all()]
         products = [{"id": r[0], "name": r[1]} for r in (
             await session.execute(text(
                 "SELECT id, name FROM supplier_products "
                 "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
-                "AND category = :c "
+                "AND category = :c AND is_visible AND is_available "
+                "AND (stock > 0 OR is_unlimited) "
                 "ORDER BY name LIMIT 500"),
                 {"s": supplier, "c": category})).all()] \
             if category else []
     paths = set(categories)
+    if False:
+        pass
     try:
         async with Database().session() as session2:
             for pp, nn in (await session2.execute(text(
                     "SELECT parent_path, name FROM supplier_categories "
                     "WHERE supplier_id = :s"), {"s": supplier})).all():
-                paths.add((pp + "/" + nn) if pp else nn)
+                _full = (pp + "/" + nn) if pp else nn
+                if any(c == _full or c.startswith(_full + " /") or c.startswith(_full + "/") for c in categories):
+                    paths.add(_full)
     except Exception:
         pass
     _norm = set(paths)
@@ -11254,7 +11267,7 @@ async def shop_settings_transfer_data(request: Request):
                 _norm.discard(_p)
     paths = _norm
     return JSONResponse({"ok": True, "categories": sorted(paths),
-                         "paths": sorted(paths),
+                         "paths": sorted(paths), "counts": _counts,
                          "products": products})
 
 
