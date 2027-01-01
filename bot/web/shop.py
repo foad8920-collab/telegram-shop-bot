@@ -7191,7 +7191,7 @@ async def _sms_order_action(request, action):
                             _prod.is_visible = False
                         await ss.commit()
                         try:
-                            from bot.handlers.user.supplier_buy_admin import _get_admin_ids
+                            from bot.handlers.user.supplier_buy_admin import _admin_ids as _get_admin_ids
                             for _aid in _get_admin_ids():
                                 await _shop_bot.send_message(_aid, f"✅ تم تسليم كود الحساب الجاهز بنجاح\nالطلب: #{order_id}\nالعميل: {o.user_id}", parse_mode="HTML")
                         except Exception:
