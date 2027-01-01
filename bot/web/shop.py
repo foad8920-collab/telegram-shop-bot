@@ -10858,7 +10858,7 @@ async def shop_settings_transfer(request: Request):
                     "show_in_local = :local, "
                     "category = CASE WHEN :c = '' THEN category "
                     "WHEN category = :c THEN :np "
-                    "ELSE :np || substring(category from :pos) END "
+                    "ELSE :np || substring(category from CAST(:pos AS INTEGER)) END "
                     "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
                     "AND (:c = '' OR category = :c "
                     "OR category LIKE :like)"),
