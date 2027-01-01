@@ -12562,7 +12562,7 @@ async def shop_settings_ready_sync_products(request: Request):
                     "INSERT INTO supplier_products(supplier_id,external_id,name,description,"
                     "category,cost_price,selling_price,currency,stock,is_unlimited,"
                     "is_available,is_visible,show_in_local,display_supplier_id) "
-                    "VALUES(:sup,:e,:n,:d,:c,:cost,:p,'USD',:stock,FALSE,TRUE,TRUE,TRUE,:sup)"),
+                    "VALUES(CAST(:sup AS INTEGER),:e,:n,:d,:c,:cost,:p,'USD',:stock,FALSE,TRUE,TRUE,TRUE,CAST(:sup AS INTEGER))"),
                     {"sup":num_id,"e":ext,"n":name,"d":desc,
                      "c":"حسابات واتساب جاهزة ومجربة","cost":g["cost"] or 0,
                      "p":g["price"] or 0,"stock":g["n"]})

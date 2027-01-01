@@ -79,6 +79,9 @@
 <button type="submit">✏️ تعديل</button>
 </form>
 <form method="post" action="/shop/settings/ready-accounts/{{ a.id }}/status">
+<input type="hidden" name="status" value="preparing"><button type="submit">🛠️ قيد التجهيز</button>
+</form>
+<form method="post" action="/shop/settings/ready-accounts/{{ a.id }}/status">
 <input type="hidden" name="status" value="ready"><button type="submit">✅ جاهز للبيع</button>
 </form>
 <form method="post" action="/shop/settings/ready-accounts/{{ a.id }}/status">
