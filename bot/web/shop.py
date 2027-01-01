@@ -11008,11 +11008,6 @@ async def shop_settings_transfer(request: Request):
             await session.execute(text(
                 "SELECT id, COALESCE(display_name, name) "
                 "FROM suppliers ORDER BY sort_order, id"))).all()]
-        _counts = {r[0]: int(r[1]) for r in (await session.execute(text(
-            "SELECT category, count(*) FROM supplier_products "
-            "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
-            "AND category <> '' " + ("" if _all else "AND is_visible AND is_available AND (stock > 0 OR is_unlimited) ") + "GROUP BY category"),
-            {"s": supplier})).all()}
         categories = [r[0] for r in (await session.execute(text(
             "SELECT DISTINCT category FROM supplier_products "
             "WHERE category <> '' ORDER BY category"))).all()]
@@ -11232,6 +11227,11 @@ async def shop_settings_transfer_data(request: Request):
         await session.execute(text(
             "ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS "
             "display_supplier_id INTEGER"))
+        _counts = {r[0]: int(r[1]) for r in (await session.execute(text(
+            "SELECT category, count(*) FROM supplier_products "
+            "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
+            "AND category <> '' " + ("" if _all else "AND is_visible AND is_available AND (stock > 0 OR is_unlimited) ") + "GROUP BY category"),
+            {"s": supplier})).all()}
         categories = [r[0] for r in (await session.execute(text(
             "SELECT DISTINCT category FROM supplier_products "
             "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
