@@ -10847,7 +10847,8 @@ async def shop_settings_transfer(request: Request):
                 count = (await session.execute(text(
                     "SELECT count(*) FROM supplier_products "
                     "WHERE (supplier_id = :s OR "
-                    "COALESCE(display_supplier_id, supplier_id) = :s) "
+                    "COALESCE(display_supplier_id, supplier_id) = :s "
+                    "OR show_in_local = TRUE) "
                     "AND (:c = '' OR category = :c "
                     "OR category LIKE :like OR category LIKE :suffix "
                     "OR (category LIKE :country AND category LIKE :app))"),
@@ -10881,7 +10882,7 @@ async def shop_settings_transfer(request: Request):
                     "WHEN category LIKE :country THEN :np "
                     "ELSE :np || substring(category from CAST(:pos AS INTEGER)) END "
                     "WHERE (COALESCE(display_supplier_id, supplier_id) = :s "
-                    "OR supplier_id = :s) "
+                    "OR supplier_id = :s OR show_in_local = TRUE) "
                     "AND (:c = '' OR category = :c "
                     "OR category LIKE :like OR category LIKE :suffix "
                     "OR (category LIKE :country AND category LIKE :app))"),
