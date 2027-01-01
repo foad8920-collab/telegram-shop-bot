@@ -2677,6 +2677,16 @@ def _login_redirect(tid, name, request=None):
 async def _find_or_create_email_user(session, email):
     """Find the users row for an email, or create one (negative telegram_id)."""
     email = (email or "").strip().lower()
+    try:
+        _linked = (await session.execute(text(
+            "SELECT telegram_id FROM users WHERE linked_email=:e"), {"e": email})).scalar()
+    except Exception:
+        _linked = None
+    if _linked:
+        row = (await session.execute(
+            select(User).where(User.telegram_id == _linked))).scalars().first()
+        if row is not None:
+            return row
     row = (await session.execute(
         select(User).where(User.email == email)
     )).scalars().first()
