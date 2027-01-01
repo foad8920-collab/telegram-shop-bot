@@ -10878,7 +10878,7 @@ async def shop_settings_transfer_data(request: Request):
                 paths.add((pp + "/" + nn) if pp else nn)
     except Exception:
         pass
-    return JSONResponse({"ok": True, "categories": categories,
+    return JSONResponse({"ok": True, "categories": sorted(paths),
                          "paths": sorted(paths),
                          "products": products})
 
