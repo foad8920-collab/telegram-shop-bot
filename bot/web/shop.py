@@ -5669,23 +5669,6 @@ async def shop_buy_local(request: Request):
                 if len(codes) < required_codes:
                     return _fail("no_codes")
             # Exact deduction (10dp) + Operations row, inside the same transaction.
-            _own_ready = None
-            if str(product.external_id or "").startswith("own-ready-"):
-                if qty != 1:
-                    return _fail("invalid_qty")
-                _cc = str(product.external_id).rsplit("-", 1)[-1]
-                _rows = (await session.execute(text(
-                    "SELECT id,phone,email FROM ready_accounts "
-                    "WHERE status='ready' ORDER BY id FOR UPDATE"))).all()
-                for _r in _rows:
-                    if _ready_country(_r[1] or "")[2] == _cc:
-                        _own_ready = _r
-                        break
-                if _own_ready is None:
-                    return _fail("out_of_stock")
-                await session.execute(text(
-                    "UPDATE ready_accounts SET status='reserved' WHERE id=:i"),
-                    {"i": _own_ready[0]})
             user.balance = balance - total
             session.add(Operations(user_id=tid, operation_value=-total))
             if delivery_type != "codes":
@@ -5834,6 +5817,23 @@ async def shop_buy_supplier(request: Request):
                 return _fail("insufficient")
             if not _is_smm_product(product) and not product.is_unlimited and int(product.stock or 0) < qty:
                 return _fail("out_of_stock")
+            _own_ready = None
+            if str(product.external_id or "").startswith("own-ready-"):
+                if qty != 1:
+                    return _fail("invalid_qty")
+                _cc = str(product.external_id).rsplit("-", 1)[-1]
+                _rows = (await session.execute(text(
+                    "SELECT id,phone,email FROM ready_accounts "
+                    "WHERE status='ready' ORDER BY id FOR UPDATE"))).all()
+                for _r in _rows:
+                    if _ready_country(_r[1] or "")[2] == _cc:
+                        _own_ready = _r
+                        break
+                if _own_ready is None:
+                    return _fail("out_of_stock")
+                await session.execute(text(
+                    "UPDATE ready_accounts SET status='reserved' WHERE id=:i"),
+                    {"i": _own_ready[0]})
             user.balance = balance - total
             session.add(Operations(user_id=tid, operation_value=-total))
             if not _is_smm_product(product) and not product.is_unlimited:
