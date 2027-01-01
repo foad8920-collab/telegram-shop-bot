@@ -7070,7 +7070,7 @@ def _sms_order_info(order, product):
     try:
         from datetime import datetime as _dt, timezone as _tz
         bought = _dt.fromisoformat(
-            str(state.get("bought_at") or "").replace("Z", "+00:00"))
+            str(state.get("last_code_at") or state.get("bought_at") or "").replace("Z", "+00:00"))
         if bought.tzinfo is None:
             bought = bought.replace(tzinfo=_tz.utc)
         elapsed = (_dt.now(_tz.utc) - bought).total_seconds()
@@ -7085,6 +7085,7 @@ def _sms_order_info(order, product):
         or _ext.startswith(("wa-ready-", "own-ready-")),
         "ready": _ready,
         "own_ready": _ext.startswith("own-ready-"),
+        "reason": str(state.get("reason") or getattr(order, "error_message", "") or ""),
         "replace_wait": wait,
     }
 
@@ -7147,8 +7148,15 @@ async def _sms_order_action(request, action):
             if action == "cancel":
                 if state.get("code"):
                     return JSONResponse({"ok": True, "result": "idle", "message": "وصل الكود، فلا يمكن الإلغاء."})
-                if _elapsed > 120:
-                    return JSONResponse({"ok": True, "result": "idle", "message": "انتهت مهلة الإلغاء (دقيقتان). إن لم يصل كود سيُلغى الشراء تلقائياً بعد 20 دقيقة ويعود مبلغك."})
+                _last = state.get("last_code_at") or state.get("bought_at")
+                try:
+                    _lb = _dt.fromisoformat(str(_last).replace("Z", "+00:00"))
+                    if _lb.tzinfo is None: _lb = _lb.replace(tzinfo=_tz.utc)
+                    _since = (_dt.now(_tz.utc) - _lb).total_seconds()
+                except Exception:
+                    _since = 9999
+                if _since < 120:
+                    return JSONResponse({"ok": True, "result": "cooldown", "message": f"الإلغاء متاح بعد {int(120-_since)} ثانية."})
                 ok = await _own_refund("cancelled")
                 return JSONResponse({"ok": True, "result": "refund" if ok else "idle", "message": "أُلغي الشراء وعاد مبلغك كاملاً إلى رصيدك في المحفظة ✅" if ok else "لا يوجد شراء قيد الانتظار.", "reload": ok})
             if action == "code":
@@ -7158,7 +7166,13 @@ async def _sms_order_action(request, action):
                     ok = await _own_refund("timeout")
                     return JSONResponse({"ok": True, "decision": "refund_timeout", "message": "انتهت 20 دقيقة دون كود، أُلغي الشراء وعاد مبلغك لرصيدك.", "reload": ok})
                 import asyncio as _aio
-                res = await _aio.to_thread(_yemenacc_fetch_code, state.get("email") or "")
+                async with Database().session() as ss:
+                    o = await ss.get(SupplierOrder, order_id)
+                    rd2 = dict(o.response_data or {}); st2 = dict(rd2.get("sms") or {})
+                    st2["last_code_at"] = _dt.now(_tz.utc).isoformat(); rd2["sms"] = st2
+                    o.response_data = rd2; await ss.commit()
+                _code, _err = await _aio.to_thread(_yemenacc_fetch_code, state.get("email") or "")
+                res = {"code": _code}
                 if res.get("code"):
                     async with Database().session() as ss:
                         o = await ss.get(SupplierOrder, order_id)

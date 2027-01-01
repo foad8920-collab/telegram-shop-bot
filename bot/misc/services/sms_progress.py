@@ -441,7 +441,8 @@ async def check_sms_order(bot, order_id, by_customer=False) -> str:
         if sms.get("own_ready"):
             from bot.web.shop import _yemenacc_fetch_code
             import asyncio as _aio
-            res = await _aio.to_thread(_yemenacc_fetch_code, sms.get("email") or "")
+            _code, _err = await _aio.to_thread(_yemenacc_fetch_code, sms.get("email") or "")
+            res = {"code": _code}
             if not res.get("code"):
                 return "wait"
             rd2 = dict(order.response_data or {}); sms2 = dict(rd2.get("sms") or {})
