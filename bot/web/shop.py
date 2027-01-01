@@ -10836,12 +10836,26 @@ async def shop_settings_transfer(request: Request):
             to_sup = int(form.get("to_supplier") or 0)
             from_cat = str(form.get("from_category") or "")
             to_cat = str(form.get("to_category") or "")
+            _leaf = from_cat.rsplit("/", 1)[-1].strip() if from_cat else ""
+            _country = _leaf.rsplit(" ", 1)[-1] if _leaf else ""
+            _app = ""
+            for _seg in from_cat.split("/"):
+                for _tok in _seg.split():
+                    if _tok.isascii() and _tok.isalpha() and len(_tok) > 2:
+                        _app = _tok
             if action == "preview":
                 count = (await session.execute(text(
                     "SELECT count(*) FROM supplier_products "
-                    "WHERE supplier_id = :s "
-                    "AND (:c = '' OR category = :c)"),
-                    {"s": from_sup, "c": from_cat})).scalar()
+                    "WHERE (supplier_id = :s OR "
+                    "COALESCE(display_supplier_id, supplier_id) = :s) "
+                    "AND (:c = '' OR category = :c "
+                    "OR category LIKE :like OR category LIKE :suffix "
+                    "OR (category LIKE :country AND category LIKE :app))"),
+                    {"s": from_sup, "c": from_cat,
+                     "like": from_cat + "/%" if from_cat else "%",
+                     "suffix": "%/" + from_cat if from_cat else "%",
+                     "country": "%/" + _country if _country else "%",
+                     "app": "%" + _app + "%" if _app else "%"})).scalar()
                 message = f"سيُنقل {count} منتجاً."
             elif action == "transfer" and to_sup:
                 await session.execute(text(
@@ -10850,7 +10864,8 @@ async def shop_settings_transfer(request: Request):
                 to_api = (await session.execute(text(
                     "SELECT COALESCE(api_url,'') FROM suppliers WHERE id=:t"),
                     {"t": to_sup})).scalar() or ""
-                leaf = from_cat.rsplit("/", 1)[-1] if from_cat else ""
+                leaf = _country or (
+                    from_cat.rsplit("/", 1)[-1] if from_cat else "")
                 new_path = ((to_cat + "/" + leaf)
                             if to_cat and leaf else (leaf or to_cat))
                 await session.execute(text(
@@ -10858,17 +10873,21 @@ async def shop_settings_transfer(request: Request):
                     "show_in_local = :local, "
                     "category = CASE WHEN :c = '' THEN category "
                     "WHEN category = :c THEN :np "
+                    "WHEN category LIKE :country THEN :np "
                     "ELSE :np || substring(category from CAST(:pos AS INTEGER)) END "
                     "WHERE (COALESCE(display_supplier_id, supplier_id) = :s "
                     "OR supplier_id = :s) "
                     "AND (:c = '' OR category = :c "
-                    "OR category LIKE :like OR category LIKE :suffix)"),
+                    "OR category LIKE :like OR category LIKE :suffix "
+                    "OR (category LIKE :country AND category LIKE :app))"),
                     {"t": to_sup, "np": new_path,
                      "pos": len(from_cat) + 1,
                      "local": to_api.startswith("local://"),
                      "s": from_sup, "c": from_cat,
                      "like": from_cat + "/%" if from_cat else "%",
-                     "suffix": "%/" + from_cat if from_cat else "%"})
+                     "suffix": "%/" + from_cat if from_cat else "%",
+                     "country": "%/" + _country if _country else "%",
+                     "app": "%" + _app + "%" if _app else "%"})
                 try:
                     await session.execute(text(
                         "UPDATE supplier_categories SET supplier_id=:t, "
