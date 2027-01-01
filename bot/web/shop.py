@@ -1666,7 +1666,7 @@ async def shop_catalog(request: Request):
                         cards.append(_supplier_card(
                             prod, rates, supplier_names.get(prod.supplier_id)))
 
-                cards = [c for c in cards if not _is_hidden_card(c)]
+                cards = [c for c in cards if not _is_hidden_card(c) and c.get("stock", {}).get("state") != "out"]
                 # v242: plain featured page shows category folders plus
                 # uncategorized products; categorized ones live inside
                 # their folder. Search/sort/category views stay flat.
