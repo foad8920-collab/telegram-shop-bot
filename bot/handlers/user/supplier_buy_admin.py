@@ -183,6 +183,43 @@ async def supplier_send_content_start(call: CallbackQuery, state: FSMContext) ->
         pass
 
 
+
+@router.message(F.text.startswith("/link "))
+async def link_site_account(message: Message):
+    code = message.text.split(maxsplit=1)[1].strip()
+    from sqlalchemy import text as _t
+    async with Database().session() as session:
+        row = (await session.execute(_t(
+            "SELECT email_user_id FROM account_link_codes "
+            "WHERE code=:c AND NOT used AND expires_at>now()"), {"c": code})).first()
+        if not row:
+            await message.answer("❌ الرمز غير صحيح أو منتهٍ. أنشئ رمزاً جديداً من حسابك في الموقع.")
+            return
+        email_id = int(row[0]); tg_id = message.from_user.id
+        try:
+            member = await message.bot.get_chat_member("@YemenSubsNews", tg_id)
+            if member.status in ("left", "kicked"):
+                await message.answer("⚠️ تابع قناة التحديثات أولاً ثم أعد إرسال الرمز.")
+                return
+        except Exception:
+            pass
+        await session.execute(_t(
+            "UPDATE users SET balance=balance+COALESCE((SELECT balance FROM users WHERE telegram_id=:e),0) WHERE telegram_id=:t"),
+            {"e": email_id, "t": tg_id})
+        for tbl in ("supplier_orders", "local_subscription_orders", "topup_requests", "operations"):
+            try:
+                await session.execute(_t(f"UPDATE {tbl} SET user_id=:t WHERE user_id=:e"), {"e": email_id, "t": tg_id})
+            except Exception:
+                await session.rollback()
+        await session.execute(_t("ALTER TABLE users ADD COLUMN IF NOT EXISTS linked_email TEXT"))
+        await session.execute(_t(
+            "UPDATE users SET linked_email=(SELECT email FROM users WHERE telegram_id=:e) WHERE telegram_id=:t"),
+            {"e": email_id, "t": tg_id})
+        await session.execute(_t("UPDATE users SET balance=0 WHERE telegram_id=:e"), {"e": email_id})
+        await session.execute(_t("UPDATE account_link_codes SET used=TRUE WHERE code=:c"), {"c": code})
+        await session.commit()
+    await message.answer("✅ تم ربط حساب الموقع بالبوت وتوحيد رصيدك وطلباتك.")
+
 @router.message(SupplierBuy.waiting_delivery_content, F.text)
 async def supplier_send_content_receive(message: Message, state: FSMContext) -> None:
     """Admin sent the content  deliver to buyer."""

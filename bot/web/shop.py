@@ -7554,6 +7554,36 @@ async def shop_orders(request: Request):
     })
 
 
+
+async def shop_link_bot(request: Request):
+    auth = _shop_auth(request)
+    if auth is None:
+        return RedirectResponse("/shop")
+    tid = auth["telegram_id"]
+    if tid > 0:
+        return HTMLResponse("<h2>حسابك مرتبط بالبوت أصلاً ✅</h2><p><a href='/shop/account'>عودة لحسابي</a></p>")
+    import secrets as _sec
+    code = f"{_sec.randbelow(900000)+100000}"
+    async with Database().session() as session:
+        await session.execute(text(
+            "CREATE TABLE IF NOT EXISTS account_link_codes "
+            "(code TEXT PRIMARY KEY, email_user_id BIGINT NOT NULL, "
+            "expires_at TIMESTAMPTZ NOT NULL, used BOOLEAN NOT NULL DEFAULT FALSE)"))
+        await session.execute(text(
+            "DELETE FROM account_link_codes WHERE email_user_id=:u"), {"u": tid})
+        await session.execute(text(
+            "INSERT INTO account_link_codes(code,email_user_id,expires_at) "
+            "VALUES(:c,:u,now()+interval '10 minutes')"), {"c": code, "u": tid})
+        await session.commit()
+    return HTMLResponse(
+        "<div style='font-family:sans-serif;text-align:center;padding:30px'>"
+        "<h2>🔗 ربط حساب البوت</h2>"
+        "<p>افتح البوت بعد متابعة قناة التحديثات والتسجيل فيه، ثم أرسل:</p>"
+        f"<h1 dir='ltr'>/link {code}</h1>"
+        "<p>الرمز صالح 10 دقائق. بعد الربط سيتوحد رصيدك وطلباتك في البوت والموقع.</p>"
+        "<p><a href='https://t.me/YemenSubscriptionsBot'>فتح البوت</a> · "
+        "<a href='/shop/account'>عودة لحسابي</a></p></div>")
+
 async def shop_account(request: Request):
     _acc_auth = _shop_auth(request)
     if _acc_auth:
@@ -12985,6 +13015,7 @@ shop_routes = [
     Route("/shop/buy/local/{sub_id:int}/photo", shop_buy_local_photo, methods=["POST"]),
     Route("/shop/buy/supplier/{supplier_id:int}/{product_id:int}/photo", shop_buy_supplier_photo, methods=["POST"]),
     Route("/shop/account", shop_account, methods=["GET", "HEAD"]),
+    Route("/shop/link-bot", shop_link_bot, methods=["GET"]),
     Route("/shop/rules", shop_rules, methods=["GET", "HEAD"]),
     Route("/shop/help", shop_help, methods=["GET", "HEAD"]),
     Route("/shop/settings", shop_settings, methods=["GET"]),
