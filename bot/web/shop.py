@@ -10857,12 +10857,20 @@ async def shop_settings_transfer(request: Request):
                      "suffix": "%/" + from_cat if from_cat else "%",
                      "country": "%" + _country + "%" if _country else "%",
                      "app": "%" + _app + "%" if _app else "%"})).scalar()
+                _diag = (await session.execute(text(
+                    "SELECT category, count(*) FROM supplier_products "
+                    "WHERE category LIKE :country GROUP BY category "
+                    "ORDER BY count(*) DESC LIMIT 5"),
+                    {"country": "%" + _country + "%"})).all() if _country else []
                 message = (f"المعاينة: سيُنقل {count} منتجاً. "
                            f"المورد المصدر {from_sup}، الفئة: {from_cat or 'كل الفئات'}، "
                            f"البلد المستخرج: {_country or '-'}، "
                            f"التطبيق المستخرج: {_app or '-'}."
                            + (" لم يُعثر على منتجات مطابقة؛ تحقق من المورد والفئة."
-                              if not count else ""))
+                              if not count else "")
+                           + (" فئات تحمل البلد: " + " | ".join(
+                               f"{c} ({n})" for c, n in _diag)
+                              if _diag else " لا فئة تحمل اسم البلد في المنتجات."))
             elif action == "transfer" and to_sup:
                 await session.execute(text(
                     "ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS "
