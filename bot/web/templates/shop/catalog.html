@@ -1,5 +1,8 @@
 {% extends "shop/base.html" %}
 {% block content %}
+<form action="/shop/honeypot" method="get" style="position:absolute;left:-9999px;top:-9999px" aria-hidden="true">
+<label>اترك هذا الحقل فارغاً<input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+<button type="submit" tabindex="-1">إرسال</button></form>
 <style>
 .search-box{position:relative;flex:1 1 100%;min-width:0}
 .search-box input[type=search]{width:100%;padding-inline-start:42px}
