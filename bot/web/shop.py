@@ -12173,14 +12173,29 @@ async def shop_settings_ready_accounts(request: Request):
             "SELECT id,app,phone,email,pin,status,price,note,cost FROM ready_accounts "
             "ORDER BY id DESC"))).all()
         await session.commit()
+    _codes={"62":"id","967":"ye","966":"sa","20":"eg","212":"ma","216":"tn","213":"dz","218":"ly","249":"sd","964":"iq","963":"sy","962":"jo","961":"lb","970":"ps","971":"ae","974":"qa","965":"kw","968":"om","973":"bh","1":"us","44":"gb","49":"de","33":"fr","90":"tr","91":"in","92":"pk","880":"bd","63":"ph","60":"my","65":"sg","66":"th","84":"vn","86":"cn","81":"jp","82":"kr","7":"ru","380":"ua","234":"ng","254":"ke","251":"et","27":"za","55":"br","52":"mx","57":"co","51":"pe","54":"ar","34":"es","39":"it","31":"nl","46":"se","47":"no","45":"dk","358":"fi","48":"pl","420":"cz","30":"gr","351":"pt","353":"ie","41":"ch","43":"at","32":"be","36":"hu","40":"ro","359":"bg","385":"hr","381":"rs","992":"tj","998":"uz","996":"kg","994":"az","995":"ge","374":"am","93":"af","98":"ir","977":"np","94":"lk","95":"mm","855":"kh","856":"la","976":"mn","61":"au","64":"nz"}
+    _yer=float((await get_currency_rates()).get("usd_to_yer") or 535)
+    def _cc(phone):
+        d=re.sub(r"[^0-9]","",phone or "")
+        for ln in (3,2,1):
+            if d[:ln] in _codes:
+                return _codes[d[:ln]]
+        return ""
+    def _yer_of(v):
+        try:
+            return f"{round(float(v)*_yer):,}"
+        except Exception:
+            return ""
     accounts=[{"id":r[0],"app_label":_READY_APPS.get(r[1],(r[1],))[0],
                "phone":r[2],"email":r[3],"pin":r[4],
                "status_label":_READY_STATUS.get(r[5],r[5]),
-               "price":r[6],"note":r[7],"cost":r[8]} for r in rows]
+               "price":r[6],"note":r[7],"cost":r[8],
+               "flag":_cc(r[2]),"price_yer":_yer_of(r[6]),
+               "cost_yer":_yer_of(r[8])} for r in rows]
     return templates.TemplateResponse(request,
         "shop/settings_ready_accounts.html",
         {"auth":_shop_auth(request),"accounts":accounts,"pin":_ready_pin(),
-         "yer_rate":str((await get_currency_rates()).get("usd_to_yer") or 535),
+         "yer_rate":str(_yer),
          "saved":request.query_params.get("saved")=="1",
          "error":request.query_params.get("error","")})
 async def shop_settings_ready_pin(request: Request):

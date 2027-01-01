@@ -62,7 +62,7 @@
 <div class="ra-item">
 <b>{{ a.app_label }}</b> — <span dir="ltr">{{ a.phone }}</span>
 <div class="ra-meta">البريد: <span dir="ltr">{{ a.email }}</span></div>
-<div class="ra-meta">PIN: <span dir="ltr">{{ a.pin }}</span> · الحالة: {{ a.status_label }}{% if a.cost %} · التكلفة ${{ a.cost }}{% endif %}{% if a.price %} · البيع ${{ a.price }}{% endif %}</div>
+<div class="ra-meta">PIN: <span dir="ltr">{{ a.pin }}</span> · الحالة: {{ a.status_label }}{% if a.cost %} · التكلفة ${{ a.cost }} (≈ {{ a.cost_yer }} ريال يمني){% endif %}{% if a.price %} · البيع ${{ a.price }} (≈ {{ a.price_yer }} ريال يمني){% endif %}</div>
 {% if a.note %}<div class="ra-meta">{{ a.note }}</div>{% endif %}
 <div class="ra-actions">
 <form method="get" action="/shop/settings/ready-accounts/{{ a.id }}/edit">
