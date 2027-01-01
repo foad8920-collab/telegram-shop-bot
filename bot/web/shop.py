@@ -12633,9 +12633,7 @@ def _ready_country(phone):
         if phone.startswith(code):
             return _READY_COUNTRIES[code]
     return ("🌍","دولة أخرى","xx")
-async def shop_settings_ready_sync_products(request: Request):
-    if not await _is_shop_admin_async(request):
-        return RedirectResponse("/shop/settings/login", status_code=303)
+async def _sync_ready_products():
     async with Database().session() as session:
         await _ready_table(session)
         rows=(await session.execute(text(
@@ -12678,7 +12676,21 @@ async def shop_settings_ready_sync_products(request: Request):
             "VALUES('حسابات واتساب جاهزة ومجربة','أرقام تفعيل لجميع التطبيقات',TRUE,"
             "'حسابات واتساب مفعّلة ومجرّبة من عندنا قبل عرضها، تدخل برقمك ويصلك كود التحقق على البريد بضغطة زر، بلا VPN وبلا تعقيد.') "
             "ON CONFLICT(name) DO UPDATE SET parent=EXCLUDED.parent,is_active=TRUE"))
+        _exts = [f"own-ready-{a}-{c}" for (a, c) in groups]
+        if _exts:
+            await session.execute(text(
+                "UPDATE supplier_products SET stock=0,is_visible=FALSE "
+                "WHERE external_id LIKE 'own-ready-%' AND external_id <> ALL(:exts)"),
+                {"exts": _exts})
+        else:
+            await session.execute(text(
+                "UPDATE supplier_products SET stock=0,is_visible=FALSE "
+                "WHERE external_id LIKE 'own-ready-%'"))
         await session.commit()
+async def shop_settings_ready_sync_products(request: Request):
+    if not await _is_shop_admin_async(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    await _sync_ready_products()
     return RedirectResponse("/shop/settings/ready-accounts?saved=1", status_code=303)
 async def shop_settings_ready_create(request: Request):
     if not await _is_shop_admin_async(request):
@@ -12746,6 +12758,7 @@ async def shop_settings_ready_status(request: Request):
                 "UPDATE ready_accounts SET status=:s WHERE id=:i"),
                 {"s":status,"i":request.path_params["acc_id"]})
             await session.commit()
+        await _sync_ready_products()
     return RedirectResponse("/shop/settings/ready-accounts?saved=1",status_code=303)
 async def shop_settings_ready_delete(request: Request):
     if not await _is_shop_admin_async(request):
@@ -12756,6 +12769,7 @@ async def shop_settings_ready_delete(request: Request):
             "DELETE FROM ready_accounts WHERE id=:i"),
             {"i":request.path_params["acc_id"]})
         await session.commit()
+    await _sync_ready_products()
     return RedirectResponse("/shop/settings/ready-accounts?saved=1",status_code=303)
 
 
@@ -12777,6 +12791,7 @@ async def shop_settings_ready_edit(request: Request):
                  "cost":(form.get("cost") or "").strip() or None,
                  "note":(form.get("note") or "").strip() or None,"i":acc_id})
             await session.commit()
+            await _sync_ready_products()
             return RedirectResponse("/shop/settings/ready-accounts?saved=1",status_code=303)
         r=(await session.execute(text(
             "SELECT id,app,phone,email,pin,status,price,note,cost "
