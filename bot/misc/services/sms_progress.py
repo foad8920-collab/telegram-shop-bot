@@ -436,7 +436,27 @@ async def check_sms_order(bot, order_id, by_customer=False) -> str:
         rd = order.response_data if isinstance(
             order.response_data, dict) else {}
         sms = dict(rd.get("sms") or {})
-        if sms.get("state") != "waiting" or not sms.get("external_id"):
+        if sms.get("state") != "waiting":
+            return "idle"
+        if sms.get("own_ready"):
+            from bot.web.shop import _yemenacc_fetch_code
+            import asyncio as _aio
+            res = await _aio.to_thread(_yemenacc_fetch_code, sms.get("email") or "")
+            if not res.get("code"):
+                return "wait"
+            rd2 = dict(order.response_data or {}); sms2 = dict(rd2.get("sms") or {})
+            sms2["code"] = res["code"]; sms2["state"] = "delivered"; rd2["sms"] = sms2
+            order.response_data = rd2; order.status = "completed"
+            from sqlalchemy import text as _text
+            await session.execute(_text("UPDATE ready_accounts SET status='sold' WHERE id=:i"), {"i": sms.get("ready_account_id")})
+            await session.commit()
+            if bot is not None and int(order.user_id or 0) > 0:
+                try:
+                    await bot.send_message(int(order.user_id), f"✅ وصل كود حسابك الجاهز: <code>{res['code']}</code>\nبعد الدخول غيّر البريد وفعّل التحقق بخطوتين.", parse_mode="HTML")
+                except Exception:
+                    pass
+            return "deliver"
+        if not sms.get("external_id"):
             return "idle"
         supplier = await session.get(Supplier, order.supplier_id)
         user_id = order.user_id

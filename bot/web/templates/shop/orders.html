@@ -130,6 +130,7 @@
     {% if not o.sms.ready %}<p>⚠️ إن قال التطبيق إن الكود أُرسل إلى جهاز آخر، فالرقم مسجل به حساب من قبل ولن يصل الكود برسالة؛ اضغط «استبدال الرقم» فوراً بلا أي مبلغ إضافي، وتبدأ مهلة 20 دقيقة جديدة.</p>{% endif %}
     <p class="sms-actions">
       <button type="button" class="btn sms-code">📩 جلب الكود</button>
+      {% if o.sms.own_ready %}<button type="button" class="btn ghost sms-cancel">❌ إلغاء الشراء (خلال دقيقتين)</button>{% endif %}
       {% if not o.sms.ready %}<button type="button" class="btn ghost sms-replace" data-wait="{{ o.sms.replace_wait or 0 }}"{% if o.sms.replace_wait %} disabled{% endif %}>🔄 استبدال الرقم{% if o.sms.replace_wait %} (بعد {{ o.sms.replace_wait }} ثانية){% endif %}</button>
       <button type="button" class="btn ghost sms-cancel" data-wait="{{ o.sms.replace_wait or 0 }}"{% if o.sms.replace_wait %} disabled{% endif %}>❌ إلغاء الرقم{% if o.sms.replace_wait %} (بعد {{ o.sms.replace_wait }} ثانية){% endif %}</button>{% endif %}
     </p>

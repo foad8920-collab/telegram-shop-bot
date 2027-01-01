@@ -2550,6 +2550,36 @@ async def customer_sms_code(call: CallbackQuery) -> None:
     order, supplier, is_hero = await _sms_customer_order(call)
     if order is None:
         return
+    _rd = order.response_data if isinstance(order.response_data, dict) else {}
+    _sms = dict(_rd.get("sms") or {})
+    if _sms.get("own_ready"):
+        try:
+            _bought = datetime.fromisoformat(str(_sms.get("bought_at") or "").replace("Z", "+00:00"))
+            if _bought.tzinfo is None: _bought = _bought.replace(tzinfo=timezone.utc)
+            _elapsed = (datetime.now(timezone.utc) - _bought).total_seconds()
+        except Exception:
+            _elapsed = 9999
+        if _sms.get("code") or _sms.get("state") != "waiting":
+            await call.message.answer("وصل الكود أو أُغلق الطلب، فلا يمكن الإلغاء.")
+            return
+        if _elapsed > 120:
+            await call.message.answer("انتهت مهلة الإلغاء (دقيقتان). إن لم يصل كود سيُلغى الشراء بعد 20 دقيقة ويعود مبلغك.")
+            return
+        from sqlalchemy import text as _text
+        async with Database().session() as session:
+            o = await session.get(SupplierOrder, order.id)
+            total = Decimal(str((o.response_data or {}).get("total_usd") or o.selling_price or 0))
+            u = (await session.execute(select(User).where(User.telegram_id == o.user_id).with_for_update())).scalar_one_or_none()
+            if u is not None:
+                u.balance = Decimal(str(u.balance or 0)) + total
+            await session.execute(_text("UPDATE ready_accounts SET status='ready' WHERE id=:i AND status='reserved'"), {"i": _sms.get("ready_account_id")})
+            prod = await session.get(SupplierProduct, o.product_id)
+            if prod is not None: prod.stock = int(prod.stock or 0) + 1
+            o.status = "cancelled"
+            rd2 = dict(o.response_data or {}); st2 = dict(rd2.get("sms") or {}); st2["state"] = "cancelled"; rd2["sms"] = st2; o.response_data = rd2
+            await session.commit()
+        await call.message.answer("💙 أُلغي الشراء وعاد مبلغك كاملاً إلى رصيدك في المحفظة.")
+        return
     if is_hero:
         _rd = order.response_data if isinstance(
             order.response_data, dict) else {}

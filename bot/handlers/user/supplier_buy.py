@@ -706,6 +706,20 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
                 await call.answer("الكمية لم تعد متوفرة.", show_alert=True)
                 return
 
+            _own_ready = None
+            if str(product.external_id or "").startswith("own-ready-"):
+                from sqlalchemy import text as _text
+                _cc = str(product.external_id).rsplit("-", 1)[-1]
+                _codes = {"id": "+62", "us": "+1", "eg": "+20", "ye": "+967", "sa": "+966", "gb": "+44", "de": "+49", "fr": "+33", "in": "+91", "pk": "+92", "bd": "+880", "ng": "+234", "ke": "+254", "ma": "+212", "dz": "+213", "tn": "+216", "iq": "+964", "sy": "+963", "jo": "+962", "ae": "+971", "qa": "+974", "kw": "+965", "om": "+968", "bh": "+973", "tr": "+90", "ru": "+7", "ua": "+380", "vn": "+84", "ph": "+63", "th": "+66", "my": "+60", "sg": "+65", "br": "+55", "mx": "+52", "ar": "+54", "cl": "+56", "co": "+57", "za": "+27"}
+                _prefix = _codes.get(_cc, "")
+                _rows = (await session.execute(_text("SELECT id,phone,email FROM ready_accounts WHERE status='ready' ORDER BY id FOR UPDATE"))).all()
+                for _r in _rows:
+                    if _prefix and str(_r[1] or "").startswith(_prefix):
+                        _own_ready = _r; break
+                if _own_ready is None or qty != 1:
+                    await call.answer("الكمية لم تعد متوفرة.", show_alert=True)
+                    return
+                await session.execute(_text("UPDATE ready_accounts SET status='reserved' WHERE id=:i"), {"i": _own_ready[0]})
             # Deduct balance (sub-cent kept for SMM totals)
             user.balance = user_balance - total
 
@@ -722,8 +736,9 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
                 cost_price=product.cost_price,
                 selling_price=unit_price,
                 profit=(unit_price - _cost_unit(product)) * qty,
-                status="pending",
+                status="processing" if _own_ready else "pending",
                 response_data={
+                    **({"sms": {"state": "waiting", "phone": _own_ready[1], "email": _own_ready[2], "ready_account_id": _own_ready[0], "own_ready": True, "service": "whatsapp", "bought_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}} if _own_ready else {}),
                     "payment_method": "balance",
                     "target_url": data.get("sb_target") or "",
                     "total_usd": str(total.quantize(Decimal("0.000001"))),
@@ -739,6 +754,7 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
             supplier_id = product.supplier_id
             product_external_id = str(getattr(product, "external_id", "") or "")
             product_in_local = bool(getattr(product, "show_in_local", False))
+            own_phone = _own_ready[1] if _own_ready else ""
             new_balance = user.balance
 
     except Exception as e:
@@ -766,6 +782,8 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
         supplier_note = "<b>رقم تفعيل: اضغط شراء من المورد الآن، فيصل الرقم للعميل مع زرّي جلب الكود والإلغاء تلقائياً.</b>"
     if str(product_external_id or "").startswith(("wa-ready-", "tg-")):
         supplier_note = "<b>رقم جاهز: اضغط شراء من المورد الآن، فيصل الرقم للعميل مباشرة مع التعليمات وزر جلب الكود، وزر الإلغاء عندك أنت فقط.</b>"
+    if str(product_external_id or "").startswith("own-ready-"):
+        supplier_note = "<b>حسابنا الجاهز: حُجز حساب ووصل الرقم وزر جلب الكود للعميل، لا شراء من مورد.</b>"
     admin_text = NL.join([
         f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
         "====================",
@@ -814,6 +832,19 @@ async def supplier_buy_balance(call: CallbackQuery, state: FSMContext) -> None:
         except Exception as e:
             logger.warning("Failed to notify admin %s: %s", admin_id, e)
 
+    if own_phone:
+        try:
+            await bot.send_message(user_id, NL.join([
+                "✅ حسابك الجاهز محجوز لك",
+                f"رقمك: <code>{own_phone}</code>",
+                "أدخل الرقم في واتساب، وسيظهر طلب كود التحقق عبر البريد تلقائياً، ثم اضغط زر جلب الكود هنا.",
+                "يمكنك إلغاء الشراء خلال دقيقتين إن لم تجلب الكود، وإن لم يصل كود خلال 20 دقيقة يعود مبلغك لرصيدك.",
+            ]), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="📩 جلب الكود", callback_data=f"sb_sms_code:{order_id}", style="primary"),
+                InlineKeyboardButton(text="❌ إلغاء الشراء", callback_data=f"sb_sms_cancel:{order_id}", style="danger"),
+            ]]))
+        except Exception:
+            logger.exception("own ready customer message failed")
     # Notify user
     user_text = NL.join([
         "تم إتمام طلبك بنجاح!",

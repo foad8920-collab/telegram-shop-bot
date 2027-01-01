@@ -5669,6 +5669,23 @@ async def shop_buy_local(request: Request):
                 if len(codes) < required_codes:
                     return _fail("no_codes")
             # Exact deduction (10dp) + Operations row, inside the same transaction.
+            _own_ready = None
+            if str(product.external_id or "").startswith("own-ready-"):
+                if qty != 1:
+                    return _fail("invalid_qty")
+                _cc = str(product.external_id).rsplit("-", 1)[-1]
+                _rows = (await session.execute(text(
+                    "SELECT id,phone,email FROM ready_accounts "
+                    "WHERE status='ready' ORDER BY id FOR UPDATE"))).all()
+                for _r in _rows:
+                    if _ready_country(_r[1] or "")[2] == _cc:
+                        _own_ready = _r
+                        break
+                if _own_ready is None:
+                    return _fail("out_of_stock")
+                await session.execute(text(
+                    "UPDATE ready_accounts SET status='reserved' WHERE id=:i"),
+                    {"i": _own_ready[0]})
             user.balance = balance - total
             session.add(Operations(user_id=tid, operation_value=-total))
             if delivery_type != "codes":
@@ -5830,8 +5847,15 @@ async def shop_buy_supplier(request: Request):
                 cost_price=product.cost_price,
                 selling_price=unit,
                 profit=(unit - _supplier_cost_unit(product)) * qty,
-                status="pending",
+                status="processing" if _own_ready else "pending",
                 response_data={
+                    **({"sms": {"state": "waiting", "phone": _own_ready[1],
+                                 "email": _own_ready[2],
+                                 "ready_account_id": _own_ready[0],
+                                 "own_ready": True, "service": "whatsapp",
+                                 "bought_at": __import__("datetime").datetime.now(
+                                     __import__("datetime").timezone.utc).isoformat()}}
+                       if _own_ready else {}),
                     "payment_method": "balance",
                     "target_url": target_url,
                     "total_usd": str(total.quantize(Decimal("0.000001"))),
@@ -5868,6 +5892,8 @@ async def shop_buy_supplier(request: Request):
         supplier_note = "<b>رقم تفعيل: اضغط شراء من المورد الآن، فيصل الرقم للعميل مع زرّي جلب الكود والإلغاء تلقائياً.</b>"
     if str(product_external_id or "").startswith(("wa-ready-", "tg-")):
         supplier_note = "<b>رقم جاهز: اضغط شراء من المورد الآن، فيصل الرقم للعميل مباشرة مع التعليمات وزر جلب الكود، وزر الإلغاء عندك أنت فقط.</b>"
+    if str(product_external_id or "").startswith("own-ready-"):
+        supplier_note = "<b>حسابنا الجاهز: حُجز حساب للعميل ووصل الرقم وزر جلب الكود في طلباته، لا شراء من مورد.</b>"
     admin_text = "\n".join([
         f"{supplier_icon} <b>طلب شراء جديد من {supplier_name}</b>",
         "====================",
@@ -7025,16 +7051,17 @@ def _sms_order_info(order, product):
     _ext = str(getattr(product, "external_id", "") or "") \
         if product is not None else ""
     if product is None or not _ext.startswith(
-            ("sms-", "wa-ready-", "tg-")):
+            ("sms-", "wa-ready-", "tg-", "own-ready-")):
         return None
-    _ready = _ext.startswith(("wa-ready-", "tg-"))
+    _ready = _ext.startswith(("wa-ready-", "tg-", "own-ready-"))
     rd = order.response_data if isinstance(
         order.response_data, dict) else {}
     state = dict(rd.get("sms") or rd.get("hero") or {})
     if not state:
         return {"state": "pending", "phone": "", "code": "",
-                "wa": _ext.startswith("wa-ready-"),
-                "ready": _ready}
+                "wa": _ext.startswith(("wa-ready-", "own-ready-")),
+                "ready": _ready,
+                "own_ready": _ext.startswith("own-ready-")}
     service = str(state.get("service") or "").strip().lower()
     if not service:
         parts = str(product.external_id or "").split("-")
@@ -7055,8 +7082,9 @@ def _sms_order_info(order, product):
         "phone": str(state.get("phone") or ""),
         "code": str(state.get("code") or ""),
         "wa": service in ("wa", "whatsapp")
-        or _ext.startswith("wa-ready-"),
+        or _ext.startswith(("wa-ready-", "own-ready-")),
         "ready": _ready,
+        "own_ready": _ext.startswith("own-ready-"),
         "replace_wait": wait,
     }
 
@@ -7083,10 +7111,65 @@ async def _sms_order_action(request, action):
         _ext = str(getattr(product, "external_id", "") or "") \
             if product is not None else ""
         if not (product is not None and _ext.startswith(
-                ("sms-", "wa-ready-", "tg-"))):
+                ("sms-", "wa-ready-", "tg-", "own-ready-"))):
             return JSONResponse(
                 {"ok": False, "error": "لا يوجد رقم لهذا الطلب."},
                 status_code=400)
+
+        if _ext.startswith("own-ready-"):
+            rd = order.response_data if isinstance(order.response_data, dict) else {}
+            state = dict(rd.get("sms") or {})
+            from datetime import datetime as _dt, timezone as _tz
+            try:
+                _bought = _dt.fromisoformat(str(state.get("bought_at") or "").replace("Z", "+00:00"))
+                if _bought.tzinfo is None: _bought = _bought.replace(tzinfo=_tz.utc)
+                _elapsed = (_dt.now(_tz.utc) - _bought).total_seconds()
+            except Exception:
+                _elapsed = 9999
+            async def _own_refund(reason):
+                async with Database().session() as ss:
+                    o = await ss.get(SupplierOrder, order_id)
+                    if o is None or o.status in ("completed", "cancelled", "rejected"):
+                        return False
+                    total = Decimal(str((o.response_data or {}).get("total_usd") or o.selling_price or 0))
+                    u = (await ss.execute(select(User).where(User.telegram_id == o.user_id).with_for_update())).scalar_one_or_none()
+                    if u is not None:
+                        u.balance = Decimal(str(u.balance or 0)) + total
+                        ss.add(Operations(user_id=o.user_id, operation_value=total))
+                    await ss.execute(text("UPDATE ready_accounts SET status='ready' WHERE id=:i AND status='reserved'"), {"i": state.get("ready_account_id")})
+                    prod = await ss.get(SupplierProduct, o.product_id)
+                    if prod is not None:
+                        prod.stock = int(prod.stock or 0) + 1
+                    o.status = "cancelled"
+                    rd2 = dict(o.response_data or {}); st2 = dict(rd2.get("sms") or {}); st2["state"] = reason; rd2["sms"] = st2; o.response_data = rd2
+                    await ss.commit()
+                    return True
+            if action == "cancel":
+                if state.get("code"):
+                    return JSONResponse({"ok": True, "result": "idle", "message": "وصل الكود، فلا يمكن الإلغاء."})
+                if _elapsed > 120:
+                    return JSONResponse({"ok": True, "result": "idle", "message": "انتهت مهلة الإلغاء (دقيقتان). إن لم يصل كود سيُلغى الشراء تلقائياً بعد 20 دقيقة ويعود مبلغك."})
+                ok = await _own_refund("cancelled")
+                return JSONResponse({"ok": True, "result": "refund" if ok else "idle", "message": "أُلغي الشراء وعاد مبلغك كاملاً إلى رصيدك في المحفظة ✅" if ok else "لا يوجد شراء قيد الانتظار.", "reload": ok})
+            if action == "code":
+                if state.get("code"):
+                    return JSONResponse({"ok": True, "decision": "deliver", "message": "الكود في بطاقة الطلب ✅", "reload": True})
+                if _elapsed > 1200:
+                    ok = await _own_refund("timeout")
+                    return JSONResponse({"ok": True, "decision": "refund_timeout", "message": "انتهت 20 دقيقة دون كود، أُلغي الشراء وعاد مبلغك لرصيدك.", "reload": ok})
+                import asyncio as _aio
+                res = await _aio.to_thread(_yemenacc_fetch_code, state.get("email") or "")
+                if res.get("code"):
+                    async with Database().session() as ss:
+                        o = await ss.get(SupplierOrder, order_id)
+                        rd2 = dict(o.response_data or {}); st2 = dict(rd2.get("sms") or {})
+                        st2["code"] = res["code"]; st2["state"] = "delivered"; rd2["sms"] = st2
+                        o.response_data = rd2; o.status = "completed"
+                        await ss.execute(text("UPDATE ready_accounts SET status='sold' WHERE id=:i"), {"i": state.get("ready_account_id")})
+                        await ss.commit()
+                    return JSONResponse({"ok": True, "decision": "deliver", "message": "وصل الكود ✅ تجده في بطاقة الطلب.", "reload": True})
+                return JSONResponse({"ok": True, "decision": "wait", "message": "الكود لم يصل بعد. أدخل الرقم في واتساب، وسيظهر طلب الكود عبر البريد تلقائياً، ثم اضغط جلب الكود هنا."})
+            return JSONResponse({"ok": True, "result": "idle", "message": "الاستبدال غير متاح للحساب الجاهز."})
         if action in ("cancel", "replace") and _ext.startswith(
                 ("wa-ready-", "tg-")):
             # Ready numbers: cancel is the admin's button only.
