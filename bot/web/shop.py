@@ -10850,18 +10850,32 @@ async def shop_settings_transfer(request: Request):
                 to_api = (await session.execute(text(
                     "SELECT COALESCE(api_url,'') FROM suppliers WHERE id=:t"),
                     {"t": to_sup})).scalar() or ""
+                leaf = from_cat.rsplit("/", 1)[-1] if from_cat else ""
+                new_path = ((to_cat + "/" + leaf)
+                            if to_cat and leaf else (leaf or to_cat))
                 await session.execute(text(
                     "UPDATE supplier_products SET display_supplier_id = :t, "
                     "show_in_local = :local, "
-                    "category = CASE WHEN :tc = '' THEN category "
-                    "ELSE :tc END "
+                    "category = CASE WHEN :c = '' THEN category "
+                    "WHEN category = :c THEN :np "
+                    "ELSE :np || substring(category from :pos) END "
                     "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
                     "AND (:c = '' OR category = :c "
                     "OR category LIKE :like)"),
-                    {"t": to_sup, "tc": to_cat,
+                    {"t": to_sup, "np": new_path,
+                     "pos": len(from_cat) + 1,
                      "local": to_api.startswith("local://"),
                      "s": from_sup, "c": from_cat,
                      "like": from_cat + "/%" if from_cat else "%"})
+                try:
+                    await session.execute(text(
+                        "UPDATE supplier_categories SET supplier_id=:t, "
+                        "parent_path=:pp WHERE supplier_id=:s "
+                        "AND name=:leaf"),
+                        {"t": to_sup, "pp": to_cat,
+                         "s": from_sup, "leaf": leaf})
+                except Exception:
+                    pass
                 await session.commit()
                 message = "تم النقل ✅"
             elif action == "add_category":
