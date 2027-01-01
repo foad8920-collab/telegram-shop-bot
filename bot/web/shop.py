@@ -1651,8 +1651,9 @@ async def shop_catalog(request: Request):
                         .limit(_SEARCH_LIMIT)
                     )
                     if supplier_id is not None:
-                        sup_q = sup_q.where(
-                            SupplierProduct.supplier_id == supplier_id)
+                        sup_q = sup_q.where(text(
+                            "COALESCE(display_supplier_id, supplier_id) "
+                            "= :disp_sup").bindparams(disp_sup=supplier_id))
                     if category_filter:
                         sup_q = sup_q.where(
                             SupplierProduct.category == category_filter)
@@ -2930,6 +2931,9 @@ async def _ensure_site_tables(session):
         await session.execute(text(
             "ALTER TABLE local_categories "
             "ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''"))
+        await session.execute(text(
+            "ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS "
+            "display_supplier_id INTEGER"))
         # v250: known activation subcategories under أرقام تفعيل
         # (owner adds any others himself from the panel).
         for _i, (_n, _ic) in enumerate((
@@ -10773,6 +10777,51 @@ async def shop_settings_transfer(request: Request):
         return RedirectResponse("/shop/settings/login", status_code=303)
     message = ""
     async with Database().session() as session:
+        try:
+            await session.execute(text(
+                "CREATE TABLE IF NOT EXISTS supplier_categories "
+                "(id SERIAL PRIMARY KEY, supplier_id INTEGER NOT NULL, "
+                "parent_path TEXT NOT NULL DEFAULT '', "
+                "name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', "
+                "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+                "UNIQUE(supplier_id, parent_path, name))"))
+            await session.execute(text(
+                "ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS "
+                "display_supplier_id INTEGER"))
+            num_id = (await session.execute(text(
+                "SELECT id FROM suppliers WHERE api_url='local://numbers' "
+                "ORDER BY id LIMIT 1"))).scalar()
+            if num_id:
+                rows = (await session.execute(text(
+                    "SELECT name, COALESCE(parent,'') FROM local_categories "
+                    "WHERE is_active = TRUE"))).all()
+                parent_of = {n: (par or "").strip() for n, par in rows}
+                root = "أرقام تفعيل لجميع التطبيقات"
+                for name in parent_of:
+                    chain, cur, seen = [], name, set()
+                    while cur and cur not in seen:
+                        seen.add(cur); chain.append(cur)
+                        cur = parent_of.get(cur, "")
+                    chain = list(reversed(chain))
+                    if root in chain:
+                        rel = chain[chain.index(root) + 1:]
+                        if rel:
+                            await session.execute(text(
+                                "INSERT INTO supplier_categories"
+                                "(supplier_id,parent_path,name) "
+                                "VALUES(:s,:p,:n) ON CONFLICT DO NOTHING"),
+                                {"s": num_id,
+                                 "p": "/".join(rel[:-1]), "n": rel[-1]})
+                await session.execute(text(
+                    "UPDATE supplier_products SET display_supplier_id=:s "
+                    "WHERE show_in_local = TRUE AND category IN "
+                    "(SELECT name FROM local_categories WHERE parent=:root "
+                    "OR parent IN (SELECT name FROM local_categories "
+                    "WHERE parent=:root))"),
+                    {"s": num_id, "root": root})
+                await session.commit()
+        except Exception:
+            await session.rollback()
         suppliers = [{"id": r[0], "name": r[1]} for r in (
             await session.execute(text(
                 "SELECT id, COALESCE(display_name, name) "
@@ -10796,12 +10845,23 @@ async def shop_settings_transfer(request: Request):
                 message = f"سيُنقل {count} منتجاً."
             elif action == "transfer" and to_sup:
                 await session.execute(text(
-                    "UPDATE supplier_products SET supplier_id = :t, "
+                    "ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS "
+                    "display_supplier_id INTEGER"))
+                to_api = (await session.execute(text(
+                    "SELECT COALESCE(api_url,'') FROM suppliers WHERE id=:t"),
+                    {"t": to_sup})).scalar() or ""
+                await session.execute(text(
+                    "UPDATE supplier_products SET display_supplier_id = :t, "
+                    "show_in_local = :local, "
                     "category = CASE WHEN :tc = '' THEN category "
-                    "ELSE :tc END WHERE supplier_id = :s "
-                    "AND (:c = '' OR category = :c)"),
+                    "ELSE :tc END "
+                    "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
+                    "AND (:c = '' OR category = :c "
+                    "OR category LIKE :like)"),
                     {"t": to_sup, "tc": to_cat,
-                     "s": from_sup, "c": from_cat})
+                     "local": to_api.startswith("local://"),
+                     "s": from_sup, "c": from_cat,
+                     "like": from_cat + "/%" if from_cat else "%"})
                 await session.commit()
                 message = "تم النقل ✅"
             elif action == "add_category":
@@ -10956,14 +11016,19 @@ async def shop_settings_transfer_data(request: Request):
     supplier = int(request.query_params.get("supplier") or 0)
     category = request.query_params.get("category") or ""
     async with Database().session() as session:
+        await session.execute(text(
+            "ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS "
+            "display_supplier_id INTEGER"))
         categories = [r[0] for r in (await session.execute(text(
             "SELECT DISTINCT category FROM supplier_products "
-            "WHERE supplier_id = :s AND category <> '' "
-            "ORDER BY category"), {"s": supplier})).all()]
+            "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
+            "AND category <> '' ORDER BY category"),
+            {"s": supplier})).all()]
         products = [{"id": r[0], "name": r[1]} for r in (
             await session.execute(text(
                 "SELECT id, name FROM supplier_products "
-                "WHERE supplier_id = :s AND category = :c "
+                "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
+                "AND category = :c "
                 "ORDER BY name LIMIT 500"),
                 {"s": supplier, "c": category})).all()] \
             if category else []
