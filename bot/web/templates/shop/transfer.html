@@ -47,6 +47,39 @@
 <div class="tr-btns"><button type="submit" name="action" value="add_category">➕ إضافة الفئة</button></div>
 </div>
 </form>
+
+<hr style="margin:24px 0">
+<h1>✏️ تعديل أو حذف فئة</h1>
+<form method="post" action="/shop/settings/transfer" onsubmit="return confirmEdit(this)">
+<div class="tr-card">
+<label>المورد<select name="edit_supplier" id="editSupplier">{% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
+<div id="editLevels"></div>
+<p class="tr-path" id="editPath"></p>
+<input type="hidden" name="edit_path" id="editPathInput" value="">
+<label>الاسم الجديد (للتعديل فقط)<input type="text" name="new_name" placeholder="اكتب الاسم الجديد"></label>
+<label style="display:flex;gap:8px;align-items:center;font-weight:400">
+<input type="checkbox" name="block_sync" value="1" style="width:22px;height:22px">
+إيقاف جلب هذه الفئة ومنتجاتها في المزامنة عند الحذف
+</label>
+<div class="tr-btns">
+<button type="submit" name="action" value="rename_category">✏️ تعديل الاسم</button>
+<button type="submit" name="action" value="delete_category">🗑️ حذف الفئة ومنتجاتها</button>
+</div>
+</div>
+</form>
+{% if blocked %}
+<div class="tr-card">
+<h2>🚫 فئات ممنوعة من الجلب في المزامنة</h2>
+{% for b in blocked %}
+<form method="post" action="/shop/settings/transfer" style="display:flex;gap:8px;align-items:center;justify-content:space-between;margin:8px 0">
+<span>{{ b.supplier_name }} ← {{ b.path }}</span>
+<input type="hidden" name="edit_supplier" value="{{ b.supplier_id }}">
+<input type="hidden" name="edit_path" value="{{ b.path }}">
+<button type="submit" name="action" value="unblock_category" style="min-height:44px;border-radius:10px;padding:8px 14px;cursor:pointer">إلغاء المنع</button>
+</form>
+{% endfor %}
+</div>
+{% endif %}
 {% if message %}<p><b>{{ message }}</b></p>{% endif %}
 <script>
 async function loadCats(sup, catSel, prodSel){
@@ -115,6 +148,61 @@ async function loadCatPaths(){
 }
 document.getElementById('catSupplier').onchange=loadCatPaths;
 loadCatPaths();
+
+let editPaths=[];
+function editChildren(parent){
+  const out=new Set();
+  editPaths.forEach(p=>{
+    const parts=p.split('/').map(x=>x.trim()).filter(Boolean);
+    const par=parent?parent.split('/'):[];
+    if(parts.length>par.length && par.every((v,i)=>parts[i]===v)) out.add(parts[par.length]);
+  });
+  return [...out].sort();
+}
+function renderEditLevels(){
+  const box=document.getElementById('editLevels'); box.innerHTML='';
+  let parent=''; const chosen=[];
+  function update(){
+    document.getElementById('editPathInput').value=parent;
+    const sup=document.getElementById('editSupplier');
+    document.getElementById('editPath').textContent=parent?
+      'الفئة المختارة: '+sup.options[sup.selectedIndex].text+' ← '+parent.split('/').join(' ← '):
+      'اختر فئة من القائمة';
+  }
+  function addLevel(depth){
+    const kids=editChildren(parent);
+    if(!kids.length) return;
+    const label=document.createElement('label');
+    label.textContent=depth===0?'الفئة':'فئة فرعية';
+    const sel=document.createElement('select');
+    sel.innerHTML='<option value="">— اختر —</option>'+
+      kids.map(k=>'<option value="'+k.replace(/"/g,'&quot;')+'">'+k+'</option>').join('');
+    sel.onchange=()=>{
+      while(box.children.length>depth+1) box.removeChild(box.lastChild);
+      chosen.length=depth;
+      if(sel.value){chosen.push(sel.value); parent=chosen.join('/'); addLevel(depth+1);}
+      else parent=chosen.join('/');
+      update();
+    };
+    label.appendChild(sel); box.appendChild(label);
+  }
+  addLevel(0); update();
+}
+async function loadEditPaths(){
+  const sup=document.getElementById('editSupplier');
+  const r=await fetch('/shop/settings/transfer/data?supplier='+sup.value);
+  const d=await r.json(); editPaths=d.paths||d.categories||[];
+  renderEditLevels();
+}
+function confirmEdit(form){
+  const act=document.activeElement?document.activeElement.value:'';
+  if(act==='delete_category'){
+    return confirm('سيُحذف هذا القسم وكل منتجاته وفرعياته نهائياً. متأكد؟');
+  }
+  return true;
+}
+document.getElementById('editSupplier').onchange=loadEditPaths;
+loadEditPaths();
 
 </script>
 {% endblock %}

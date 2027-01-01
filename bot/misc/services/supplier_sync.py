@@ -1025,6 +1025,14 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
             load_blocked_terms as _load_terms,
         )
         _blocked_terms = await _load_terms(session)
+        _blocked_cats = []
+        try:
+            from sqlalchemy import text as _sql_text
+            _blocked_cats = [r[0] for r in (await session.execute(_sql_text(
+                "SELECT path FROM blocked_categories "
+                "WHERE supplier_id = :s"), {"s": supplier_id})).all()]
+        except Exception:
+            await session.rollback()
         # Preload existing products for this supplier.
         # v84: visible sms-* rows are NOT preloaded either -
         # live 2026-12-17 that was all 33680 accumulated rows
@@ -1102,6 +1110,10 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                         (_desc_text + "\n\n" if _desc_text else "")
                         + _vpn_note)
             category = _extract_category(product)
+            if _blocked_cats and category and any(
+                    category == _bp or category.startswith(_bp + "/")
+                    for _bp in _blocked_cats):
+                continue
             cost_price = _extract_cost_price(product)
 
             stock = _extract_stock(product)

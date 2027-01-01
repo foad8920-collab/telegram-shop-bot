@@ -10845,11 +10845,109 @@ async def shop_settings_transfer(request: Request):
                             await session.rollback()
                         await session.commit()
                         message = f"أُضيفت الفئة ✅ {full}"
+
+            elif action in ("rename_category", "delete_category",
+                            "unblock_category"):
+                sup_id = int(form.get("edit_supplier") or 0)
+                path = str(form.get("edit_path") or "").strip().strip("/")
+                await session.execute(text(
+                    "CREATE TABLE IF NOT EXISTS blocked_categories "
+                    "(id SERIAL PRIMARY KEY, supplier_id INTEGER NOT NULL, "
+                    "path TEXT NOT NULL, "
+                    "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+                    "UNIQUE(supplier_id, path))"))
+                await session.execute(text(
+                    "CREATE TABLE IF NOT EXISTS supplier_categories "
+                    "(id SERIAL PRIMARY KEY, supplier_id INTEGER NOT NULL, "
+                    "parent_path TEXT NOT NULL DEFAULT '', "
+                    "name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', "
+                    "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+                    "UNIQUE(supplier_id, parent_path, name))"))
+                if action == "unblock_category":
+                    await session.execute(text(
+                        "DELETE FROM blocked_categories "
+                        "WHERE supplier_id=:s AND path=:p"),
+                        {"s": sup_id, "p": path})
+                    await session.commit()
+                    message = "أُلغي منع الجلب ✅ ستعود الفئة في المزامنة التالية."
+                elif not sup_id or not path:
+                    message = "اختر المورد والفئة أولاً."
+                elif action == "rename_category":
+                    new_name = str(form.get("new_name") or "").strip().strip("/")
+                    if not new_name:
+                        message = "اكتب الاسم الجديد."
+                    else:
+                        parent = path.rsplit("/", 1)[0] if "/" in path else ""
+                        new_path = (parent + "/" + new_name) if parent else new_name
+                        await session.execute(text(
+                            "UPDATE supplier_products SET category = "
+                            ":np || substring(category from :olen) "
+                            "WHERE supplier_id=:s AND (category=:p "
+                            "OR category LIKE :like)"),
+                            {"np": new_path, "olen": len(path) + 1,
+                             "s": sup_id, "p": path, "like": path + "/%"})
+                        await session.execute(text(
+                            "UPDATE supplier_categories SET name=:n "
+                            "WHERE supplier_id=:s AND parent_path=:par "
+                            "AND name=:old"),
+                            {"n": new_name, "s": sup_id, "par": parent,
+                             "old": path.rsplit("/", 1)[-1]})
+                        await session.execute(text(
+                            "UPDATE supplier_categories SET parent_path = "
+                            ":np || substring(parent_path from :olen) "
+                            "WHERE supplier_id=:s AND (parent_path=:p "
+                            "OR parent_path LIKE :like)"),
+                            {"np": new_path, "olen": len(path) + 1,
+                             "s": sup_id, "p": path, "like": path + "/%"})
+                        await session.commit()
+                        message = f"غُيّر اسم الفئة ✅ {new_path}"
+                else:
+                    count = (await session.execute(text(
+                        "SELECT count(*) FROM supplier_products "
+                        "WHERE supplier_id=:s AND (category=:p "
+                        "OR category LIKE :like)"),
+                        {"s": sup_id, "p": path,
+                         "like": path + "/%"})).scalar()
+                    await session.execute(text(
+                        "DELETE FROM supplier_products "
+                        "WHERE supplier_id=:s AND (category=:p "
+                        "OR category LIKE :like)"),
+                        {"s": sup_id, "p": path, "like": path + "/%"})
+                    await session.execute(text(
+                        "DELETE FROM supplier_categories "
+                        "WHERE supplier_id=:s AND ((parent_path=:par "
+                        "AND name=:old) OR parent_path=:p "
+                        "OR parent_path LIKE :like)"),
+                        {"s": sup_id,
+                         "par": path.rsplit("/", 1)[0] if "/" in path else "",
+                         "old": path.rsplit("/", 1)[-1],
+                         "p": path, "like": path + "/%"})
+                    if form.get("block_sync"):
+                        await session.execute(text(
+                            "INSERT INTO blocked_categories(supplier_id,path) "
+                            "VALUES(:s,:p) ON CONFLICT DO NOTHING"),
+                            {"s": sup_id, "p": path})
+                    await session.commit()
+                    message = (f"حُذفت الفئة و{count} منتجاً ✅"
+                               + (" ولن تُجلب في المزامنة." if form.get("block_sync")
+                                  else " وستعود في المزامنة التالية."))
             elif action == "return":
                 message = "الإعادة تتم من نفس الصفحة باختيار المورد والفئة."
+    blocked = []
+    try:
+        async with Database().session() as session:
+            blocked = [{"supplier_id": r[0], "path": r[1],
+                        "supplier_name": next((x["name"] for x in suppliers
+                                               if x["id"] == r[0]), "")}
+                       for r in (await session.execute(text(
+                           "SELECT supplier_id, path FROM blocked_categories "
+                           "ORDER BY supplier_id, path"))).all()]
+    except Exception:
+        blocked = []
     return templates.TemplateResponse(request, "shop/transfer.html", {
         "auth": _shop_auth(request), "suppliers": suppliers,
-        "categories": categories, "message": message})
+        "categories": categories, "message": message,
+        "blocked": blocked})
 
 
 async def shop_settings_transfer_data(request: Request):
