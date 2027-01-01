@@ -10859,95 +10859,52 @@ async def shop_settings_transfer(request: Request):
                 for _tok in _seg.split():
                     if _tok.isascii() and _tok.isalpha() and len(_tok) > 2:
                         _app = _tok
+            _norm = lambda v: re.sub(r"\s*/\s*", " / ", (v or "").strip()).strip(" /")
+            _from_n = _norm(from_cat)
+            _to_n = _norm(to_cat)
+            _leaf_full = _from_n.rsplit(" / ", 1)[-1] if _from_n else ""
+            _new_path = ((_to_n + " / " + _leaf_full) if _to_n and _leaf_full else (_leaf_full or _to_n))
+            _match = ("regexp_replace(category, '\\s*/\\s*', ' / ', 'g') = :c "
+                      "OR regexp_replace(category, '\\s*/\\s*', ' / ', 'g') LIKE :like")
             if action == "preview":
                 count = (await session.execute(text(
-                    "SELECT count(*) FROM supplier_products "
-                    "WHERE (supplier_id = :s OR "
-                    "COALESCE(display_supplier_id, supplier_id) = :s "
-                    "OR show_in_local = TRUE "
-                    "OR (category LIKE :country AND category LIKE :app) "
-                    "OR (name LIKE :country AND external_id LIKE :ext)) "
-                    "AND (:c = '' OR category = :c "
-                    "OR category LIKE :like OR category LIKE :suffix "
-                    "OR (category LIKE :country AND category LIKE :app) "
-                    "OR (name LIKE :country AND external_id LIKE :ext))"),
-                    {"s": from_sup, "c": from_cat,
-                     "like": from_cat + "/%" if from_cat else "%",
-                     "suffix": "%/" + from_cat if from_cat else "%",
-                     "country": "%" + _country + "%" if _country else "%",
-                     "app": "%" + _app + "%" if _app else "%",
-                     "ext": "sms-%" if _app else "%"})).scalar()
-                _diag = (await session.execute(text(
-                    "SELECT category, count(*) FROM supplier_products "
-                    "WHERE category LIKE :country GROUP BY category "
-                    "ORDER BY count(*) DESC LIMIT 5"),
-                    {"country": "%" + _country + "%"})).all() if _country else []
-                message = (f"المعاينة: سيُنقل {count} منتجاً. "
-                           f"المورد المصدر {from_sup}، الفئة: {from_cat or 'كل الفئات'}، "
-                           f"البلد المستخرج: {_country or '-'}، "
-                           f"التطبيق المستخرج: {_app or '-'}."
-                           + (" لم يُعثر على منتجات مطابقة؛ تحقق من المورد والفئة."
-                              if not count else "")
-                           + (" فئات تحمل البلد: " + " | ".join(
-                               f"{c} ({n})" for c, n in _diag)
-                              if _diag else " لا فئة تحمل اسم البلد في المنتجات."))
-            elif action == "transfer" and to_sup:
+                    "SELECT count(*) FROM supplier_products WHERE " + _match),
+                    {"c": _from_n, "like": _from_n + " / %"})).scalar() if _from_n else 0
+                message = (f"المعاينة: سيُنقل {count} منتجاً من «{_from_n}» "
+                           f"إلى «{_new_path}»."
+                           + (" لم يُعثر على منتجات بهذه الفئة بالضبط." if not count else ""))
+            elif action == "transfer" and to_sup and _from_n:
                 await session.execute(text(
                     "ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS "
                     "display_supplier_id INTEGER"))
                 to_api = (await session.execute(text(
                     "SELECT COALESCE(api_url,'') FROM suppliers WHERE id=:t"),
                     {"t": to_sup})).scalar() or ""
-                leaf = _country or (
-                    from_cat.rsplit("/", 1)[-1].strip() if from_cat else "")
-                _flag_m = re.search(r"([\U0001F1E6-\U0001F1FF]{2})\s*" + re.escape(leaf), from_cat or "")
-                if _flag_m and leaf:
-                    leaf = _flag_m.group(1) + " " + leaf
-                new_path = ((to_cat.strip() + " / " + leaf)
-                            if to_cat and leaf else (leaf or to_cat))
-                await session.execute(text(
-                    "UPDATE supplier_products SET display_supplier_id = :t, "
-                    "show_in_local = :local, "
-                    "category = CASE WHEN :c = '' THEN category "
-                    "WHEN category = :c THEN :np "
-                    "WHEN category LIKE :country THEN :np "
-                    "ELSE :np || substring(category from CAST(:pos AS INTEGER)) END "
-                    "WHERE (COALESCE(display_supplier_id, supplier_id) = :s "
-                    "OR supplier_id = :s OR show_in_local = TRUE "
-                    "OR (category LIKE :country AND category LIKE :app) "
-                    "OR (name LIKE :country AND external_id LIKE :ext)) "
-                    "AND (:c = '' OR category = :c "
-                    "OR category LIKE :like OR category LIKE :suffix "
-                    "OR (category LIKE :country AND category LIKE :app) "
-                    "OR (name LIKE :country AND external_id LIKE :ext))"),
-                    {"t": to_sup, "np": new_path,
-                     "pos": len(from_cat) + 1,
+                res = await session.execute(text(
+                    "UPDATE supplier_products SET display_supplier_id=:t, "
+                    "show_in_local=:local, category=:np || substring("
+                    "regexp_replace(category, '\\s*/\\s*', ' / ', 'g') "
+                    "from CAST(:pos AS INTEGER)) WHERE " + _match),
+                    {"t": to_sup, "np": _new_path, "pos": len(_from_n) + 1,
                      "local": to_api.startswith("local://"),
-                     "s": from_sup, "c": from_cat,
-                     "like": from_cat + "/%" if from_cat else "%",
-                     "suffix": "%/" + from_cat if from_cat else "%",
-                     "country": "%" + _country + "%" if _country else "%",
-                     "app": "%" + _app + "%" if _app else "%",
-                     "ext": "sms-%" if _app else "%"})
-                try:
-                    if leaf and to_cat:
-                        await session.execute(text(
-                            "INSERT INTO local_categories"
-                            "(name,parent,icon,sort_order,is_active) "
-                            "SELECT :n,:p,'📁',0,TRUE WHERE NOT EXISTS "
-                            "(SELECT 1 FROM local_categories "
-                            "WHERE name=:n AND COALESCE(parent,'')=:p)"),
-                            {"n": leaf, "p": to_cat})
+                     "c": _from_n, "like": _from_n + " / %"})
+                moved = res.rowcount or 0
+                if moved and _leaf_full:
                     await session.execute(text(
-                        "UPDATE supplier_categories SET supplier_id=:t, "
-                        "parent_path=:pp WHERE supplier_id=:s "
-                        "AND name=:leaf"),
-                        {"t": to_sup, "pp": to_cat,
-                         "s": from_sup, "leaf": leaf})
-                except Exception:
-                    pass
+                        "DELETE FROM local_categories WHERE name=:n "
+                        "AND COALESCE(parent,'')<>:p"),
+                        {"n": _leaf_full, "p": _to_n})
+                    await session.execute(text(
+                        "INSERT INTO local_categories"
+                        "(name,parent,icon,sort_order,is_active) "
+                        "SELECT :n,:p,'📁',0,TRUE WHERE NOT EXISTS "
+                        "(SELECT 1 FROM local_categories "
+                        "WHERE name=:n AND COALESCE(parent,'')=:p)"),
+                        {"n": _leaf_full, "p": _to_n})
                 await session.commit()
-                message = "تم النقل ✅"
+                message = (f"تم نقل {moved} منتجاً ✅ إلى «{_new_path}»"
+                           if moved else
+                           f"لم يُنقل شيء: لا منتجات بفئة «{_from_n}» بالضبط.")
             elif action == "add_category":
                 sup_id = int(form.get("cat_supplier") or 0)
                 parent_path = str(form.get("cat_parent") or "").strip()
