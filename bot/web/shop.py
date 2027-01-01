@@ -12519,6 +12519,55 @@ async def shop_settings_ready_mail_test(request: Request):
     code,err=_yemenacc_fetch_code(addr)
     import os as _os
     return JSONResponse({"ok":err is None,"email":addr,"code_found":bool(code),"error":err,"host":_os.environ.get("YEMENACC_MAIL_HOST","")})
+
+_READY_COUNTRIES={"+62":("🇮🇩","إندونيسيا","id"),"+1":("🇺🇸","أمريكا","us"),"+20":("🇪🇬","مصر","eg"),"+967":("🇾🇪","اليمن","ye"),"+966":("🇸🇦","السعودية","sa"),"+44":("🇬🇧","بريطانيا","gb"),"+49":("🇩🇪","ألمانيا","de"),"+33":("🇫🇷","فرنسا","fr"),"+91":("🇮🇳","الهند","in"),"+92":("🇵🇰","باكستان","pk"),"+880":("🇧🇩","بنغلاديش","bd"),"+234":("🇳🇬","نيجيريا","ng"),"+254":("🇰🇪","كينيا","ke"),"+212":("🇲🇦","المغرب","ma"),"+213":("🇩🇿","الجزائر","dz"),"+216":("🇹🇳","تونس","tn"),"+964":("🇮🇶","العراق","iq"),"+963":("🇸🇾","سوريا","sy"),"+962":("🇯🇴","الأردن","jo"),"+971":("🇦🇪","الإمارات","ae"),"+974":("🇶🇦","قطر","qa"),"+965":("🇰🇼","الكويت","kw"),"+968":("🇴🇲","عُمان","om"),"+973":("🇧🇭","البحرين","bh"),"+90":("🇹🇷","تركيا","tr"),"+7":("🇷🇺","روسيا","ru"),"+380":("🇺🇦","أوكرانيا","ua"),"+84":("🇻🇳","فيتنام","vn"),"+63":("🇵🇭","الفلبين","ph"),"+66":("🇹🇭","تايلاند","th"),"+60":("🇲🇾","ماليزيا","my"),"+65":("🇸🇬","سنغافورة","sg"),"+55":("🇧🇷","البرازيل","br"),"+52":("🇲🇽","المكسيك","mx"),"+54":("🇦🇷","الأرجنتين","ar"),"+56":("🇨🇱","تشيلي","cl"),"+57":("🇨🇴","كولومبيا","co"),"+27":("🇿🇦","جنوب أفريقيا","za")}
+def _ready_country(phone):
+    for code in sorted(_READY_COUNTRIES,key=len,reverse=True):
+        if phone.startswith(code):
+            return _READY_COUNTRIES[code]
+    return ("🌍","دولة أخرى","xx")
+async def shop_settings_ready_sync_products(request: Request):
+    if not await _is_shop_admin_async(request):
+        return RedirectResponse("/shop/settings/login", status_code=303)
+    async with Database().session() as session:
+        await _ready_table(session)
+        rows=(await session.execute(text(
+            "SELECT app,phone,price,cost FROM ready_accounts WHERE status='ready'"))).all()
+        groups={}
+        for app,phone,price,cost in rows:
+            flag,country,cc=_ready_country(phone or "")
+            key=(app,cc)
+            groups.setdefault(key,{"flag":flag,"country":country,"n":0,"price":price,"cost":cost})
+            groups[key]["n"]+=1
+            if price: groups[key]["price"]=price
+        num_id=(await session.execute(text(
+            "SELECT id FROM suppliers WHERE api_url='local://numbers' ORDER BY id LIMIT 1"))).scalar()
+        for (app,cc),g in groups.items():
+            ext=f"own-ready-{app}-{cc}"
+            name=f"{g['flag']} حساب واتساب جاهز - {g['country']}" if app=="whatsapp" else f"{g['flag']} حساب {app} جاهز - {g['country']}"
+            desc="حساب مفعّل ومجرّب من عندنا قبل عرضه. بعد الشراء يصلك الرقم، أدخله في واتساب واطلب كود التحقق بالبريد، ثم اضغط زر جلب الكود. غيّر البريد ورمز التحقق بخطوتين بعد الدخول. الضمان على التسليم والدخول الأول فقط، ولا يشمل بقاء الرقم أو الحظر لاحقاً."
+            exists=(await session.execute(text(
+                "SELECT id FROM supplier_products WHERE external_id=:e"),{"e":ext})).scalar()
+            if exists:
+                await session.execute(text(
+                    "UPDATE supplier_products SET name=:n,description=:d,category=:c,"
+                    "selling_price=:p,cost_price=:cost,stock=:stock,is_visible=TRUE,"
+                    "is_available=TRUE,is_blocked=FALSE,show_in_local=TRUE,"
+                    "display_supplier_id=:sup WHERE id=:i"),
+                    {"n":name,"d":desc,"c":"حسابات واتساب جاهزة ومجربة",
+                     "p":g["price"] or 0,"cost":g["cost"] or 0,"stock":g["n"],
+                     "sup":num_id,"i":exists})
+            else:
+                await session.execute(text(
+                    "INSERT INTO supplier_products(supplier_id,external_id,name,description,"
+                    "category,cost_price,selling_price,currency,stock,is_unlimited,"
+                    "is_available,is_visible,show_in_local,display_supplier_id) "
+                    "VALUES(:sup,:e,:n,:d,:c,:cost,:p,'USD',:stock,FALSE,TRUE,TRUE,TRUE,:sup)"),
+                    {"sup":num_id,"e":ext,"n":name,"d":desc,
+                     "c":"حسابات واتساب جاهزة ومجربة","cost":g["cost"] or 0,
+                     "p":g["price"] or 0,"stock":g["n"]})
+        await session.commit()
+    return RedirectResponse("/shop/settings/ready-accounts?saved=1", status_code=303)
 async def shop_settings_ready_create(request: Request):
     if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
@@ -12749,6 +12798,7 @@ shop_routes = [
     Route("/shop/settings/ready-accounts", shop_settings_ready_accounts, methods=["GET"]),
     Route("/shop/settings/ready-accounts/pin", shop_settings_ready_pin, methods=["GET"]),
     Route("/shop/settings/ready-accounts/mail-test", shop_settings_ready_mail_test, methods=["GET"]),
+    Route("/shop/settings/ready-accounts/sync-products", shop_settings_ready_sync_products, methods=["POST"]),
     Route("/shop/settings/ready-accounts/create", shop_settings_ready_create, methods=["POST"]),
     Route("/shop/settings/ready-accounts/{acc_id:int}/status", shop_settings_ready_status, methods=["POST"]),
     Route("/shop/settings/ready-accounts/{acc_id:int}/delete", shop_settings_ready_delete, methods=["POST"]),
