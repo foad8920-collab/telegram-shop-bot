@@ -12497,6 +12497,48 @@ async def shop_settings_ready_pin(request: Request):
     if not await _is_shop_admin_async(request):
         return JSONResponse({"ok":False},status_code=403)
     return JSONResponse({"ok":True,"pin":_ready_pin()})
+
+def _yemenacc_fetch_code(email_addr):
+    import imaplib, os, email as _email
+    user=os.environ.get("YEMENACC_MAIL_USER","")
+    pw=os.environ.get("YEMENACC_MAIL_PASS","")
+    host=os.environ.get("YEMENACC_MAIL_HOST","outlook.office365.com")
+    if not user or not pw:
+        return None, "متغيرات بريد الأكواد غير موجودة في Render"
+    try:
+        box=imaplib.IMAP4_SSL(host,993,timeout=20)
+        box.login(user,pw)
+        box.select("INBOX")
+        typ,data=box.search(None,"TO",email_addr)
+        ids=data[0].split() if data and data[0] else []
+        code=None
+        for mid in reversed(ids[-10:]):
+            typ,raw=box.fetch(mid,"(RFC822)")
+            if not raw or not raw[0]:
+                continue
+            msg=_email.message_from_bytes(raw[0][1])
+            body=""
+            if msg.is_multipart():
+                for part in msg.walk():
+                    if part.get_content_type()=="text/plain":
+                        body+=part.get_payload(decode=True).decode(errors="ignore")
+            else:
+                payload=msg.get_payload(decode=True)
+                body=payload.decode(errors="ignore") if payload else str(msg.get_payload())
+            m=re.search(r"\b(\d{3}[- ]?\d{3}|\d{6})\b",body)
+            if m:
+                code=m.group(1).replace("-","").replace(" ","")
+                break
+        box.logout()
+        return code, None
+    except Exception as exc:
+        return None, str(exc)[:200]
+async def shop_settings_ready_mail_test(request: Request):
+    if not await _is_shop_admin_async(request):
+        return JSONResponse({"ok":False},status_code=403)
+    addr=request.query_params.get("email") or "wa001@yemenacc.bbroot.com"
+    code,err=_yemenacc_fetch_code(addr)
+    return JSONResponse({"ok":err is None,"email":addr,"code_found":bool(code),"error":err})
 async def shop_settings_ready_create(request: Request):
     if not await _is_shop_admin_async(request):
         return RedirectResponse("/shop/settings/login", status_code=303)
@@ -12726,6 +12768,7 @@ shop_routes = [
     Route("/shop/settings/transfer", shop_settings_transfer, methods=["GET", "POST"]),
     Route("/shop/settings/ready-accounts", shop_settings_ready_accounts, methods=["GET"]),
     Route("/shop/settings/ready-accounts/pin", shop_settings_ready_pin, methods=["GET"]),
+    Route("/shop/settings/ready-accounts/mail-test", shop_settings_ready_mail_test, methods=["GET"]),
     Route("/shop/settings/ready-accounts/create", shop_settings_ready_create, methods=["POST"]),
     Route("/shop/settings/ready-accounts/{acc_id:int}/status", shop_settings_ready_status, methods=["POST"]),
     Route("/shop/settings/ready-accounts/{acc_id:int}/delete", shop_settings_ready_delete, methods=["POST"]),
