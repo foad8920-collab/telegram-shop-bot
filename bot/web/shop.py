@@ -2934,6 +2934,13 @@ async def _ensure_site_tables(session):
         await session.execute(text(
             "ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS "
             "display_supplier_id INTEGER"))
+        await session.execute(text(
+            "UPDATE supplier_products SET category="
+            "'أرقام التفعيل / WhatsApp / 🇨🇦 كندا' "
+            "WHERE category='أرقام التفعيل / WhatsApp/كندا'"))
+        await session.execute(text(
+            "UPDATE local_categories SET name='🇨🇦 كندا' "
+            "WHERE name='كندا' AND parent='أرقام التفعيل / WhatsApp'"))
         # v250: known activation subcategories under أرقام تفعيل
         # (owner adds any others himself from the panel).
         for _i, (_n, _ic) in enumerate((
@@ -10890,8 +10897,11 @@ async def shop_settings_transfer(request: Request):
                     "SELECT COALESCE(api_url,'') FROM suppliers WHERE id=:t"),
                     {"t": to_sup})).scalar() or ""
                 leaf = _country or (
-                    from_cat.rsplit("/", 1)[-1] if from_cat else "")
-                new_path = ((to_cat + "/" + leaf)
+                    from_cat.rsplit("/", 1)[-1].strip() if from_cat else "")
+                _flag_m = re.search(r"([\U0001F1E6-\U0001F1FF]{2})\s*" + re.escape(leaf), from_cat or "")
+                if _flag_m and leaf:
+                    leaf = _flag_m.group(1) + " " + leaf
+                new_path = ((to_cat.strip() + " / " + leaf)
                             if to_cat and leaf else (leaf or to_cat))
                 await session.execute(text(
                     "UPDATE supplier_products SET display_supplier_id = :t, "
