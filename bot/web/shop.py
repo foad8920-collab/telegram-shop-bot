@@ -10859,14 +10859,16 @@ async def shop_settings_transfer(request: Request):
                     "category = CASE WHEN :c = '' THEN category "
                     "WHEN category = :c THEN :np "
                     "ELSE :np || substring(category from CAST(:pos AS INTEGER)) END "
-                    "WHERE COALESCE(display_supplier_id, supplier_id) = :s "
+                    "WHERE (COALESCE(display_supplier_id, supplier_id) = :s "
+                    "OR supplier_id = :s) "
                     "AND (:c = '' OR category = :c "
-                    "OR category LIKE :like)"),
+                    "OR category LIKE :like OR category LIKE :suffix)"),
                     {"t": to_sup, "np": new_path,
                      "pos": len(from_cat) + 1,
                      "local": to_api.startswith("local://"),
                      "s": from_sup, "c": from_cat,
-                     "like": from_cat + "/%" if from_cat else "%"})
+                     "like": from_cat + "/%" if from_cat else "%",
+                     "suffix": "%/" + from_cat if from_cat else "%"})
                 try:
                     await session.execute(text(
                         "UPDATE supplier_categories SET supplier_id=:t, "
