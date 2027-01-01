@@ -3593,6 +3593,7 @@ async def _local_category_cards(session, parent=None):
             n += sum(counts.get(ch.name, 0) for ch in children.get(c.name, []))
             if n > 0:
                 cards.append({
+                    "full": _cn,
                     "name": _cn.rsplit(" / ", 1)[-1],
                     "description": getattr(c, "description", "") or "",
                     "icon": c.icon or "📂",
@@ -3601,6 +3602,32 @@ async def _local_category_cards(session, parent=None):
                     "url": "/shop?section=local&category="
                            + quote(c.name),
                 })
+        # Derived tree: any product path under this parent shows its
+        # next level even without a stored card (transfer-safe).
+        _have = {c.get("full") for c in cards}
+        _derived = {}
+        for _path, _n in counts.items():
+            _norm = re.sub(r"\s*/\s*", " / ", (_path or "").strip())
+            if parent:
+                if not _norm.startswith(parent + " / "):
+                    continue
+                _rest = _norm[len(parent) + 3:]
+            else:
+                _rest = _norm
+            if not _rest:
+                continue
+            _leaf = _rest.split(" / ")[0]
+            _full = (parent + " / " + _leaf) if parent else _leaf
+            _derived[_full] = _derived.get(_full, 0) + int(_n)
+        for _full, _n in sorted(_derived.items()):
+            if _full in _have or _n <= 0:
+                continue
+            cards.append({
+                "name": _full.rsplit(" / ", 1)[-1],
+                "description": "", "icon": "📂", "icon_url": "",
+                "count": _n,
+                "url": "/shop?section=local&category=" + quote(_full),
+            })
         return cards
     except Exception:
         logger.exception("local category cards failed")
