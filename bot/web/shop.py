@@ -2927,6 +2927,9 @@ async def _ensure_site_tables(session):
         await session.execute(text(
             "ALTER TABLE local_categories "
             "ADD COLUMN IF NOT EXISTS parent TEXT NOT NULL DEFAULT ''"))
+        await session.execute(text(
+            "ALTER TABLE local_categories "
+            "ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''"))
         # v250: known activation subcategories under أرقام تفعيل
         # (owner adds any others himself from the panel).
         for _i, (_n, _ic) in enumerate((
@@ -3572,6 +3575,7 @@ async def _local_category_cards(session, parent=None):
             if n > 0:
                 cards.append({
                     "name": c.name,
+                    "description": getattr(c, "description", "") or "",
                     "icon": c.icon or "📂",
                     "icon_url": _brand_img_url(c.name),
                     "count": n,
@@ -10800,6 +10804,47 @@ async def shop_settings_transfer(request: Request):
                      "s": from_sup, "c": from_cat})
                 await session.commit()
                 message = "تم النقل ✅"
+            elif action == "add_category":
+                sup_id = int(form.get("cat_supplier") or 0)
+                parent_path = str(form.get("cat_parent") or "").strip()
+                cat_name = str(form.get("cat_name") or "").strip().strip("/")
+                cat_desc = str(form.get("cat_desc") or "").strip()
+                if not sup_id or not cat_name:
+                    message = "اختر المورد واكتب اسم الفئة."
+                else:
+                    await session.execute(text(
+                        "CREATE TABLE IF NOT EXISTS supplier_categories "
+                        "(id SERIAL PRIMARY KEY, supplier_id INTEGER NOT NULL, "
+                        "parent_path TEXT NOT NULL DEFAULT '', "
+                        "name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', "
+                        "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+                        "UNIQUE(supplier_id, parent_path, name))"))
+                    dup = (await session.execute(text(
+                        "SELECT id FROM supplier_categories WHERE supplier_id=:s "
+                        "AND parent_path=:p AND name=:n"),
+                        {"s": sup_id, "p": parent_path, "n": cat_name})).first()
+                    full = (parent_path + "/" + cat_name) if parent_path else cat_name
+                    prod_dup = (await session.execute(text(
+                        "SELECT id FROM supplier_products WHERE supplier_id=:s "
+                        "AND category=:c LIMIT 1"),
+                        {"s": sup_id, "c": full})).first()
+                    if dup or prod_dup:
+                        message = "هذه الفئة موجودة أصلاً في هذا المكان."
+                    else:
+                        await session.execute(text(
+                            "INSERT INTO supplier_categories"
+                            "(supplier_id,parent_path,name,description) "
+                            "VALUES(:s,:p,:n,:d)"),
+                            {"s": sup_id, "p": parent_path,
+                             "n": cat_name, "d": cat_desc})
+                        try:
+                            await session.execute(text(
+                                "UPDATE local_categories SET description=:d "
+                                "WHERE name=:n"), {"d": cat_desc, "n": cat_name})
+                        except Exception:
+                            await session.rollback()
+                        await session.commit()
+                        message = f"أُضيفت الفئة ✅ {full}"
             elif action == "return":
                 message = "الإعادة تتم من نفس الصفحة باختيار المورد والفئة."
     return templates.TemplateResponse(request, "shop/transfer.html", {
@@ -10824,7 +10869,17 @@ async def shop_settings_transfer_data(request: Request):
                 "ORDER BY name LIMIT 500"),
                 {"s": supplier, "c": category})).all()] \
             if category else []
+    paths = set(categories)
+    try:
+        async with Database().session() as session2:
+            for pp, nn in (await session2.execute(text(
+                    "SELECT parent_path, name FROM supplier_categories "
+                    "WHERE supplier_id = :s"), {"s": supplier})).all():
+                paths.add((pp + "/" + nn) if pp else nn)
+    except Exception:
+        pass
     return JSONResponse({"ok": True, "categories": categories,
+                         "paths": sorted(paths),
                          "products": products})
 
 

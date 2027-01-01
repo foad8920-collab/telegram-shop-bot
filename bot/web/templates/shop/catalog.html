@@ -252,6 +252,7 @@ html[data-theme="light"] .lcat-cta{color:#8a6400}
   <a class="lcat-card" href="{{ c.url }}">
     <span class="lcat-ico">{{ c.icon }}</span>
     <span class="lcat-name">{{ c.name }}</span>
+    {% if c.description %}<span class="lcat-meta">{{ c.description }}</span>{% endif %}
     <span class="lcat-meta">{{ c.count }} منتج</span>
     <span class="lcat-cta">تصفح القسم ‹</span>
   </a>
@@ -280,6 +281,7 @@ html[data-theme="light"] .lcat-cta{color:#8a6400}
   <a class="lcat-card" href="{{ c.url }}">
     <span class="lcat-ico">{{ c.icon }}</span>
     <span class="lcat-name">{{ c.name }}</span>
+    {% if c.description %}<span class="lcat-meta">{{ c.description }}</span>{% endif %}
     <span class="lcat-meta">{{ c.count }} منتج</span>
     <span class="lcat-cta">تصفح القسم ‹</span>
   </a>

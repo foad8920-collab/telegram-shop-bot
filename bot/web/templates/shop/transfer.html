@@ -9,6 +9,8 @@
 .tr-card select{width:100%;box-sizing:border-box;min-height:48px;font-size:16px;border-radius:10px;padding:10px}
 .tr-btns{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
 .tr-btns button{flex:1;min-height:52px;border-radius:12px;font-size:16px;font-weight:800;cursor:pointer}
+.tr-card input{width:100%;box-sizing:border-box;min-height:48px;font-size:16px;border-radius:10px;padding:10px;margin-top:4px}
+.tr-path{color:var(--muted);font-size:14px;margin:8px 0}
 </style>
 <p><a class="btn ghost" href="/shop/settings">← الإعدادات</a></p>
 <h1>🔄 نقل بين الموردين</h1>
@@ -29,6 +31,20 @@
 <button type="submit" name="action" value="preview">👁️ معاينة</button>
 <button type="submit" name="action" value="transfer">🔄 نقل</button>
 <button type="submit" name="action" value="return">↩️ إعادة</button>
+</div>
+</form>
+
+<hr style="margin:24px 0">
+<h1>📂 إضافة فئة</h1>
+<form method="post" action="/shop/settings/transfer">
+<div class="tr-card">
+<label>المورد<select name="cat_supplier" id="catSupplier">{% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
+<div id="catLevels"></div>
+<p class="tr-path" id="catPath"></p>
+<input type="hidden" name="cat_parent" id="catParent" value="">
+<label>اسم الفئة الجديدة<input type="text" name="cat_name" required placeholder="اكتب اسم الفئة"></label>
+<label>وصف الفئة<input type="text" name="cat_desc" placeholder="وصف اختياري"></label>
+<div class="tr-btns"><button type="submit" name="action" value="add_category">➕ إضافة الفئة</button></div>
 </div>
 </form>
 {% if message %}<p><b>{{ message }}</b></p>{% endif %}
@@ -53,5 +69,52 @@ const fp=document.getElementById('fromProduct'), tp=document.getElementById('toP
 fs.onchange=()=>loadCats(fs,fc,fp); ts.onchange=()=>loadCats(ts,tc,tp);
 fc.onchange=()=>loadProds(fs,fc,fp); tc.onchange=()=>loadProds(ts,tc,tp);
 loadCats(fs,fc,fp); loadCats(ts,tc,tp);
+
+let catPaths=[];
+function childrenOf(parent){
+  const out=new Set();
+  catPaths.forEach(p=>{
+    const parts=p.split('/').map(x=>x.trim()).filter(Boolean);
+    const par=parent?parent.split('/'):[] ;
+    if(parts.length>par.length && par.every((v,i)=>parts[i]===v)) out.add(parts[par.length]);
+  });
+  return [...out].sort();
+}
+function renderLevels(){
+  const box=document.getElementById('catLevels'); box.innerHTML='';
+  let parent='';
+  const chosen=[];
+  function addLevel(depth){
+    const kids=childrenOf(parent);
+    const label=document.createElement('label');
+    label.textContent=depth===0?'الفئة':'فئة فرعية';
+    const sel=document.createElement('select');
+    sel.innerHTML='<option value="">'+(depth===0?'— فئة رئيسية —':'— فئة فرعية هنا —')+'</option>'+
+      kids.map(k=>'<option value="'+k.replace(/"/g,'&quot;')+'">'+k+'</option>').join('');
+    sel.onchange=()=>{
+      while(box.children.length>depth+1) box.removeChild(box.lastChild);
+      chosen.length=depth;
+      if(sel.value){chosen.push(sel.value); parent=chosen.join('/'); addLevel(depth+1);}
+      else parent=chosen.join('/');
+      updatePath();
+    };
+    label.appendChild(sel); box.appendChild(label);
+  }
+  function updatePath(){
+    document.getElementById('catParent').value=parent;
+    const sup=document.getElementById('catSupplier');
+    document.getElementById('catPath').textContent='ستُضاف داخل: '+sup.options[sup.selectedIndex].text+(parent?' ← '+parent.split('/').join(' ← '):' ← فئة رئيسية');
+  }
+  addLevel(0); updatePath();
+}
+async function loadCatPaths(){
+  const sup=document.getElementById('catSupplier');
+  const r=await fetch('/shop/settings/transfer/data?supplier='+sup.value);
+  const d=await r.json(); catPaths=d.paths||d.categories||[];
+  renderLevels();
+}
+document.getElementById('catSupplier').onchange=loadCatPaths;
+loadCatPaths();
+
 </script>
 {% endblock %}
