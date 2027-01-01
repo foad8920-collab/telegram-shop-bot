@@ -10855,7 +10855,7 @@ async def shop_settings_transfer(request: Request):
                     {"s": from_sup, "c": from_cat,
                      "like": from_cat + "/%" if from_cat else "%",
                      "suffix": "%/" + from_cat if from_cat else "%",
-                     "country": "%/" + _country if _country else "%",
+                     "country": "%" + _country + "%" if _country else "%",
                      "app": "%" + _app + "%" if _app else "%"})).scalar()
                 message = (f"المعاينة: سيُنقل {count} منتجاً. "
                            f"المورد المصدر {from_sup}، الفئة: {from_cat or 'كل الفئات'}، "
@@ -10892,7 +10892,7 @@ async def shop_settings_transfer(request: Request):
                      "s": from_sup, "c": from_cat,
                      "like": from_cat + "/%" if from_cat else "%",
                      "suffix": "%/" + from_cat if from_cat else "%",
-                     "country": "%/" + _country if _country else "%",
+                     "country": "%" + _country + "%" if _country else "%",
                      "app": "%" + _app + "%" if _app else "%"})
                 try:
                     await session.execute(text(
