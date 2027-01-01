@@ -3581,11 +3581,14 @@ async def _local_category_cards(session, parent=None):
                 continue
             if parent is not None and cparent != parent:
                 continue
-            n = counts.get(c.name, 0) + sum(
-                counts.get(ch.name, 0) for ch in children.get(c.name, []))
+            _cn = re.sub(r"\s*/\s*", " / ", c.name.strip())
+            n = sum(v for k, v in counts.items()
+                    if re.sub(r"\s*/\s*", " / ", (k or "").strip()) == _cn
+                    or re.sub(r"\s*/\s*", " / ", (k or "").strip()).startswith(_cn + " / "))
+            n += sum(counts.get(ch.name, 0) for ch in children.get(c.name, []))
             if n > 0:
                 cards.append({
-                    "name": c.name,
+                    "name": _cn.rsplit(" / ", 1)[-1],
                     "description": getattr(c, "description", "") or "",
                     "icon": c.icon or "📂",
                     "icon_url": _brand_img_url(c.name),
