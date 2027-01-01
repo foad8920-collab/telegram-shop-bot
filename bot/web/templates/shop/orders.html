@@ -138,7 +138,7 @@
     <p class="sms-msg" hidden></p>
     {% elif o.sms.state == "delivered" %}
     <p>✅ وصل الكود واكتمل طلبك. الكود: <b class="sms-phone">{{ o.sms.code }}</b></p>
-    <p class="sms-actions"><button type="button" class="btn" data-copy="{{ o.sms.code }}">📋 نسخ الكود</button> <button type="button" class="btn ghost sms-code">🔄 جلب كود آخر</button></p><p class="sms-msg" hidden></p>
+    <p class="sms-actions"><button type="button" class="btn" data-copy="{{ o.sms.code }}">📋 نسخ الكود</button> <button type="button" class="btn ghost sms-code">🔄 جلب كود آخر ({% if o.sms.code_left > 0 %}{{ (o.sms.code_left // 60) }} دقيقة{% else %}انتهت المهلة{% endif %})</button></p><p class="sms-msg" hidden></p>
     {% elif o.sms.state == "refunded" %}
     <p>💙 أُلغي الرقم وأُعيد مبلغك كاملاً إلى رصيدك.</p>
     {% elif o.sms.state == "pending" %}

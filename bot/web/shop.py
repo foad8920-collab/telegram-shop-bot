@@ -7070,7 +7070,7 @@ def _sms_order_info(order, product):
     try:
         from datetime import datetime as _dt, timezone as _tz
         bought = _dt.fromisoformat(
-            str(state.get("bought_at") or "").replace("Z", "+00:00"))
+            str(state.get("last_code_at") or state.get("bought_at") or "").replace("Z", "+00:00"))
         if bought.tzinfo is None:
             bought = bought.replace(tzinfo=_tz.utc)
         elapsed = (_dt.now(_tz.utc) - bought).total_seconds()
@@ -7087,6 +7087,7 @@ def _sms_order_info(order, product):
         "own_ready": _ext.startswith("own-ready-"),
         "reason": str(state.get("reason") or getattr(order, "error_message", "") or ""),
         "replace_wait": wait,
+        "code_left": max(0, 1200 - int(elapsed)) if state.get("delivered_at") else 1200,
     }
 
 
@@ -7164,7 +7165,23 @@ async def _sms_order_action(request, action):
                     async with Database().session() as ss:
                         o = await ss.get(SupplierOrder, order_id)
                         rd2 = dict(o.response_data or {}); st2 = dict(rd2.get("sms") or {})
-                        st2["want_new_code"] = True; st2["new_code_after"] = _dt.now(_tz.utc).isoformat()
+                        _now=_dt.now(_tz.utc)
+                        _first=st2.get("delivered_at") or st2.get("bought_at")
+                        try:
+                            _elapsed=(_now-_dt.fromisoformat(str(_first).replace("Z","+00:00"))).total_seconds()
+                        except Exception:
+                            _elapsed=0
+                        if _elapsed>1200 or int(st2.get("code_count") or 1)>=2:
+                            _times=st2.get("code_times") or [_first]
+                            _body=("طلب كود إضافي لحساب واتساب جاهز\n"
+                                   f"رقم الطلب: #{order_id}\nالرقم: {st2.get('phone') or ''}\n"
+                                   f"وقت الشراء: {st2.get('bought_at') or ''}\n"
+                                   + "\n".join(f"الكود {i+1}: أُرسل {t}" for i,t in enumerate(_times))
+                                   + f"\nعدد الأكواد المرسلة: {len(_times)}")
+                            await _support_insert_text(ss, o.user_id, "", "user", _body, f"ready-code-{order_id}-{int(_now.timestamp())}")
+                            await ss.commit()
+                            return JSONResponse({"ok": True, "decision": "support", "message": "أُرسلت بيانات طلبك إلى الدعم الفني.", "redirect": "/shop/support"})
+                        st2["want_new_code"] = True; st2["new_code_after"] = _now.isoformat()
                         rd2["sms"] = st2; o.response_data = rd2; await ss.commit()
                     return JSONResponse({"ok": True, "decision": "wait", "message": "اطلب كوداً جديداً من واتساب، وسيصلك تلقائياً أو اضغط جلب كود آخر.", "reload": True})
                 if _elapsed > 1200:
