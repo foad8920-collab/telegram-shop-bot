@@ -10819,6 +10819,15 @@ async def shop_settings_transfer(request: Request):
                     "OR parent IN (SELECT name FROM local_categories "
                     "WHERE parent=:root))"),
                     {"s": num_id, "root": root})
+                await session.execute(text(
+                    "INSERT INTO local_categories"
+                    "(name,parent,icon,sort_order,is_active) "
+                    "SELECT sc.name, sc.parent_path, '📁', 0, TRUE "
+                    "FROM supplier_categories sc "
+                    "WHERE sc.parent_path <> '' AND NOT EXISTS "
+                    "(SELECT 1 FROM local_categories lc "
+                    "WHERE lc.name=sc.name "
+                    "AND COALESCE(lc.parent,'')=sc.parent_path)"))
                 await session.commit()
         except Exception:
             await session.rollback()
@@ -10907,6 +10916,14 @@ async def shop_settings_transfer(request: Request):
                      "app": "%" + _app + "%" if _app else "%",
                      "ext": "sms-%" if _app else "%"})
                 try:
+                    if leaf and to_cat:
+                        await session.execute(text(
+                            "INSERT INTO local_categories"
+                            "(name,parent,icon,sort_order,is_active) "
+                            "SELECT :n,:p,'📁',0,TRUE WHERE NOT EXISTS "
+                            "(SELECT 1 FROM local_categories "
+                            "WHERE name=:n AND COALESCE(parent,'')=:p)"),
+                            {"n": leaf, "p": to_cat})
                     await session.execute(text(
                         "UPDATE supplier_categories SET supplier_id=:t, "
                         "parent_path=:pp WHERE supplier_id=:s "
