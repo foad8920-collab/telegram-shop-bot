@@ -871,7 +871,7 @@ async def _renumber_server_cards(session, cards):
                SupplierProduct.name)
         .where(
             SupplierProduct.supplier_id.in_(supplier_ids),
-            SupplierProduct.is_visible == True,  # noqa: E712
+            SupplierProduct.is_visible == True, SupplierProduct.is_available == True, (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
             SupplierProduct.selling_price > 0,
             SupplierProduct.external_id.like("sms-%"),
         )
@@ -1393,7 +1393,7 @@ async def shop_sitemap(request: Request):
                 .join(Supplier,
                       Supplier.id == SupplierProduct.supplier_id)
                 .where(Supplier.is_active == True,  # noqa: E712
-                       SupplierProduct.is_visible == True,  # noqa: E712
+                       SupplierProduct.is_visible == True, SupplierProduct.is_available == True, (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
                        SupplierProduct.is_blocked == False,  # noqa: E712
                        # v243: hidden supplier only via featured
                        ((Supplier.is_hidden == False)  # noqa: E712
@@ -1573,7 +1573,7 @@ async def shop_catalog(request: Request):
                 cat_sup = await session.execute(
                     select(SupplierProduct.category)
                     .where(
-                        SupplierProduct.is_visible == True,  # noqa: E712
+                        SupplierProduct.is_visible == True, SupplierProduct.is_available == True, (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
                         SupplierProduct.category.is_not(None),
                     )
                     .distinct()
@@ -1609,7 +1609,7 @@ async def shop_catalog(request: Request):
                         _supplier_card_query()
                         .where(
                             SupplierProduct.show_in_local == True,  # noqa: E712
-                            SupplierProduct.is_visible == True,  # noqa: E712
+                            SupplierProduct.is_visible == True, SupplierProduct.is_available == True, (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
                             SupplierProduct.is_blocked == False,  # noqa: E712
                             SupplierProduct.selling_price > 0,
                         )
@@ -1633,7 +1633,7 @@ async def shop_catalog(request: Request):
                     sup_q = (
                         _supplier_card_query()
                         .where(
-                            SupplierProduct.is_visible == True,  # noqa: E712
+                            SupplierProduct.is_visible == True, SupplierProduct.is_available == True, (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
                             SupplierProduct.show_in_local == False,  # noqa: E712
                             SupplierProduct.is_blocked == False,  # noqa: E712
                             # v243: hidden supplier products never
@@ -1767,7 +1767,7 @@ async def shop_catalog(request: Request):
                     _supplier_card_query()
                     .where(
                         SupplierProduct.show_in_local == True,  # noqa: E712
-                        SupplierProduct.is_visible == True,  # noqa: E712
+                        SupplierProduct.is_visible == True, SupplierProduct.is_available == True, (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
                         SupplierProduct.is_blocked == False,  # noqa: E712
                         SupplierProduct.selling_price > 0,
                     )
@@ -1809,7 +1809,7 @@ async def shop_catalog(request: Request):
                         _supplier_card_query()
                         .where(
                             SupplierProduct.supplier_id == sup["id"],
-                            SupplierProduct.is_visible == True,  # noqa: E712
+                            SupplierProduct.is_visible == True, SupplierProduct.is_available == True, (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
                             SupplierProduct.show_in_local == False,  # noqa: E712
                             SupplierProduct.selling_price > 0,
                         )
@@ -3569,7 +3569,7 @@ async def _local_category_cards(session, parent=None):
                 select(SupplierProduct.category, _f.count())
                 .where(
                     SupplierProduct.show_in_local == True,  # noqa: E712
-                    SupplierProduct.is_visible == True,  # noqa: E712
+                    SupplierProduct.is_visible == True, SupplierProduct.is_available == True, (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
                     SupplierProduct.is_blocked == False,  # noqa: E712
                     SupplierProduct.selling_price > 0,
                     SupplierProduct.is_available == True,  # noqa: E712
@@ -8586,7 +8586,7 @@ async def _support_product_search(session, query, limit=20):
              .join(Supplier,
                    Supplier.id == SupplierProduct.supplier_id)
              .where(Supplier.is_active == True,  # noqa: E712
-                    SupplierProduct.is_visible == True,  # noqa: E712
+                    SupplierProduct.is_visible == True, SupplierProduct.is_available == True, (SupplierProduct.stock > 0) | (SupplierProduct.is_unlimited == True),  # noqa: E712
                     SupplierProduct.is_blocked == False,  # noqa: E712
                     ((Supplier.is_hidden == False)  # noqa: E712
                      | (SupplierProduct.show_in_local == True)),  # noqa: E712
