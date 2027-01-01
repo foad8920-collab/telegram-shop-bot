@@ -12566,6 +12566,11 @@ async def shop_settings_ready_sync_products(request: Request):
                     {"sup":num_id,"e":ext,"n":name,"d":desc,
                      "c":"حسابات واتساب جاهزة ومجربة","cost":g["cost"] or 0,
                      "p":g["price"] or 0,"stock":g["n"]})
+        await session.execute(text(
+            "INSERT INTO local_categories(name,parent,is_active,description) "
+            "VALUES('حسابات واتساب جاهزة ومجربة','أرقام تفعيل لجميع التطبيقات',TRUE,"
+            "'حسابات واتساب مفعّلة ومجرّبة من عندنا قبل عرضها، تدخل برقمك ويصلك كود التحقق على البريد بضغطة زر، بلا VPN وبلا تعقيد.') "
+            "ON CONFLICT(name) DO UPDATE SET parent=EXCLUDED.parent,is_active=TRUE"))
         await session.commit()
     return RedirectResponse("/shop/settings/ready-accounts?saved=1", status_code=303)
 async def shop_settings_ready_create(request: Request):
