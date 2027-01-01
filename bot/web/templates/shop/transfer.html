@@ -18,12 +18,12 @@
 <div class="tr-grid">
 <div class="tr-card"><h2>المورد الذي سيتم النقل منه</h2>
 <label>المورد<select name="from_supplier" id="fromSupplier">{% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
-<label>الفئة<select name="from_category" id="fromCategory"><option value="">— كل الفئات —</option>{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></label>
+<div id="fromLevels"></div><input type="hidden" name="from_category" id="fromCategory" value="">
 <label>الاشتراك<select name="from_product" id="fromProduct"><option value="">— كل اشتراكات الفئة —</option></select></label>
 </div>
 <div class="tr-card"><h2>المورد الذي سيتم النقل إليه</h2>
 <label>المورد<select name="to_supplier" id="toSupplier">{% for s in suppliers %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
-<label>الفئة<select name="to_category" id="toCategory"><option value="">— بلا فئة، تظهر بنفسها —</option>{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></label>
+<div id="toLevels"></div><input type="hidden" name="to_category" id="toCategory" value="">
 <label>الاشتراك<select name="to_product" id="toProduct"><option value="">— كل اشتراكات الفئة —</option></select></label>
 </div>
 </div>
@@ -82,27 +82,48 @@
 {% endif %}
 
 <script>
-async function loadCats(sup, catSel, prodSel){
-  const r = await fetch('/shop/settings/transfer/data?supplier=' + sup.value);
-  const d = await r.json();
-  catSel.innerHTML = '<option value="">— كل الفئات —</option>' +
-    d.categories.map(c => '<option value="' + c + '">' + c + '</option>').join('');
-  prodSel.innerHTML = '<option value="">— كل اشتراكات الفئة —</option>';
-}
-async function loadProds(sup, catSel, prodSel){
-  const r = await fetch('/shop/settings/transfer/data?supplier=' + sup.value +
-    '&category=' + encodeURIComponent(catSel.value));
-  const d = await r.json();
-  prodSel.innerHTML = '<option value="">— كل اشتراكات الفئة —</option>' +
-    d.products.map(p => '<option value="' + p.id + '">' + p.name + '</option>').join('');
+function normPath(p){return p.split('/').map(x=>x.trim()).filter(Boolean).join(' / ');}
+function makeLevels(sup, box, hidden, prodSel){
+  let paths=[];
+  async function load(){
+    const r=await fetch('/shop/settings/transfer/data?supplier='+sup.value);
+    const d=await r.json(); paths=(d.paths||d.categories||[]).map(normPath);
+    render([]);
+  }
+  function kids(parent){
+    const out=new Set(); const par=parent?parent.split(' / '):[];
+    paths.forEach(p=>{const parts=p.split(' / ');
+      if(parts.length>par.length && par.every((v,i)=>parts[i]===v)) out.add(parts[par.length]);});
+    return [...out].sort();
+  }
+  async function prods(cat){
+    const r=await fetch('/shop/settings/transfer/data?supplier='+sup.value+'&category='+encodeURIComponent(cat));
+    const d=await r.json();
+    prodSel.innerHTML='<option value="">— كل اشتراكات الفئة —</option>'+d.products.map(p=>'<option value="'+p.id+'">'+p.name+'</option>').join('');
+  }
+  function render(chosen){
+    box.innerHTML=''; hidden.value=chosen.join(' / ');
+    let parent='';
+    for(let depth=0;;depth++){
+      const opts=kids(parent); if(!opts.length) break;
+      const label=document.createElement('label');
+      label.textContent=depth===0?'الفئة الرئيسية':'الفئة الفرعية';
+      const sel=document.createElement('select');
+      sel.innerHTML='<option value="">— اختر —</option>'+opts.map(o=>'<option value="'+o+'">'+o+'</option>').join('');
+      if(chosen[depth]) sel.value=chosen[depth];
+      const d=depth;
+      sel.onchange=()=>{const next=chosen.slice(0,d); if(sel.value) next.push(sel.value); render(next);};
+      label.appendChild(sel); box.appendChild(label);
+      if(!chosen[depth]) break;
+      parent=chosen.slice(0,depth+1).join(' / ');
+    }
+    prods(hidden.value);
+  }
+  sup.onchange=load; load();
 }
 const fs=document.getElementById('fromSupplier'), ts=document.getElementById('toSupplier');
-const fc=document.getElementById('fromCategory'), tc=document.getElementById('toCategory');
-const fp=document.getElementById('fromProduct'), tp=document.getElementById('toProduct');
-fs.onchange=()=>loadCats(fs,fc,fp); ts.onchange=()=>loadCats(ts,tc,tp);
-fc.onchange=()=>loadProds(fs,fc,fp); tc.onchange=()=>loadProds(ts,tc,tp);
-loadCats(fs,fc,fp); loadCats(ts,tc,tp);
-
+makeLevels(fs,document.getElementById('fromLevels'),document.getElementById('fromCategory'),document.getElementById('fromProduct'));
+makeLevels(ts,document.getElementById('toLevels'),document.getElementById('toCategory'),document.getElementById('toProduct'));
 let catPaths=[];
 function childrenOf(parent){
   const out=new Set();
