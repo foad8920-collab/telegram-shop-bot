@@ -7070,7 +7070,7 @@ def _sms_order_info(order, product):
     try:
         from datetime import datetime as _dt, timezone as _tz
         bought = _dt.fromisoformat(
-            str(state.get("last_code_at") or state.get("bought_at") or "").replace("Z", "+00:00"))
+            str(state.get("bought_at") or "").replace("Z", "+00:00"))
         if bought.tzinfo is None:
             bought = bought.replace(tzinfo=_tz.utc)
         elapsed = (_dt.now(_tz.utc) - bought).total_seconds()
@@ -7148,7 +7148,7 @@ async def _sms_order_action(request, action):
             if action == "cancel":
                 if state.get("code"):
                     return JSONResponse({"ok": True, "result": "idle", "message": "وصل الكود، فلا يمكن الإلغاء."})
-                _last = state.get("last_code_at") or state.get("bought_at")
+                _last = state.get("bought_at")
                 try:
                     _lb = _dt.fromisoformat(str(_last).replace("Z", "+00:00"))
                     if _lb.tzinfo is None: _lb = _lb.replace(tzinfo=_tz.utc)
@@ -7160,8 +7160,13 @@ async def _sms_order_action(request, action):
                 ok = await _own_refund("cancelled")
                 return JSONResponse({"ok": True, "result": "refund" if ok else "idle", "message": "أُلغي الشراء وعاد مبلغك كاملاً إلى رصيدك في المحفظة ✅" if ok else "لا يوجد شراء قيد الانتظار.", "reload": ok})
             if action == "code":
-                if state.get("code"):
-                    return JSONResponse({"ok": True, "decision": "deliver", "message": "الكود في بطاقة الطلب ✅", "reload": True})
+                if state.get("code") and not state.get("want_new_code"):
+                    async with Database().session() as ss:
+                        o = await ss.get(SupplierOrder, order_id)
+                        rd2 = dict(o.response_data or {}); st2 = dict(rd2.get("sms") or {})
+                        st2["want_new_code"] = True; st2["new_code_after"] = _dt.now(_tz.utc).isoformat()
+                        rd2["sms"] = st2; o.response_data = rd2; await ss.commit()
+                    return JSONResponse({"ok": True, "decision": "wait", "message": "اطلب كوداً جديداً من واتساب، وسيصلك تلقائياً أو اضغط جلب كود آخر.", "reload": True})
                 if _elapsed > 1200:
                     ok = await _own_refund("timeout")
                     return JSONResponse({"ok": True, "decision": "refund_timeout", "message": "انتهت 20 دقيقة دون كود، أُلغي الشراء وعاد مبلغك لرصيدك.", "reload": ok})
@@ -7171,7 +7176,7 @@ async def _sms_order_action(request, action):
                     rd2 = dict(o.response_data or {}); st2 = dict(rd2.get("sms") or {})
                     st2["last_code_at"] = _dt.now(_tz.utc).isoformat(); rd2["sms"] = st2
                     o.response_data = rd2; await ss.commit()
-                _code, _err = await _aio.to_thread(_yemenacc_fetch_code, state.get("email") or "")
+                _code, _err = await _aio.to_thread(_yemenacc_fetch_code, state.get("email") or "", state.get("new_code_after") or state.get("bought_at"))
                 res = {"code": _code}
                 if res.get("code"):
                     async with Database().session() as ss:
@@ -12584,7 +12589,7 @@ async def shop_settings_ready_pin(request: Request):
         return JSONResponse({"ok":False},status_code=403)
     return JSONResponse({"ok":True,"pin":_ready_pin()})
 
-def _yemenacc_fetch_code(email_addr):
+def _yemenacc_fetch_code(email_addr, after=None):
     import imaplib, os, email as _email
     user=os.environ.get("YEMENACC_MAIL_USER","")
     pw=os.environ.get("YEMENACC_MAIL_PASS","")
@@ -12603,6 +12608,17 @@ def _yemenacc_fetch_code(email_addr):
             if not raw or not raw[0]:
                 continue
             msg=_email.message_from_bytes(raw[0][1])
+            if after:
+                try:
+                    from email.utils import parsedate_to_datetime
+                    from datetime import datetime, timezone
+                    _md=parsedate_to_datetime(msg.get("Date"))
+                    _after=datetime.fromisoformat(str(after).replace("Z","+00:00"))
+                    if _after.tzinfo is None: _after=_after.replace(tzinfo=timezone.utc)
+                    if _md and _md < _after:
+                        continue
+                except Exception:
+                    pass
             body=""
             if msg.is_multipart():
                 for part in msg.walk():

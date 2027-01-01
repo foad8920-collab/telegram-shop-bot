@@ -109,7 +109,7 @@ def _sms_url(supplier_api_url) -> str:
 
 def _elapsed(sms: dict) -> float:
     try:
-        bought = datetime.fromisoformat(str(sms.get("bought_at")))
+        bought = datetime.fromisoformat(str(sms.get("new_code_after") or sms.get("bought_at")))
         if bought.tzinfo is None:
             bought = bought.replace(tzinfo=timezone.utc)
         return (datetime.now(timezone.utc) - bought).total_seconds()
@@ -436,12 +436,12 @@ async def check_sms_order(bot, order_id, by_customer=False) -> str:
         rd = order.response_data if isinstance(
             order.response_data, dict) else {}
         sms = dict(rd.get("sms") or {})
-        if sms.get("state") != "waiting":
+        if sms.get("state") != "waiting" and not (sms.get("own_ready") and sms.get("want_new_code")):
             return "idle"
         if sms.get("own_ready"):
             from bot.web.shop import _yemenacc_fetch_code
             import asyncio as _aio
-            _code, _err = await _aio.to_thread(_yemenacc_fetch_code, sms.get("email") or "")
+            _code, _err = await _aio.to_thread(_yemenacc_fetch_code, sms.get("email") or "", sms.get("bought_at"))
             res = {"code": _code}
             if not res.get("code"):
                 return "wait"
@@ -865,13 +865,12 @@ async def _poll_once(bot) -> int:
     async with Database().session() as session:
         rows = (await session.execute(
             select(SupplierOrder).where(
-                SupplierOrder.external_order_id.isnot(None),
                 SupplierOrder.status.in_(("pending", "processing")),
             ).order_by(SupplierOrder.id).limit(200))).scalars().all()
         ids = [o.id for o in rows
                if isinstance(o.response_data, dict)
-               and (o.response_data.get("sms") or {}).get("state")
-               == "waiting"][:20]
+               and ((o.response_data.get("sms") or {}).get("state") == "waiting"
+                    or (o.response_data.get("sms") or {}).get("want_new_code"))][:20]
         # v309: refunded orders whose supplier cancel is still
         # unconfirmed keep retrying until it lands there.
         retry_rows = (await session.execute(
