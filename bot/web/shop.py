@@ -11041,6 +11041,13 @@ async def shop_settings_transfer_data(request: Request):
                 paths.add((pp + "/" + nn) if pp else nn)
     except Exception:
         pass
+    _norm = set(paths)
+    for _p in list(paths):
+        if "/" in _p:
+            _rest = _p.split("/", 1)[1]
+            if _rest in paths:
+                _norm.discard(_p)
+    paths = _norm
     return JSONResponse({"ok": True, "categories": sorted(paths),
                          "paths": sorted(paths),
                          "products": products})
