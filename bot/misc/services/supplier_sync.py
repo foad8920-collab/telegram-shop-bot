@@ -186,6 +186,85 @@ async def ensure_supplier_currency_diff_column() -> None:
     _CURRENCY_DIFF_COLUMN_ENSURED = True
 
 
+_UNAVAILABLE_SINCE_ENSURED = False
+# v421 (owner 2027-01-02): a supplier product unavailable with no
+# stock continuously for 7 days is deleted by sync cleanup.
+_UNAVAILABLE_DELETE_DAYS = 7
+_UNAVAILABLE_SQL = (
+    "(NOT COALESCE(is_available, FALSE) "
+    "OR (NOT COALESCE(is_unlimited, FALSE) "
+    "AND COALESCE(stock, 0) <= 0))")
+_AVAILABLE_SQL = (
+    "(COALESCE(is_available, FALSE) "
+    "AND (COALESCE(is_unlimited, FALSE) "
+    "OR COALESCE(stock, 0) > 0))")
+
+
+async def ensure_unavailable_since_column() -> bool:
+    """supplier_products.unavailable_since (v421, auto-DDL)."""
+    global _UNAVAILABLE_SINCE_ENSURED
+    if _UNAVAILABLE_SINCE_ENSURED:
+        return True
+    try:
+        async with Database().session() as _session:
+            await _session.execute(text(
+                "ALTER TABLE supplier_products ADD COLUMN "
+                "IF NOT EXISTS unavailable_since TIMESTAMPTZ"))
+            await _session.commit()
+    except Exception as _e:
+        logger.warning(
+            "unavailable_since ensure failed (retry next sync): %s", _e)
+        return False
+    _UNAVAILABLE_SINCE_ENSURED = True
+    return True
+
+
+async def _unavailable_sweep(session, supplier_id: int, now) -> int:
+    """Stamp/clear unavailable_since; delete 7-day unavailable.
+
+    Runs inside the sync transaction for the synced supplier.
+    Never touches own-ready-* (owner's ready accounts), manual
+    rows (no external_id), or any product an order references
+    (supplier_orders.product_id FK has no ON DELETE, so those
+    are skipped, never force-deleted). First run stamps
+    currently-unavailable rows with now, so nothing deletes
+    until 7 days after this patch deploys. Returns deleted.
+    """
+    # Column ensured at sync start (DDL must not run inside the
+    # write transaction); if it failed, SQL below raises and the
+    # caller's savepoint skips the sweep safely.
+    _guard = (
+        "supplier_id = :sid AND external_id IS NOT NULL "
+        "AND external_id <> '' "
+        "AND external_id NOT LIKE 'own-ready-%' ")
+    await session.execute(text(
+        "UPDATE supplier_products SET unavailable_since = "
+        "COALESCE(unavailable_since, :now) WHERE " + _guard
+        + "AND " + _UNAVAILABLE_SQL),
+        {"sid": supplier_id, "now": now})
+    await session.execute(text(
+        "UPDATE supplier_products SET unavailable_since = NULL "
+        "WHERE " + _guard + "AND " + _AVAILABLE_SQL
+        + " AND unavailable_since IS NOT NULL"),
+        {"sid": supplier_id})
+    _res = await session.execute(text(
+        "DELETE FROM supplier_products p WHERE "
+        "p.supplier_id = :sid AND p.external_id IS NOT NULL "
+        "AND p.external_id <> '' "
+        "AND p.external_id NOT LIKE 'own-ready-%' "
+        "AND p.unavailable_since IS NOT NULL "
+        "AND p.unavailable_since < :now - "
+        "make_interval(days => :days) "
+        "AND (NOT COALESCE(p.is_available, FALSE) "
+        "OR (NOT COALESCE(p.is_unlimited, FALSE) "
+        "AND COALESCE(p.stock, 0) <= 0)) "
+        "AND NOT EXISTS (SELECT 1 FROM supplier_orders o "
+        "WHERE o.product_id = p.id)"),
+        {"sid": supplier_id, "now": now,
+         "days": _UNAVAILABLE_DELETE_DAYS})
+    return _res.rowcount or 0
+
+
 def _compute_selling_price(
     cost_price: Decimal,
     category: Optional[str],
@@ -796,6 +875,7 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
 
     # ---- Load supplier ----
     await ensure_supplier_currency_diff_column()
+    await ensure_unavailable_since_column()  # v421
     # v243: hidden-supplier + blocklist schema (auto-DDL, no migration)
     from bot.misc.services.blocklist import (
         ensure_v243_schema as _ensure_v243,
@@ -884,7 +964,22 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
                 _rows = (await _s.execute(text(
                     "SELECT external_id FROM supplier_products "
                     "WHERE supplier_id = :sid"), {"sid": supplier_id})).all()
-            _existing_ext = {str(r[0]) for r in _rows}
+            _existing_ext = {str(r[0]) for r in _rows if r[0]}
+            # v421: supplier 8 also lives in its catalog DB
+            # (4415 rows vs 1563 main, live 2027-01-02); count
+            # the union or every normal sync looks like a
+            # 3757-product explosion and the breaker stops it.
+            try:
+                from bot.misc.services.supplier8_catalog import (
+                    fetch_catalog_external_ids as _s8_ids,
+                    is_configured as _s8_configured,
+                )
+                if _s8_configured():
+                    _existing_ext |= await _s8_ids()
+            except Exception as _cat_error:
+                logger.warning(
+                    "v421 catalog id count failed, main-only: %s",
+                    _cat_error)
             _existing_total = len(_existing_ext)
             _new_ids = len(_incoming_distinct - _existing_ext)
         except Exception as _cap_error:
@@ -1521,6 +1616,21 @@ async def _sync_supplier_locked(supplier_id: int, *, manual: bool = False, bot=N
             supplier.last_sync_product_count = report["total"]
             was_failing = (supplier.sync_errors_count or 0) >= 2
             supplier.sync_errors_count = 0
+
+        # v421: 7-day unavailable cleanup for this supplier.
+        try:
+            async with session.begin_nested():
+                _deleted_unavail = await _unavailable_sweep(
+                    session, supplier_id, now)
+            if _deleted_unavail:
+                logger.info(
+                    "v421 deleted %d products unavailable >= %d "
+                    "days (supplier %s)", _deleted_unavail,
+                    _UNAVAILABLE_DELETE_DAYS, supplier_id)
+                report["removed"] += _deleted_unavail
+        except Exception as _sweep_error:
+            logger.warning(
+                "v421 unavailable sweep skipped: %s", _sweep_error)
 
         await session.commit()
 

@@ -507,6 +507,29 @@ async def overlay_one(prod, session):
     return result[0] if result else None
 
 
+async def fetch_catalog_external_ids() -> set:
+    """All supplier-8 external_ids in the catalog DB (ids only).
+
+    v421: the sync circuit breaker counts existing products from
+    BOTH databases; the catalog holds rows the main DB no longer
+    lists, and counting main alone stopped every normal sync.
+    Streams in chunks; only the id set is held. Raises on failure
+    so the caller can fall back to main-only counting (safe stop).
+    """
+    factory = _session_factory("read")
+    if factory is None:
+        raise RuntimeError("second database is not configured")
+    ids: set = set()
+    async with factory() as session:
+        result = await session.stream(
+            select(_PRODUCTS.c.external_id).where(
+                _PRODUCTS.c.supplier_id == SUPPLIER8_ID))
+        async for row in result:
+            if row[0]:
+                ids.add(str(row[0]))
+    return ids
+
+
 async def ping_catalog() -> bool:
     """True when the second database answers a trivial query."""
     factory = _session_factory("read")

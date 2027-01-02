@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +142,9 @@ async def load_tree(session, supplier_id: int) -> tuple:
                 # real offer hides instead of opening empty, and
                 # returns by itself when offers come back.
                 SupplierProduct.selling_price > 0,
+                SupplierProduct.is_available == True,  # noqa: E712 v421
+                or_(SupplierProduct.is_unlimited == True,  # noqa: E712
+                    SupplierProduct.stock > 0),
                 SupplierProduct.folder_id.isnot(None),
             )
             .group_by(SupplierProduct.folder_id)
@@ -178,6 +181,9 @@ async def folder_products(session, supplier_id: int, folder_id,
         # v73: zero-price products are hidden on the site (v71), so
         # they must not inflate the folder pagination total either.
         SupplierProduct.selling_price > 0,
+        SupplierProduct.is_available == True,  # noqa: E712 v421
+        or_(SupplierProduct.is_unlimited == True,  # noqa: E712
+            SupplierProduct.stock > 0),
     ]
     q = (q or "").strip()
     if q:
@@ -211,7 +217,9 @@ async def folder_products(session, supplier_id: int, folder_id,
     # v232: supplier-8 values from its catalog DB when enabled;
     # catalog down hides supplier 8 alone (empty page, no error).
     from bot.misc.services.supplier8_catalog import overlay_products
-    products = await overlay_products(products, session)
+    products = [p for p in await overlay_products(products, session)
+                if p.is_available
+                and (p.is_unlimited or (p.stock or 0) > 0)]  # v421
     if supplier_id == 8 and total and not products:
         total, total_pages, page = 0, 1, 0
     return products, page, total_pages, total

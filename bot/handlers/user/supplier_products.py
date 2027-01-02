@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.exceptions import TelegramBadRequest
-from sqlalchemy import select, distinct
+from sqlalchemy import select, distinct, or_
 
 from bot.handlers.user.shop_and_goods import _shorten
 from bot.database.main import Database
@@ -64,7 +64,8 @@ async def _overlay_rows(session, rows):
     for row in rows:  # rows were just fetched from this session
         session.expunge(row)
     from bot.misc.services.supplier8_catalog import overlay_products
-    result = list(await overlay_products(rows, session))
+    result = [r for r in await overlay_products(rows, session)
+              if r.is_available and (r.is_unlimited or (r.stock or 0) > 0)]  # v421
     for row in result:
         if id(row) in saved:
             row.show_in_local, row.folder_id = saved[id(row)]
@@ -157,6 +158,7 @@ async def _sql_category_counts(session, supplier_id, sa_func, sa_or):
         .where(
             SupplierProduct.supplier_id == supplier_id,
             SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
+                    SupplierProduct.is_available == True, or_(SupplierProduct.is_unlimited == True, SupplierProduct.stock > 0),  # v421 hide unavailable/zero-stock
             SupplierProduct.category.isnot(None),
             SupplierProduct.category != "",
         )
@@ -168,6 +170,7 @@ async def _sql_category_counts(session, supplier_id, sa_func, sa_or):
         .where(
             SupplierProduct.supplier_id == supplier_id,
             SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
+                    SupplierProduct.is_available == True, or_(SupplierProduct.is_unlimited == True, SupplierProduct.stock > 0),  # v421 hide unavailable/zero-stock
             sa_or(
                 SupplierProduct.category.is_(None),
                 SupplierProduct.category == "",
@@ -186,6 +189,7 @@ async def _sql_category_counts(session, supplier_id, sa_func, sa_or):
             .where(
                 SupplierProduct.supplier_id == supplier_id,
                 SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
+                    SupplierProduct.is_available == True, or_(SupplierProduct.is_unlimited == True, SupplierProduct.stock > 0),  # v421 hide unavailable/zero-stock
                 SupplierProduct.category.isnot(None),
                 SupplierProduct.category != "",
             )
@@ -220,6 +224,7 @@ async def _build_categories_kb(
                 select(SupplierProduct).where(
                     SupplierProduct.supplier_id == supplier_id,
                     SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
+                    SupplierProduct.is_available == True, or_(SupplierProduct.is_unlimited == True, SupplierProduct.stock > 0),  # v421 hide unavailable/zero-stock
                 )
             )
             _overlaid = await _overlay_rows(session, _all_result.scalars().all())
@@ -285,6 +290,7 @@ async def _build_categories_kb(
                 .where(
                     SupplierProduct.supplier_id == supplier_id,
                     SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
+                    SupplierProduct.is_available == True, or_(SupplierProduct.is_unlimited == True, SupplierProduct.stock > 0),  # v421 hide unavailable/zero-stock
                     sa_or(
                         SupplierProduct.category.is_(None),
                         SupplierProduct.category == "",
@@ -519,6 +525,7 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
                 select(SupplierProduct).where(
                     SupplierProduct.supplier_id == supplier_id,
                     SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
+                    SupplierProduct.is_available == True, or_(SupplierProduct.is_unlimited == True, SupplierProduct.stock > 0),  # v421 hide unavailable/zero-stock
                 )
             )
         else:
@@ -528,6 +535,7 @@ async def _build_products_kb(supplier_id: int, category: str, page: int) -> tupl
                     SupplierProduct.supplier_id == supplier_id,
                     SupplierProduct.category == category,
                     SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
+                    SupplierProduct.is_available == True, or_(SupplierProduct.is_unlimited == True, SupplierProduct.stock > 0),  # v421 hide unavailable/zero-stock
                 )
                 .order_by(SupplierProduct.is_available.desc(), SupplierProduct.selling_price.asc())
             )
@@ -860,6 +868,7 @@ async def supplier_search_message_handler(message: Message, state: FSMContext) -
                 select(SupplierProduct).where(
                     SupplierProduct.supplier_id == supplier_id,
                     SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
+                    SupplierProduct.is_available == True, or_(SupplierProduct.is_unlimited == True, SupplierProduct.stock > 0),  # v421 hide unavailable/zero-stock
                 )
             )
             products = await _overlay_rows(session, result.scalars().all())
@@ -877,6 +886,7 @@ async def supplier_search_message_handler(message: Message, state: FSMContext) -
                 .where(
                     SupplierProduct.supplier_id == supplier_id,
                     SupplierProduct.is_visible == True, SupplierProduct.show_in_local == False, SupplierProduct.is_blocked == False,
+                    SupplierProduct.is_available == True, or_(SupplierProduct.is_unlimited == True, SupplierProduct.stock > 0),  # v421 hide unavailable/zero-stock
                     sa_func.lower(SupplierProduct.name).like(f"%{query.lower()}%"),
                 )
                 .order_by(

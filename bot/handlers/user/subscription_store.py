@@ -85,7 +85,8 @@ async def _load_catalog() -> list[dict] | None:
         item["selling_price"] = str(selling_price) if selling_price is not None else None
         item["stock"] = item.get("stock", 0)
         item["in_stock"] = item.get("in_stock") is True
-        products.append(item)
+        if is_available(item):  # v421 hide unavailable/zero-stock
+            products.append(item)
     products.sort(key=lambda product: str(product.get("name") or "").casefold())
     _catalog_cache = (now, products)
     return products
