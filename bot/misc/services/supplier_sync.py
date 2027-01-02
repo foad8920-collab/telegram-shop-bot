@@ -30,7 +30,7 @@ _SYNC_LOCK = asyncio.Lock()
 # a breached cap stops only this sync and keeps the saved
 # catalog selling, so the shop never opens broken.
 _V231_MAX_INCOMING = 10000
-_V231_MAX_NEW_PER_SYNC = 1000
+_V231_MAX_NEW_PER_SYNC = 5000
 _V231_ROW_ALERT_THRESHOLD = 6000
 
 
